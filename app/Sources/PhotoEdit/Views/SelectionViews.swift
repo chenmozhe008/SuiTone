@@ -51,18 +51,10 @@ struct SelectionToolsCard: View {
 
             // 添加／减去是同一个开关的两个方向，做成一个分段控件：
             // 两块独立按钮并排会看着像两个不同的高亮块，分段就很清楚是「二选一」。
-            HStack(spacing: 0) {
-                polaritySegment("添加", icon: "plus", active: !store.selectionSubtract) {
-                    store.selectionSubtract = false
-                }
-                polaritySegment("减去", icon: "minus", active: store.selectionSubtract) {
-                    store.selectionSubtract = true
-                }
-            }
-            .padding(3)
-            .frame(height: 36)
-            .background(Color(white: 0.15), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(ToolAccent.idleBorder))
+            SegmentedChoice(options: [
+                .init(value: false, title: "添加", icon: "plus", help: "把这一笔画进选区"),
+                .init(value: true, title: "减去", icon: "minus", help: "从选区里挖掉这一笔（按住 ⌥ 也能临时切换）")
+            ], selection: $store.selectionSubtract, height: 36, disabled: store.busy)
 
             if store.repairTool == "brush" {
                 HStack(spacing: 10) {
@@ -104,22 +96,6 @@ struct SelectionToolsCard: View {
         .disabled(store.busy)
     }
 
-    private func polaritySegment(_ title: String, icon: String,
-                                 active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 11, weight: .bold))
-                Text(title).font(.callout.weight(active ? .semibold : .regular))
-            }
-            .frame(maxWidth: .infinity).frame(height: 30)
-            .chipStyle(active, corner: 7, quiet: true)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? .isSelected : [])
-        .help(title == "减去" ? "从选区里挖掉这一笔（按住 ⌥ 也能临时切换）" : "把这一笔画进选区")
-        .disabled(store.busy)
-    }
-
     private func sideButton(_ title: String, icon: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: icon).font(.callout)
@@ -135,33 +111,31 @@ struct SelectionToolsCard: View {
 }
 
 /// 卡片里所有按钮共用的外观：选中＝蓝色实底 + 亮边，没选中＝同一块灰底。
-/// `quiet` 是分段控件里的非选中段：不画底、不描边，让整条看起来是一个开关。
 private struct ChipStyle: ViewModifier {
     var active: Bool
     var corner: CGFloat = 9
-    var quiet = false
 
     func body(content: Content) -> some View {
         content
-            .foregroundStyle(active ? Color.white : Color.white.opacity(quiet ? 0.62 : 0.72))
+            .foregroundStyle(active ? Color.white : Color.white.opacity(0.72))
             .background {
                 if active {
                     RoundedRectangle(cornerRadius: corner).fill(ToolAccent.blue.fill)
-                } else if !quiet {
+                } else {
                     RoundedRectangle(cornerRadius: corner).fill(ToolAccent.idleFill)
                 }
             }
             .overlay {
                 RoundedRectangle(cornerRadius: corner)
-                    .stroke(active ? ToolAccent.blue.border : (quiet ? Color.clear : ToolAccent.idleBorder),
+                    .stroke(active ? ToolAccent.blue.border : ToolAccent.idleBorder,
                             lineWidth: active ? 1.2 : 0.8)
             }
     }
 }
 
 private extension View {
-    func chipStyle(_ active: Bool, corner: CGFloat = 9, quiet: Bool = false) -> some View {
-        modifier(ChipStyle(active: active, corner: corner, quiet: quiet))
+    func chipStyle(_ active: Bool, corner: CGFloat = 9) -> some View {
+        modifier(ChipStyle(active: active, corner: corner))
     }
 }
 
