@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 
@@ -6,11 +7,18 @@ import Foundation
 /// 画出来的位置和点击命中的范围必须是同一个矩形：以前命中框是按「估计」算的，
 /// 手落在字边上没算中，就被当成点在空白——那一下正好又新建了一个空框。
 enum AnnotationTextLayout {
+    static let fontWeight: NSFont.Weight = .semibold
+
     static func fontSize(_ size: CGSize) -> CGFloat { max(12, min(size.width, size.height) / 28) }
 
-    /// 框宽跟着字走：字少就别铺一条大黑底，压住画面又看不清字。
+    static func font(_ size: CGSize) -> NSFont { .systemFont(ofSize: fontSize(size), weight: fontWeight) }
+
+    /// 框宽按真实排版量出来：一个估算公式照顾不了中文全角、英文半角混排，
+    /// 以前「字数 × 字号」的估算把「你好世界再见」截掉一截，后面的字看不见。
     static func fieldWidth(_ item: AIAnnotation, size: CGSize) -> CGFloat {
-        min(size.width * 0.65, max(56, CGFloat(item.text.count) * fontSize(size) * 1.05 + 14))
+        let text = item.text.isEmpty ? "输入文字" : item.text
+        let measured = (text as NSString).size(withAttributes: [.font: font(size)]).width
+        return min(size.width * 0.8, max(56, measured + 16))
     }
 
     /// 文字从落点往右下排：落点就是框的左上角。
