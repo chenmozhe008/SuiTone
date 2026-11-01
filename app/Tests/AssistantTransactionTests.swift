@@ -12,7 +12,8 @@ import Testing
         store.imageService = "jimeng"
         store.imageModels["jimeng"] = "doubao-seedream-5-0-flash-260915"
         store.openAISelection()
-        #expect(store.selectionForAI && store.supportsJimengSelection && store.repairTool == "box")
+        // 即梦模式默认给「标记」工具：点一下标物件、拖一下框区域。
+        #expect(store.selectionForAI && store.supportsJimengSelection && store.repairTool == "mark")
         store.selectionParts = [SelectionPart(box: [0.1, 0.1, 0.4, 0.4])]
         #expect(store.aiSelectionGuidance == "coordinates")
         store.selectionParts.append(SelectionPart(strokes: [[[0.2,0.2], [0.3,0.3]]], radius: 0.02))

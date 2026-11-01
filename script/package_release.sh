@@ -55,7 +55,7 @@ bash "${ROOT}/script/build_and_run.sh" --build-only >/dev/null || die "App 编�
 # ── 3. 组装包 ───────────────────────────────────────────────
 bold "组装应用包"
 mkdir -p "${STAGE}"
-ditto "${ROOT}/dist/SuiTone.app" "${STAGE}/${APP_NAME}.app"
+ditto "${ROOT}/dist/随心 AI 修图.app" "${STAGE}/${APP_NAME}.app"
 BUNDLE="${STAGE}/${APP_NAME}.app"
 RES="${BUNDLE}/Contents/Resources"
 mkdir -p "${RES}/engine-bin" "${RES}/models"

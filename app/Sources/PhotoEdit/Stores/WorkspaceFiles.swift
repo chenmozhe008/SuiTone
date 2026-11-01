@@ -12,6 +12,8 @@ extension WorkspaceStore {
         guard !controlsBlocked else { return }
         // 空工作区里导入＝开一个新图集；已经有照片时再导入，照片并进当前图集。
         let startsNewAlbum = photos.isEmpty
+        // 加参考图也走撤销栈：拉错了整张照片按 ⌘Z 就能退回去。
+        let referenceOrigin = reference ? referenceState : nil
         finishEditing(); importing = true; progressDone = 0; progressTotal = 0
         status = reference ? "正在读取参考图…" : "正在查找照片…"
         importTask = Task {
@@ -44,6 +46,7 @@ extension WorkspaceStore {
                 }
                 if !Task.isCancelled { status = reference ? "参考图已就绪" : "照片已导入 · \(included.count) 张" }
                 if !failures.isEmpty { error = failures.joined(separator: "\n") }
+                if let origin = referenceOrigin { recordReferenceChange("添加参考图", before: origin) }
                 if !reference {
                     // 选中并切到刚导入的那张；一次导入多张时才进整批预览。
                     // 裁切框还有未应用的改动时 activate 会先问一句，这时光标没动，选中也别动。

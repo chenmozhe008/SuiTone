@@ -10,10 +10,9 @@ struct SelectionToolsCard: View {
     private var tools: [(id: String, title: String, icon: String, hint: String)] {
         if store.selectionForAI && store.supportsJimengSelection {
             return [
-                ("box", "框选定位", "rectangle.dashed", "框出位置，将方框坐标发给即梦。"),
-                ("object", "点选主体", "hand.point.up.left.fill", "点选后先在本地识别轮廓，再将点的位置发给即梦。"),
-                ("brush", "画笔标记", "paintbrush.pointed.fill", "涂画位置，将轮廓标在发给即梦的照片副本上。"),
-                ("lasso", "圈选标记", "lasso", "圈出位置，将轮廓标在发给即梦的照片副本上。")
+                ("mark", "标记", "plus.viewfinder", "点一下标出物件，拖一下框出区域；每处自动编号，提示词里可以用「标记1」「标记2」分别指代。"),
+                ("brush", "画笔", "paintbrush.pointed.fill", "涂出要改的位置，按笔编号。"),
+                ("lasso", "圈选", "lasso", "沿边缘圈一圈，松手自动闭合，算一个标记。")
             ]
         }
         return [
@@ -46,7 +45,7 @@ struct SelectionToolsCard: View {
             Text(hint).font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if store.selectionForAI && store.supportsJimengSelection && !store.selectionParts.isEmpty {
-                Text(store.aiSelectionGuidance == "marked" ? "即梦将看到青色选区轮廓；模型可能残留标记。" : "即梦将收到点或方框坐标；多笔选区按外接框定位。")
+                Text(store.aiSelectionGuidance == "marked" ? "发给即梦的是标了青色编号的副本，生成后按选区贴回原图。" : "每个标记按编号转成坐标发给即梦；提示词里写「标记1」「标记2」即可分别指代。")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
 
@@ -174,16 +173,34 @@ struct SelectionPanel: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                if store.selectionForAI {
+                    HStack(alignment: .top, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(store.supportsJimengSelection ? "标出要改的位置" : "圈出要改的位置").font(.headline)
+                            Text(store.supportsJimengSelection
+                                 ? "点一下标物件，拖一下框区域，每处自动编号。标完回到 AI 改图写要求。"
+                                 : "涂或圈出要改的地方，也可以点选物件。画完回到 AI 改图写要求。")
+                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        Button("完成") { store.finishAISelection() }
+                            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    }
+                }
                 SelectionToolsCard(store: store)
                 if store.selectionForAI && !store.supportsJimengSelection {
-                    Text("当前模型使用软件选区；即梦的坐标与画线定位仅在支持的即梦型号中显示。")
+                    Text("这家模型只认软件选区：把它当遮罩用，编号和「标记1」这类写法只在即梦的新型号里出现。")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if !store.selectionParts.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(store.selectionParts.enumerated()), id: \.offset) { index, part in
                             HStack(spacing: 8) {
-                                Text("第 \(index + 1) 笔").foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
+                                Text(part.subtract ? "−" : "\(store.selectionParts.prefix(index).filter { !$0.subtract }.count + 1)")
+                                    .font(.system(size: 10, weight: .bold)).monospacedDigit()
+                                    .foregroundStyle(part.subtract ? Color.white.opacity(0.8) : Color(red: 0.03, green: 0.16, blue: 0.19))
+                                    .frame(width: 18, height: 18)
+                                    .background(Circle().fill(part.subtract ? Color(white: 0.42) : Color(red: 0.36, green: 0.9, blue: 1)))
                                 Text(part.kind)
                                 Image(systemName: part.subtract ? "minus.circle.fill" : "plus.circle.fill")
                                     .foregroundStyle(Color.white.opacity(0.45))

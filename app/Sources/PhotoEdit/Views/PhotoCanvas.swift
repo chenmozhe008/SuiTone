@@ -54,6 +54,27 @@ struct PhotoCanvas: View {
                             .frame(width: w*(b[2]-b[0]), height: h*(b[3]-b[1])).position(x: w*(b[0]+b[2])/2, y: h*(b[1]+b[3])/2)
                             .allowsHitTesting(false)
                     }
+                    // 即梦标记只有点和框：自己在画面上画标记，不去分割照片。
+                    if store.drawsMarksLocally, store.repairDraft == nil { markShapes(w: w, h: h) }
+                    // 每个标记钉一个编号，跟即梦一样：提示词里说「标记1」时，画面上能对上号。
+                    if store.usesSelectionParts, store.repairDraft == nil {
+                        ForEach(Array(store.selectionParts.filter { !$0.subtract }.enumerated()), id: \.offset) { index, part in
+                            // 框的编号钉在左上角，不挡住框里的东西；点和画笔仍在中心。
+                            let anchor: CGPoint = part.box.map { b in
+                                CGPoint(x: min(max(b[0] * w + 11, 12), max(w - 12, 12)),
+                                        y: min(max(b[1] * h + 11, 12), max(h - 12, 12)))
+                            } ?? CGPoint(x: part.center[0] * w, y: part.center[1] * h)
+                            Text("\(index + 1)")
+                                .font(.system(size: 11, weight: .bold)).monospacedDigit()
+                                .foregroundStyle(Color(red: 0.03, green: 0.16, blue: 0.19))
+                                .frame(width: 19, height: 19)
+                                .background(Circle().fill(Color(red: 0.36, green: 0.9, blue: 1)))
+                                .overlay(Circle().stroke(.white.opacity(0.8), lineWidth: 1))
+                                .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                                .position(anchor)
+                                .allowsHitTesting(false)
+                        }
+                    }
                     if store.inspectorTab == "adjust", store.localRegion != nil, store.overlay.isEmpty, !splitActive,
                        let outline = store.localOutline {
                         LocalPhoto(path: outline).frame(width: w, height: h).allowsHitTesting(false)
@@ -91,6 +112,7 @@ struct PhotoCanvas: View {
                     if store.repairEnabled && store.usesSelectionParts {
                         guard !store.busy, store.repairDraft == nil else {return}
                         if store.repairTool == "object" { if tap { store.repairPoint=point; store.commitSelectionPart() } }
+                        else if store.repairTool == "mark" && tap { store.repairPoint = point; store.commitSelectionPart() }
                         else { drawing=false; store.commitSelectionPart() }
                         return
                     }
@@ -241,6 +263,29 @@ struct PhotoCanvas: View {
             if let p=store.repairPoint, !(store.inspectorTab == "cutout" && store.cutoutPreview != nil) {
                 let r=CGRect(x:p[0]*w-7,y:p[1]*h-7,width:14,height:14)
                 context.fill(Path(ellipseIn:r),with:.color(red));context.stroke(Path(ellipseIn:r),with:.color(.white),lineWidth:2)
+            }
+        }.frame(width:w,height:h).allowsHitTesting(false)
+    }
+
+    /// 即梦标记的样子：框是一块半透明青色的圆角矩形，点是中心一点柔光。
+    /// 跟引擎分割出来的选区不同，这里画的就是「我标在哪里」，标完不改照片本身。
+    @ViewBuilder private func markShapes(w:CGFloat,h:CGFloat)->some View {
+        let tint=Color(red:0.36,green:0.9,blue:1)
+        Canvas { context,_ in
+            for part in store.selectionParts {
+                let opacity = part.subtract ? 0.12 : 0.2
+                if let b=part.box {
+                    let rect=CGRect(x:b[0]*w,y:b[1]*h,width:(b[2]-b[0])*w,height:(b[3]-b[1])*h)
+                    let path=Path(roundedRect:rect,cornerRadius:4)
+                    context.fill(path,with:.color(tint.opacity(opacity)))
+                    context.stroke(path,with:.color(tint.opacity(0.95)),style:StrokeStyle(lineWidth:1.5,lineCap:.round))
+                }
+                if let p=part.point {
+                    let center=CGPoint(x:p[0]*w,y:p[1]*h),r:CGFloat=11
+                    let ring=CGRect(x:center.x-r,y:center.y-r,width:r*2,height:r*2)
+                    context.fill(Path(ellipseIn:ring.insetBy(dx:-6,dy:-6)),with:.color(tint.opacity(0.16)))
+                    context.stroke(Path(ellipseIn:ring),with:.color(tint.opacity(0.95)),lineWidth:1.5)
+                }
             }
         }.frame(width:w,height:h).allowsHitTesting(false)
     }

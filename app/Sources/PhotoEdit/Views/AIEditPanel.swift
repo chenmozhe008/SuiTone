@@ -19,6 +19,8 @@ struct AIEditPanel: View {
     }
     private var referenceOverLimit: Bool { referencePaths.count > limit }
     private var hasSelection: Bool { !store.selectionParts.isEmpty }
+    /// 画面上一共标了几处（减去的笔不算，和画布上的编号一致）。
+    private var marks: Int { store.selectionParts.filter { !$0.subtract }.count }
     private var chosenRatio: String? {
         guard aspectRatio != "auto", !onlySelection,
               ["jimeng", "gemini", "mock"].contains(service?.id ?? "") else { return nil }
@@ -50,14 +52,14 @@ struct AIEditPanel: View {
                     }
                     if onlySelection && !hasSelection {
                         Button { store.openAISelection() } label: {
-                            Label("画选区", systemImage: "lasso")
+                            Label(store.supportsJimengSelection ? "标出要改的位置" : "画选区", systemImage: "plus.viewfinder")
                                 .font(.callout.weight(.semibold)).frame(maxWidth: .infinity).padding(.vertical, 5)
                         }.buttonStyle(.borderedProminent)
                             .tint(Color(red: 0.46, green: 0.31, blue: 0.77))
                     } else if onlySelection {
                         HStack {
-                            Text("已画 \(store.selectionParts.count) 笔选区。").font(.callout).foregroundStyle(.secondary)
-                            Button("编辑选区") { store.openAISelection() }.buttonStyle(.link)
+                            Text("已标 \(marks) 处。").font(.callout).foregroundStyle(.secondary)
+                            Button("继续标记") { store.openAISelection() }.buttonStyle(.link)
                             Button("清除选区") { store.clearRepairSelection() }.buttonStyle(.link)
                         }
                     }
@@ -117,6 +119,10 @@ struct AIEditPanel: View {
                 }
                 section("编辑要求") {
                     composer
+                    if store.supportsJimengSelection && onlySelection && marks > 1 {
+                        Text("画面标了 \(marks) 处。提示词里写「标记1」「标记2」可以分别指代，比如「标记1 换成木椅，标记2 去掉」。")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                     if !referencePaths.isEmpty {
                         Text("输入 @ 可引用原图或参考图。")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -247,6 +253,15 @@ struct AIEditPanel: View {
         // 在这一页画出选区就默认只改选区；选区清空则改回整张
         .onChange(of: store.selectionParts.isEmpty) { _, empty in onlySelection = !empty }
         .onChange(of: store.imageService) { _, _ in aspectRatio = "auto" }
+        // 从选区页点「完成」回来：等面板铺好再把光标放进输入框。
+        .onChange(of: store.focusAIEditor) { _, want in
+            guard want else { return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(150))
+                editor.focus()
+                store.focusAIEditor = false
+            }
+        }
         .onDisappear { store.versionPreview = nil }
     }
 

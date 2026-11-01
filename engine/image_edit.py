@@ -192,49 +192,128 @@ def jimeng_supports_interactive(model):
     return model.startswith(('doubao-seedream-5-0-pro', 'doubao-seedream-5-0-flash'))
 
 
+MARK_REFERENCES = ('①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫')
+
+
+def selection_markers(selection):
+    """把选区拆成一个个「标记」：点和框各算一个，减去的那几笔不算。
+
+    即梦网页版就是这套：点一下一个编号、拖一下一个编号，编号可以直接在提示词里引用。
+    """
+    parts = [p for p in (selection.get('parts') or []) if not p.get('subtract')]
+    if not parts:
+        for key in ('box', 'point', 'polygon', 'strokes'):
+            if selection.get(key) is not None:
+                parts = [selection]
+                break
+    return parts
+
+
+def marker_bounds(part):
+    """一笔的归一化外接框；点选返回同一个点两次。"""
+    if part.get('box'):
+        box = part['box']
+        return [float(v) for v in box[:4]]
+    if part.get('point'):
+        x, y = float(part['point'][0]), float(part['point'][1])
+        return [x, y, x, y]
+    points = list(part.get('polygon') or [])
+    for stroke in part.get('strokes') or []:
+        points.extend(stroke)
+    if not points:
+        return None
+    radius = float(part.get('radius') or 0.)
+    xs = [float(p[0]) for p in points]
+    ys = [float(p[1]) for p in points]
+    return [min(xs) - radius, min(ys) - radius, max(xs) + radius, max(ys) + radius]
+
+
+def marker_label(part):
+    """给模型看的坐标标签：点选用 point，其余用 bbox。"""
+    bounds = marker_bounds(part)
+    if bounds is None:
+        return None
+    clamp = lambda value: max(0, min(999, round(value * 1000)))
+    if part.get('point') and not part.get('box'):
+        return f'<point>{clamp(bounds[0])} {clamp(bounds[1])}</point>'
+    x0, y0, x1, y1 = bounds
+    return f'<bbox>{clamp(x0)} {clamp(y0)} {clamp(x1)} {clamp(y1)}</bbox>'
+
+
 def jimeng_interactive_prompt(prompt, hard, selection, model, guidance='coordinates'):
     """5.0 Pro / Flash 接受归一化坐标标签；其他型号沿用自然语言定位。"""
+    import re
     import numpy as np
     if not jimeng_supports_interactive(model):
         return prompt_for_selection(prompt, hard)
+    markers = selection_markers(selection)
+    labels = [label for label in (marker_label(part) for part in markers) if label]
     if guidance == 'marked':
-        hint = ('\n以图1中青色轮廓标记的区域作为编辑位置，结合整张照片完成要求；'
-                '删除所有青色标记，保持原有构图、光线、色彩和背景，其余内容尽量不变。')
+        hint = ('\n以图1中青色编号标记的位置作为编辑位置，编号与下文提到的标记序号一一对应；'
+                '删除所有青色标记和编号，保持原有构图、光线、色彩和背景，其余内容尽量不变。')
         if len(prompt) + len(hint) > 4000: raise ValueError('编辑要求过长，请缩短后再使用选区改图')
         return prompt + hint
-    parts = selection.get('parts')
-    point = None
-    if parts is not None:
-        if len(parts) == 1 and not parts[0].get('subtract'):
-            point = parts[0].get('point')
+    if not labels:
+        labels = ['<bbox>0 0 999 999</bbox>']
+    # 提示词里写了「标记2」「②」就直接换成坐标，和即梦网页版的 @Mark02 一个意思。
+    used = set()
+    for index in range(1, len(labels) + 1):
+        patterns = [rf'标记\s*{index}(?!\d)']
+        if index <= len(MARK_REFERENCES):
+            patterns.append(MARK_REFERENCES[index-1])
+        pattern = '|'.join(patterns)
+        if not re.search(pattern, prompt):
+            continue
+        prompt = re.sub(pattern, labels[index-1], prompt)
+        used.add(index)
+    missing = [i for i in range(1, len(labels) + 1) if i not in used]
+    if len(labels) == 1 and not used:
+        hint = (f'\n以图1 {labels[0]} 为编辑位置，结合整张照片完成要求；'
+                '保持其余画面和原有光线、色彩、透视协调，物体和必要的阴影、倒影保持完整。')
     else:
-        point = selection.get('point')
-    normalized = lambda value: max(0, min(999, round(value * 1000)))
-    if point is not None:
-        location = f'<point>{normalized(point[0])} {normalized(point[1])}</point>'
-    else:
-        ys = np.flatnonzero(np.any(hard, axis=1))
-        xs = np.flatnonzero(np.any(hard, axis=0))
-        h, w = hard.shape
-        x0, y0 = normalized(xs[0] / w), normalized(ys[0] / h)
-        x1, y1 = normalized((xs[-1] + 1) / w), normalized((ys[-1] + 1) / h)
-        location = f'<bbox>{x0} {y0} {x1} {y1}</bbox>'
-    hint = (f'\n以图1 {location} 为编辑位置，结合整张照片完成要求；'
-            '保持其余画面和原有光线、色彩、透视协调，物体和必要的阴影、倒影保持完整。')
+        listed = '；'.join(f'标记{i} {labels[i-1]}' for i in missing) if missing else ''
+        hint = (f'\n图1 中标出了 {len(labels)} 处位置：{listed}。'
+                '如果要求里分别说明了每处改什么，按编号对应处理；没有点名的地方也要处理到位。'
+                if listed else '\n图1 中标出的各处位置见上文坐标，按对应要求分别处理。')
+        hint += ('保持其余画面和原有光线、色彩、透视协调，物体和必要的阴影、倒影保持完整。')
     if len(prompt) + len(hint) > 4000:
         raise ValueError('编辑要求过长，请缩短后再使用选区改图')
     return prompt + hint
 
 
-def marked_selection_image(image, hard):
-    """只在发给服务的副本上描出选区，原图及本地合成底图不带标记。"""
+def marked_selection_image(image, hard, parts=None):
+    """只在发给服务的副本上描出选区，原图及本地合成底图不带标记。
+
+    有 parts 时贴着每一笔画编号（①②③），跟即梦网页版一样，用户和模型都能对上号；
+    没有 parts 时退回旧行为，只描整块轮廓。
+    """
     import cv2
     import numpy as np
     w, h = image.size
+    marked = np.asarray(image.convert('RGB')).copy()
+    color = (0, 230, 255)
+    thickness = max(2, round(min(w, h) / 350))
+    if parts:
+        for index, part in enumerate([p for p in parts if not p.get('subtract')], 1):
+            bounds = marker_bounds(part)
+            if bounds is None:
+                continue
+            x0, y0 = int(bounds[0] * w), int(bounds[1] * h)
+            x1, y1 = int(bounds[2] * w), int(bounds[3] * h)
+            cv2.rectangle(marked, (x0, y0), (x1, y1), color, thickness)
+            radius = max(12, round(min(w, h) / 40))
+            cx = int(np.clip(x1 + radius * .7, radius, w - radius))
+            cy = int(np.clip(y0, radius, h - radius))
+            cv2.circle(marked, (cx, cy), radius, color, -1, lineType=cv2.LINE_AA)
+            text = str(index)
+            scale = radius / 16.
+            size, _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, max(1, round(scale * 2)))
+            cv2.putText(marked, text, (cx - size[0] // 2, cy + size[1] // 2), cv2.FONT_HERSHEY_SIMPLEX,
+                        scale, (15, 40, 48), max(1, round(scale * 2)), cv2.LINE_AA)
+        return Image.fromarray(marked, 'RGB')
     stencil = cv2.resize(hard.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
     contours, _ = cv2.findContours(stencil, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-    marked = np.asarray(image.convert('RGB')).copy()
-    cv2.drawContours(marked, contours, -1, (0, 230, 255), max(2, round(min(w, h) / 350)))
+    cv2.drawContours(marked, contours, -1, color, thickness)
     return Image.fromarray(marked, 'RGB')
 
 
@@ -428,7 +507,7 @@ class ImageEditBridge:
             hard = selection_mask(full, selection) if selection else None
             sent = full.copy(); sent.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
             if hard is not None and data.get('selection_guidance') == 'marked':
-                sent = marked_selection_image(sent, hard)
+                sent = marked_selection_image(sent, hard, (selection or {}).get('parts'))
             buffer = BytesIO(); sent.save(buffer, 'JPEG', quality=92)
             references = self._load_references(data.get('reference_paths') or [])
             native_mask = None

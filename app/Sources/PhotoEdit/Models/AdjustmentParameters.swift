@@ -133,7 +133,7 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
     }
 }
 
-struct ImportedPhoto: Decodable, Identifiable, Sendable {
+struct ImportedPhoto: Decodable, Identifiable, Sendable, Equatable {
     var id: String
     var path: String
     var name: String
@@ -158,6 +158,19 @@ struct SelectionPart: Codable, Equatable, Sendable {
         if polygon != nil { return "套索" }
         if point != nil { return "点选物体" }
         return "方框"
+    }
+
+    /// 这一笔的中心（比例坐标），用来在画面上钉编号。
+    var center: [Double] {
+        if let point { return point }
+        if let box { return [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] }
+        var xs: [Double] = [], ys: [Double] = []
+        for p in polygon ?? [] { xs.append(p[0]); ys.append(p[1]) }
+        for stroke in strokes ?? [] { for p in stroke { xs.append(p[0]); ys.append(p[1]) } }
+        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else {
+            return [0.5, 0.5]
+        }
+        return [(minX + maxX) / 2, (minY + maxY) / 2]
     }
 }
 

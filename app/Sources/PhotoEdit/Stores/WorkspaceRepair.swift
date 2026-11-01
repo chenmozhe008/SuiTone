@@ -59,6 +59,17 @@ extension WorkspaceStore {
     /// 选区、移除、AI 改图三页用多笔选区；抠图仍是点哪个主体抠哪个。
     var usesSelectionParts: Bool { ["selection", "repair", "aiedit"].contains(inspectorTab) }
 
+    /// 选区也要能撤销：和参数改动共用同一个栈，⌘Z 才不会在画完选区后变灰。
+    private func recordSelection(_ label: String, before: [SelectionPart]) {
+        guard before != selectionParts else { return }
+        var change = WorkspaceChange(label: label, before: [:], after: [:])
+        change.selectionPhotoID = currentID
+        change.selectionBefore = before
+        change.selectionAfter = selectionParts
+        undoChanges.append(change)
+        redoChanges.removeAll()
+    }
+
     /// 松手时把正在画的这一笔记进选区：工具条选「减去」或按住 ⌥ 时为减。
     func commitSelectionPart() {
         let subtract = selectionSubtract || NSEvent.modifierFlags.contains(.option)
@@ -67,6 +78,10 @@ extension WorkspaceStore {
         case "brush": if let stroke = repairStrokes.last, !stroke.isEmpty { part = SelectionPart(strokes: [stroke], radius: brushSize) }
         case "lasso": if repairPolygon.count >= 3 { part = SelectionPart(polygon: repairPolygon) }
         case "object": if let point = repairPoint { part = SelectionPart(point: point) }
+        case "mark":
+            // 拖出来的是框，点一下的是物件：跟即梦的标记工具一个用法。
+            if let b = selectionDraftBox, b[2] - b[0] > 0.008, b[3] - b[1] > 0.008 { part = SelectionPart(box: b) }
+            else if let point = repairPoint { part = SelectionPart(point: point) }
         default:
             if let b = selectionDraftBox, b[2] - b[0] > 0.004, b[3] - b[1] > 0.004 { part = SelectionPart(box: b) }
         }
@@ -74,13 +89,26 @@ extension WorkspaceStore {
         guard var part else { return }
         if subtract && !selectionParts.contains(where: { !$0.subtract }) { status = "先添加一块选区，再用减去"; return }
         part.subtract = subtract
+        let before = selectionParts
         selectionParts.append(part)
+        recordSelection(subtract ? "减去一处" : "标记 \(selectionParts.filter { !$0.subtract }.count) 处", before: before)
         refreshSelection()
     }
 
     func undoSelectionPart() {
         guard !selectionParts.isEmpty else { return }
-        selectionParts.removeLast(); refreshSelection()
+        let before = selectionParts
+        selectionParts.removeLast()
+        recordSelection("撤销最后一笔选区", before: before)
+        refreshSelection()
+    }
+
+    /// 即梦的标记只有「点一下」和「框一块」两种，画面上直接画编号标记就好。
+    /// 以前这里还让引擎按点去分割轮廓，云、树叶这种纹理一分割就是一圈白噪点，
+    /// 盖在照片上比标记本身还显眼，也不像即梦——标记要给的只是坐标。
+    var drawsMarksLocally: Bool {
+        guard supportsJimengSelection, selectionForAI || inspectorTab == "aiedit" else { return false }
+        return !selectionParts.isEmpty && selectionParts.allSatisfy { $0.box != nil || $0.point != nil }
     }
 
     /// 外接框给 AI 和旧逻辑用；再请引擎合成真实的选区样子（含减去的部分）。
@@ -100,9 +128,12 @@ extension WorkspaceStore {
         }
         selectionBox = [max(0, box[0]), max(0, box[1]), min(1, box[2]), min(1, box[3])]
         let revision = selectionRevision, parts = selectionParts
-        // AI 改图页的选区是画面重点，用青色标注，跟普通选区的淡红区分开。
-        let color = inspectorTab == "aiedit" ? "cyan" : "red"
+        // AI 改图页的选区是画面重点，用青色标注，跟普通选区的淡红区分开；
+        // 从 AI 改图点进来画选区的这一页也算在内，颜色不能中途变。
+        let color = (inspectorTab == "aiedit" || (selectionForAI && inspectorTab == "selection")) ? "cyan" : "red"
         selectionOverlayColor = color
+        // 全是标记：画布自己画圈和框，不再问引擎要遮罩。
+        if drawsMarksLocally { return }
         Task {
             struct Overlay: Decodable { var overlay: String; var coverage: Double }
             do {

@@ -34,6 +34,14 @@ final class MentionEditorModel: ObservableObject {
 
     func insert(name: String, path: String?) { view?.insertMention(name: name, path: path) }
     func setText(_ value: String) { view?.setPlainText(value) }
+
+    /// 从选区页回到 AI 改图时把光标放回输入框，省得再点一下。
+    func focus() {
+        guard let view else { return }
+        view.window?.makeFirstResponder(view)
+        let end = (view.string as NSString).length
+        view.setSelectedRange(NSRange(location: end, length: 0))
+    }
 }
 
 final class MentionTextView: NSTextView {

@@ -217,8 +217,9 @@ class NativeSelectionJobTests(unittest.TestCase):
             self.assertIn('<bbox>250 200 750 800</bbox>', prompt)
         point = jimeng_interactive_prompt('修改', mask, {'parts': [{'point': [1.0, .23]}]}, 'doubao-seedream-5-0-flash-260915')
         self.assertIn('<point>999 230</point>', point)
+        # 减去的笔不参与编号；剩下的点笔就按点发坐标，不再退回整块外接框。
         multipart = jimeng_interactive_prompt('修改', mask, {'parts': [{'point': [.3, .4]}, {'subtract': True, 'box': [.1,.1,.2,.2]}]}, 'doubao-seedream-5-0-flash-260915')
-        self.assertIn('<bbox>250 200 750 800</bbox>', multipart)
+        self.assertIn('<point>300 400</point>', multipart)
         older = jimeng_interactive_prompt('修改', mask, {'box': [.25,.2,.75,.8]}, 'doubao-seedream-4-5-251128')
         self.assertNotIn('<bbox>', older)
         self.assertIn('25%–75%', older)
@@ -312,7 +313,7 @@ class NativeSelectionJobTests(unittest.TestCase):
                     state = bridge.status(job)
                 self.assertEqual(state['state'], 'done', state)
                 self.assertIn('结合整张照片', calls[0][0])
-                if service == 'jimeng': self.assertIn('<bbox>400 300 605 710</bbox>', calls[0][0])
+                if service == 'jimeng': self.assertIn('<bbox>400 300 600 700</bbox>', calls[0][0])
                 self.assertIn('保持完整' if service == 'jimeng' else '保持物体完整', calls[0][0])
                 self.assertEqual(render_calls[0][0]['exposure'], .5)
                 with Image.open(state['paths'][0]) as result:
@@ -356,3 +357,66 @@ class AspectRatioTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'选区'): bridge.start(dict(base,selection={'box':[.1,.1,.5,.5]}))
         with self.assertRaisesRegex(ValueError,'比例'): bridge.start(dict(base,service='ideogram',api_key='key'))
         with self.assertRaisesRegex(ValueError,'比例'): call_service('ideogram','key','ideogram-4-5',png(),'change',aspect_ratio='1:1')
+
+
+class MarkSelectionTests(unittest.TestCase):
+    """即梦式多标记：每个标记一个编号，提示词里能单独指代。"""
+
+    def setUp(self):
+        import numpy as np
+        self.mask = np.zeros((200, 200), bool)
+        self.mask[40:80, 20:60] = True
+        self.mask[120:160, 120:180] = True
+        self.model = 'doubao-seedream-5-0-pro-260628'
+        self.selection = {'parts': [
+            {'box': [.1, .1, .3, .4]},
+            {'box': [.6, .6, .9, .8]},
+        ]}
+
+    def test_prompt_references_become_coordinates(self):
+        from image_edit import jimeng_interactive_prompt
+        prompt = jimeng_interactive_prompt('标记1 换成木椅，标记2 换成玻璃桌', self.mask,
+                                           self.selection, self.model)
+        self.assertIn('<bbox>100 100 300 400</bbox>', prompt)
+        self.assertIn('<bbox>600 600 900 800</bbox>', prompt)
+        self.assertNotIn('标记1', prompt)
+        self.assertNotIn('标记2', prompt)
+
+    def test_markers_are_listed_when_not_referenced(self):
+        from image_edit import jimeng_interactive_prompt
+        prompt = jimeng_interactive_prompt('把这里换成现代家具', self.mask, self.selection, self.model)
+        self.assertIn('标记1 <bbox>100 100 300 400</bbox>', prompt)
+        self.assertIn('标记2 <bbox>600 600 900 800</bbox>', prompt)
+        self.assertIn('2 处位置', prompt)
+
+    def test_circled_numbers_also_work(self):
+        from image_edit import jimeng_interactive_prompt
+        prompt = jimeng_interactive_prompt('①换成木椅，②去掉', self.mask, self.selection, self.model)
+        self.assertIn('<bbox>100 100 300 400</bbox>', prompt)
+        self.assertIn('<bbox>600 600 900 800</bbox>', prompt)
+
+    def test_point_mark_uses_point_tag(self):
+        from image_edit import jimeng_interactive_prompt
+        selection = {'parts': [{'point': [.5, .25]}]}
+        prompt = jimeng_interactive_prompt('换成陶瓷杯', self.mask, selection, self.model)
+        self.assertIn('<point>500 250</point>', prompt)
+
+    def test_subtract_parts_are_not_numbered(self):
+        from image_edit import jimeng_interactive_prompt
+        selection = {'parts': [{'box': [.1, .1, .3, .4]}, {'box': [.5, .5, .6, .6], 'subtract': True}]}
+        prompt = jimeng_interactive_prompt('换成木椅', self.mask, selection, self.model)
+        self.assertIn('<bbox>100 100 300 400</bbox>', prompt)
+        self.assertNotIn('标记2', prompt)
+
+    def test_marked_copy_draws_numbers(self):
+        from image_edit import marked_selection_image
+        image = Image.new('RGB', (200, 200), (30, 30, 30))
+        out = marked_selection_image(image, self.mask, self.selection['parts'])
+        pixels = out.load()
+        cyan = [(x, y) for x in range(200) for y in range(200)
+                if pixels[x, y][1] > 180 and pixels[x, y][2] > 180 and pixels[x, y][0] < 90]
+        self.assertGreater(len(cyan), 80)
+        # 第一笔的编号压在框右上角外侧，第二笔在右下方，两团像素应分得开。
+        left = [p for p in cyan if p[0] < 100]
+        right = [p for p in cyan if p[0] > 100]
+        self.assertTrue(left and right)

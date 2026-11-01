@@ -291,6 +291,10 @@ struct AdjustPanel: View {
 /// 参考图：拖进来或点 ＋ 添加，学习颜色与影调；对话里说“照参考图调”也走这里。
 struct ReferencePanel: View {
     @Bindable var store: WorkspaceStore
+    /// 只列这张照片真识别到的区域：上面「局部调整」有哪几项，这里就只出现哪几项。
+    private var regions: [String] {
+        RegionNames.all.filter { store.analysis?.regions[$0]?.available == true }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -308,27 +312,34 @@ struct ReferencePanel: View {
                                 LocalPhoto(path: reference.thumbnail, fill: true).frame(width: 76, height: 52)
                                     .clipShape(RoundedRectangle(cornerRadius: 5))
                                     .overlay(alignment: .topTrailing) { RemoveReferenceButton(store: store, id: reference.id) }
-                                Text(store.referenceScopes[reference.id].map { $0 == "all" ? "全部区域" : "只学" + RegionNames.title($0) } ?? "全部区域")
+                                Text(store.referenceScopes[reference.id].flatMap { scope in
+                                    scope == "all" ? "整张" : "只调" + RegionNames.title(scope)
+                                } ?? "整张")
                                     .font(.caption).foregroundStyle(.secondary)
                             }.help(reference.name).contextMenu {
-                                Button("参与全部区域") { store.referenceScopes[reference.id] = "all" }
-                                ForEach(RegionNames.all, id: \.self) { region in
-                                    Button("这张只学" + RegionNames.title(region)) { store.referenceScopes[reference.id] = region }
+                                Button("整张照片") { store.setReferenceScope(reference.id, "all") }
+                                ForEach(regions, id: \.self) { region in
+                                    Button("只调" + RegionNames.title(region)) { store.setReferenceScope(reference.id, region) }
                                 }
                                 Divider()
-                                Button("移除参考") { store.references.removeAll { $0.id == reference.id } }
+                                Button("移除参考") { store.removeReference(reference.id) }
                             }
                         }
                     }
                 }.scrollIndicators(.hidden)
                 HStack {
-                    Picker("学习范围", selection: $store.matchOnly) {
-                        Text("所有区域").tag("all")
-                        ForEach(RegionNames.all, id: \.self) { Text("只学" + RegionNames.title($0)).tag($0) }
+                    Picker("学习范围", selection: Binding(get: { store.matchOnly },
+                                                          set: { store.setMatchOnly($0) })) {
+                        Text("整张照片").tag("all")
+                        ForEach(regions, id: \.self) { Text("只调" + RegionNames.title($0)).tag($0) }
                     }.labelsHidden()
                     Button("匹配\(store.scopeLabel)") { store.match() }.disabled(store.targets.isEmpty)
                 }
                 Text("只学颜色与影调，光线方向不变。").font(.callout).foregroundStyle(.secondary)
+                if regions.isEmpty {
+                    Text("这张照片没有识别到可单独匹配的区域，只能整张一起匹配。")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
             }
             if let photo = store.current, photo.parameters.hasReferenceMatch {
                 ValueSlider(title: "强度", value: Binding(get: { store.current?.parameters.matchStrength ?? 1 }, set: { value in
@@ -348,7 +359,7 @@ struct RemoveReferenceButton: View {
     let id: String
     var body: some View {
         Button {
-            store.references.removeAll { $0.id == id }; store.referenceScopes[id] = nil
+            store.removeReference(id)
         } label: {
             Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.white, .black.opacity(0.6))
         }.buttonStyle(.plain).padding(3).help("移除这张参考图")

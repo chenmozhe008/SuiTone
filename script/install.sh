@@ -160,7 +160,7 @@ info "安装到 ${TARGET}"
 pkill -x SuiTone >/dev/null 2>&1 || true
 mkdir -p "${PREFIX}"
 rm -rf "${TARGET}"
-cp -R "${SRC}/dist/SuiTone.app" "${TARGET}"
+cp -R "${SRC}/dist/随心 AI 修图.app" "${TARGET}"
 codesign --force --deep --sign - --identifier "local.photo-edit.app" "${TARGET}" >/dev/null 2>&1 || warn "临时签名失败，应用可能无法打开。"
 xattr -dr com.apple.quarantine "${TARGET}" >/dev/null 2>&1 || true
 
