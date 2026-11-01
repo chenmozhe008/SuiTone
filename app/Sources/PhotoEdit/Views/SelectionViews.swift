@@ -174,18 +174,12 @@ struct SelectionPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if store.selectionForAI {
-                    HStack(alignment: .top, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(store.supportsJimengSelection ? "标出要改的位置" : "圈出要改的位置").font(.headline)
-                            Text(store.supportsJimengSelection
-                                 ? "点一下标物件，拖一下框区域，每处自动编号。标完回到 AI 改图写要求。"
-                                 : "涂或圈出要改的地方，也可以点选物件。画完回到 AI 改图写要求。")
-                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 0)
-                        Button("完成") { store.finishAISelection() }
-                            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                    }
+                    // 标题和「返回 AI 改图」都在右栏顶上那一行，这里只留一句怎么画，
+                    // 免得同一个动作出现两个按钮、标题也写两遍。
+                    Text(store.supportsJimengSelection
+                         ? "点一下标物件，拖一下框区域，每处自动编号；标完点上面的「返回 AI 改图」写要求。"
+                         : "涂或圈出要改的地方，也可以点选物件；画完点上面的「返回 AI 改图」写要求。")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 SelectionToolsCard(store: store)
                 if store.selectionForAI && !store.supportsJimengSelection {
@@ -213,7 +207,11 @@ struct SelectionPanel: View {
                         HStack(spacing: 8) {
                             action("局部调色", "slider.horizontal.3") { store.useSelectionForLocal() }
                             action("移除", "bandage") { store.inspectorTab = "repair" }
-                            action("AI 局部改图", "sparkles", highlighted: true) { store.inspectorTab = "aiedit" }
+                            // 已经在 AI 改图流程里：再给一个「AI 局部改图」既是原地打转，
+                            // 也是画面上唯一一块紫色实底，看着像这页还停在 AI 改图。
+                            if !store.selectionForAI {
+                                action("AI 局部改图", "sparkles", highlighted: true) { store.inspectorTab = "aiedit" }
+                            }
                         }
                         if store.editingSelectionKey != nil {
                             Text("正在编辑已保存的选区，点「局部调色」会更新它。").font(.caption).foregroundStyle(.secondary)

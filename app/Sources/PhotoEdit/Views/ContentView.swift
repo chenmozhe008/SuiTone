@@ -174,8 +174,9 @@ private struct CanvasHeader: View {
         store.current == nil || (store.controlsBlocked && store.inspectorTab != "aiedit")
     }
 
-    /// AI 改图不是普通工具：它要调外部服务、会生成新画面，所以单独做成一个带颜色的小胶囊，
-    /// 跟左边那些灰按钮区分开，一眼就能找到。
+    /// AI 改图不是普通工具：它要调外部服务、会生成新画面，所以用紫色当身份色。
+    /// 但「有颜色」只留给选中那一个状态：没选中时跟旁边一样是透明底的按钮，
+    /// 只有星星图标带一点紫——以前未选中也挂着一个紫边胶囊，切到选区页还亮着，看着像 AI 改图没退出去。
     private var aiButton: some View {
         let on = store.inspectorTab == "aiedit"
         return Button {
@@ -183,24 +184,17 @@ private struct CanvasHeader: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "sparkles").font(.system(size: 11, weight: .bold))
-                Text("AI 改图").font(.callout.weight(.semibold))
+                    .foregroundStyle(on ? AnyShapeStyle(Color.white) : AnyShapeStyle(ToolAccent.ai.text))
+                Text("AI 改图").font(.callout.weight(on ? .semibold : .regular))
             }
-            .foregroundStyle(on ? AnyShapeStyle(.white)
-                                : AnyShapeStyle(Color(red: 0.80, green: 0.70, blue: 1.0)))
-            .padding(.horizontal, 11)
+            .foregroundStyle(on ? Color.white : Color.white.opacity(0.82))
+            .padding(.horizontal, 10)
             .frame(height: 26)
             .background {
-                if on {
-                    LinearGradient(colors: [Color(red: 0.56, green: 0.29, blue: 0.96),
-                                            Color(red: 0.31, green: 0.55, blue: 1.0)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                } else {
-                    Color(red: 0.45, green: 0.30, blue: 0.95).opacity(0.22)
-                }
+                if on { ToolAccent.ai.fill }
             }
             .clipShape(Capsule())
-            .overlay(Capsule().stroke(Color(red: 0.72, green: 0.58, blue: 1.0).opacity(on ? 0 : 0.55),
-                                      lineWidth: 0.8))
+            .overlay(Capsule().stroke(on ? ToolAccent.ai.border.opacity(0.9) : Color.clear, lineWidth: 0.8))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
