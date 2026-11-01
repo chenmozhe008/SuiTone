@@ -18,10 +18,10 @@ struct RepairPanel: View {
                 Text("移除杂物，只改当前照片。").font(.callout).foregroundStyle(.secondary)
                 if store.repairDraft != nil {
                     Text("查看修补后的细节，满意后保留。").font(.callout).foregroundStyle(.secondary)
-                    Picker("修复比较", selection: $store.repairShowingBefore) {
-                        Text("修复前").tag(true)
-                        Text("修复后").tag(false)
-                    }.pickerStyle(.segmented).labelsHidden()
+                    SegmentedChoice(options: [
+                        .init(value: true, title: "修复前"),
+                        .init(value: false, title: "修复后")
+                    ], selection: $store.repairShowingBefore, height: 40)
                     HStack {
                         Button("取消") { store.cancelRepairPreview() }
                         Spacer()

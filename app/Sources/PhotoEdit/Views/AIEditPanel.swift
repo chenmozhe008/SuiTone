@@ -35,10 +35,12 @@ struct AIEditPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 section("编辑范围") {
-                    Picker("范围", selection: $onlySelection) {
-                        Text("整张照片").tag(false)
-                        Text("参考选区").tag(true)
-                    }.pickerStyle(.segmented).labelsHidden()
+                    // 这一项决定「改整张」还是「只改标出来的那几处」，差得最远，
+                    // 所以给足高度，两条路各用一行小字写清楚，别让人猜「参考选区」是什么意思。
+                    SegmentedChoice(options: [
+                        .init(value: false, title: "整张照片", icon: "photo", detail: "按整张重新画"),
+                        .init(value: true, title: "参考选区", icon: "viewfinder", detail: "只改标出的位置")
+                    ], selection: $onlySelection, height: 54, disabled: store.controlsBlocked)
                     if onlySelection && hasSelection && service?.id == "ideogram" {
                         Text("选区将发送给 Ideogram，模型会按选区编辑。")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

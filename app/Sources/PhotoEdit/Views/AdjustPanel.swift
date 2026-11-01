@@ -64,11 +64,11 @@ struct AdjustPanel: View {
     private var styleSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("风格").font(.headline)
-            Picker("风格类型", selection: $store.styleFamily) {
-                Text("轻微调整").tag("natural")
-                Text("风格化调整").tag("creative")
-                Text("我的风格").tag("mine")
-            }.pickerStyle(.segmented).labelsHidden()
+            SegmentedChoice(options: [
+                .init(value: "natural", title: "轻微调整"),
+                .init(value: "creative", title: "风格化调整"),
+                .init(value: "mine", title: "我的风格")
+            ], selection: $store.styleFamily, height: 40, disabled: store.controlsBlocked)
                 .onChange(of: store.styleFamily) { _, family in
                     expandedStyles = false
                     // 这一组首屏还没算过就先算，别等展开才发现是空的。
