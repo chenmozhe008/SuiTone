@@ -201,8 +201,59 @@ extension WorkspaceStore {
 
     func match() {
         guard !references.isEmpty else { return }
-        runPhotoOperation(.match(references: references.map(\.id), scopes: referenceScopes, only: matchOnly),
+        // 选过的区域换了照片就不存在了：别拿它去匹配，退回整张。
+        let usable = RegionNames.all.filter { analysis?.regions[$0]?.available == true }
+        let only = matchOnly == "all" || usable.contains(matchOnly) ? matchOnly : "all"
+        runPhotoOperation(.match(references: references.map(\.id), scopes: referenceScopes, only: only),
                           items: targets, label: "参考图匹配")
+    }
+
+    // MARK: 参考图：加、删、改学习范围都进 ⌘Z。
+    // 以前这三件事只改内存里的列表，按 ⌘Z 撤不到，删错了只能重新导入。
+
+    var referenceState: ReferenceState {
+        ReferenceState(references: references, scopes: referenceScopes, only: matchOnly)
+    }
+
+    func restoreReferenceState(_ state: ReferenceState) {
+        references = state.references
+        referenceScopes = state.scopes
+        matchOnly = state.only
+    }
+
+    /// 记一条只改参考图的改动；前后一模一样就不记，免得 ⌘Z 按了没反应。
+    func recordReferenceChange(_ label: String, before: ReferenceState) {
+        let after = referenceState
+        guard before != after else { return }
+        var change = WorkspaceChange(label: label, before: [:], after: [:])
+        change.referenceBefore = before
+        change.referenceAfter = after
+        undoChanges.append(change)
+        if undoChanges.count > 100 { undoChanges.removeFirst() }
+        redoChanges.removeAll()
+    }
+
+    func removeReference(_ id: String) {
+        guard references.contains(where: { $0.id == id }) else { return }
+        let before = referenceState
+        references.removeAll { $0.id == id }
+        referenceScopes[id] = nil
+        recordReferenceChange("移除参考图", before: before)
+        status = "已移除参考图 · ⌘Z 可以找回"
+    }
+
+    func setReferenceScope(_ id: String, _ scope: String) {
+        guard referenceScopes[id] ?? "all" != scope else { return }
+        let before = referenceState
+        referenceScopes[id] = scope
+        recordReferenceChange(scope == "all" ? "学习范围改为整张" : "学习范围改为只调\(RegionNames.title(scope))", before: before)
+    }
+
+    func setMatchOnly(_ scope: String) {
+        guard matchOnly != scope else { return }
+        let before = referenceState
+        matchOnly = scope
+        recordReferenceChange(scope == "all" ? "匹配改为整张照片" : "匹配改为只调\(RegionNames.title(scope))", before: before)
     }
 
     func synchronize(keepDehaze: Bool = true) {

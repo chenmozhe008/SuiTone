@@ -54,6 +54,8 @@ struct ContentView: View {
         .overlay {
             if store.cropSwitchPrompt { CropSwitchDialog(store: store) }
         }
+        // ←/→ 换照片、⌫ 删掉最后一笔选区：只在光标不在输入框时接管。
+        .background(WorkspaceKeyCatcher(store: store))
         .alert("操作未完成", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("好") { store.error = nil }
         } message: { Text(store.error ?? "") }

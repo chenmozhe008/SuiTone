@@ -4,10 +4,6 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        if let path = Bundle.main.path(forResource: "AppIcon", ofType: "icns"),
-           let icon = NSImage(contentsOfFile: path) {
-            NSApp.applicationIconImage = icon
-        }
         NSApp.activate(ignoringOtherApps: true)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -15,6 +11,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 @main
 struct PhotoEditApp: App {
+    init() {
+        if let path = Bundle.main.path(forResource: "AppIcon", ofType: "icns"),
+           let icon = NSImage(contentsOfFile: path) {
+            NSApplication.shared.applicationIconImage = icon
+        }
+    }
+
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @State private var store = WorkspaceStore()
     @StateObject private var updates = UpdateChecker()
@@ -54,8 +57,15 @@ struct PhotoEditApp: App {
                 Button("导出照片…") { store.showExportOptions = true }.keyboardShortcut("e",modifiers:[.command,.shift]).disabled(store.targets.isEmpty || store.controlsBlocked)
             }
             CommandGroup(replacing: .undoRedo) {
-                Button("撤销") { store.undo() }.keyboardShortcut("z").disabled(!store.canUndo || store.controlsBlocked)
-                Button("重做") { store.redo() }.keyboardShortcut("z",modifiers:[.command,.shift]).disabled(!store.canRedo || store.controlsBlocked)
+                Button("撤销") { store.undoCommand() }.keyboardShortcut("z").disabled(!store.canUndo || store.controlsBlocked)
+                Button("重做") { store.redoCommand() }.keyboardShortcut("z",modifiers:[.command,.shift]).disabled(!store.canRedo || store.controlsBlocked)
+                Divider()
+                // 和 Photoshop 一样：⌘[ 退一步、⌘] 进一步，不用记 ⌘⇧Z。
+                Button("上一步") { store.undoCommand() }.keyboardShortcut("[")
+                Button("下一步") { store.redoCommand() }.keyboardShortcut("]")
+            }
+            CommandGroup(after: .toolbar) {
+                Button("完成当前操作") { _ = store.escapeCurrent() }.keyboardShortcut(.cancelAction)
             }
             CommandMenu("照片") {
                 Button("显示／隐藏原图") { store.toggleOriginal() }.keyboardShortcut("\\",modifiers:[])

@@ -35,11 +35,11 @@
 
 ### 界面截图
 
-下列画面使用公开测试样片，展示调整、夜景风格与裁切界面。
+下列画面使用公开测试样片，展示风格调整、裁切与 AI 改图的提示词输入。
 
-| 调整 | 夜景 | 裁切 |
+| 风格调整 | 裁切与旋转 | AI 改图输入 |
 | --- | --- | --- |
-| ![人像调整界面：首屏六款按照片内容挑](docs/images/adjust-037.jpg) | ![夜景调整界面](docs/images/night-043.png) | ![裁切与旋转界面](docs/images/crop-043.png) |
+| ![人像风格调整界面](docs/images/adjust-current.png) | ![裁切与旋转界面](docs/images/crop-current.png) | ![输入 AI 改图要求](docs/images/ai-edit-input-current.png) |
 
 样片来源：[Outdoor portrait](https://commons.wikimedia.org/wiki/File:Outdoor_portrait_(Unsplash).jpg)、[Shinjuku](https://commons.wikimedia.org/wiki/File:Shinjuku_-_Shinjuku255.jpg) 和 Alf van Beem 的 [Interior of old Cafe](https://commons.wikimedia.org/wiki/File:Interior_of_old_Cafe.JPG) 均标注 CC0；Mark Sherman 的 [Portrait of a woman](https://commons.wikimedia.org/wiki/File:Portrait-of-a-woman.jpg) 使用 [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) 授权。
 
@@ -70,17 +70,7 @@
 
 也可以添加参考图，分别说明想借鉴的场景、光线或风格。即梦和 Gemini 支持选择生成比例；Ideogram 精确编辑与选区改图沿用输入图片的比例。即梦 5.0 Pro / Flash 支持用坐标或画线标记定位，模型生成及自动融合仍可能改变局部边缘，结果可撤销。
 
-下图是实际生成的界面：编辑范围选「整张照片」，要求写「生成一只未来感的飞艇，在水面上飞行」，出图服务为即梦（`doubao-seedream-5.0-flash`），生成结果存成新版本，显示在画布和下方版本条里。
-
-<div align="center">
-<img src="docs/images/ai-edit-current.jpg" alt="AI 改图界面：编辑范围、编辑要求、生成比例、生成服务和生成结果" width="980">
-</div>
-
-以下是参考图与提示词的旧版操作示意，示例未发起生成。
-
-<div align="center">
-<img src="docs/images/ai-edit-city-044.png" alt="AI 改图操作示意：原图、三张参考图和文字要求" width="900">
-</div>
+上方的 AI 改图界面展示了填写编辑要求的操作；完成服务配置后，提交请求即可生成新版本。示例提示词仅用于展示输入，未在截图中提交生成。
 
 ## 支持的 AI 服务
 
@@ -210,7 +200,7 @@ git clone https://github.com/chenmozhe008/SuiTone.git
 cd SuiTone
 ./script/install.sh --src "$PWD"          # 建环境、下模型、编译、安装
 
-./script/build_and_run.sh --build-only    # 只编译到 dist/SuiTone.app
+./script/build_and_run.sh --build-only    # 只编译到 dist/随心 AI 修图.app
 ./script/build_and_run.sh --verify        # 编译、启动并确认进程存活
 ./script/test.sh                          # Swift 与 Python 测试
 ./script/package_release.sh               # 打自包含发行包（需 pyinstaller 与模型）

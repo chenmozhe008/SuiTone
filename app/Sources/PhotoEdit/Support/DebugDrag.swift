@@ -95,4 +95,42 @@ enum DebugKey {
         try? await Task.sleep(for: .milliseconds(800))
         log("debugKey 回车后 页=\(tab()) 框=\(String(describing: box())) 已写入=\(String(describing: applied()))")
     }
+
+    /// 验收用：按一下方向键／删除键／Esc，看快捷键有没有接住。`-debugKey right`
+    @MainActor
+    static func press(_ name: String, state: @escaping () -> String) async {
+        let keys: [String: (keyCode: UInt16, characters: String)] = [
+            "left": (123, "\u{F702}"), "right": (124, "\u{F703}"),
+            "escape": (53, "\u{1B}"), "delete": (51, "\u{7F}")
+        ]
+        guard let key = keys[name] else { log("debugKey 不认识的键：\(name)"); return }
+        guard let window = await mainWindow() else { log("debugKey 找不到窗口"); return }
+        try? await Task.sleep(for: .milliseconds(600))
+        log("debugKey \(name) 前 \(state())")
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                           timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: window.windowNumber, context: nil,
+                                           characters: key.characters, charactersIgnoringModifiers: key.characters,
+                                           isARepeat: false, keyCode: key.keyCode) else {
+            log("debugKey 造不出 \(name) 事件"); return
+        }
+        NSApp.sendEvent(event)
+        try? await Task.sleep(for: .milliseconds(800))
+        log("debugKey \(name) 后 \(state())")
+    }
+
+    /// 后台启动时窗口虽然建好了，`isVisible` 还是 false，得先激活再找，否则一律「找不到窗口」。
+    @MainActor
+    static func mainWindow() async -> NSWindow? {
+        NSApp.activate(ignoringOtherApps: true)
+        for _ in 0..<40 {
+            let candidates = NSApp.windows.filter { $0.contentView != nil && $0.frame.width > 200 }
+            if let window = candidates.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) {
+                window.makeKeyAndOrderFront(nil)
+                return window
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return nil
+    }
 }

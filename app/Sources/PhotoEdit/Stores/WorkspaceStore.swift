@@ -126,6 +126,8 @@ final class WorkspaceStore {
     var repairTool = "brush"
     /// 从 AI 改图进入选区时，使用当前模型对应的选法。
     var selectionForAI = false
+    /// 从选区返回 AI 改图后是否要把光标放进输入框（一次性）。
+    var focusAIEditor = false
     var aiSelectionGuidance: String {
         selectionParts.contains { $0.strokes != nil || $0.polygon != nil || $0.subtract } ? "marked" : "coordinates"
     }
@@ -136,11 +138,18 @@ final class WorkspaceStore {
 
     func openAISelection() {
         selectionForAI = true
-        if selectionParts.isEmpty && supportsJimengSelection {
-            repairTool = "box"
-            selectionSubtract = false
+        // 即梦模式默认「标记」；已有标记时保留上次用的画笔／圈选，别把人打断。
+        if supportsJimengSelection, selectionParts.isEmpty || !["mark", "brush", "lasso"].contains(repairTool) {
+            repairTool = "mark"
         }
         inspectorTab = "selection"
+    }
+
+    /// 标完位置回 AI 改图，并把光标放进输入框——以前要自己找回来，还点不到输入。
+    func finishAISelection() {
+        guard selectionForAI else { return }
+        inspectorTab = "aiedit"
+        focusAIEditor = true
     }
     var repairStrokes: [[[Double]]] = []
     var repairPolygon: [[Double]] = []
@@ -371,6 +380,8 @@ final class WorkspaceStore {
             if options["aiMention"] != nil { aiMentionDemo = true }
             if options["aiGenerate"] != nil { aiAutoPrompt = true }
             if let tab = options["openTab"] as? String { inspectorTab = tab }
+            // 验收截图用：直接进「从 AI 改图画选区」的状态。`-aiSelection 1`
+            if options["aiSelection"] != nil { selectionForAI = true }
             // 验收截图用：套一款风格再截。`-applyStyle nightfilm`
             if let styleID = options["applyStyle"] as? String, styles.contains { $0.id == styleID } {
                 try? await Task.sleep(for: .milliseconds(600))
@@ -395,6 +406,21 @@ final class WorkspaceStore {
                 try? await Task.sleep(for: .milliseconds(500))
                 repairTool = "object"; repairPoint = point; commitSelectionPart()
             }
+            // 验收截图用：一次摆好几处标记，检查编号和画布角标。
+            // `-selectionMarks "p:0.32,0.55|b:0.55,0.3,0.78,0.6"`（p=点一下，b=框一块）
+            if let spec = options["selectionMarks"] as? String {
+                try? await Task.sleep(for: .milliseconds(700))
+                for item in spec.split(separator: "|") {
+                    let text = String(item)
+                    let numbers = text.split(whereSeparator: { $0 == ":" || $0 == "," }).compactMap { Double($0) }
+                    if text.hasPrefix("b:"), numbers.count >= 4 {
+                        selectionParts.append(SelectionPart(box: Array(numbers.prefix(4))))
+                    } else if numbers.count >= 2 {
+                        selectionParts.append(SelectionPart(point: Array(numbers.prefix(2))))
+                    }
+                }
+                refreshSelection()
+            }
             // 验收截图用：直接给裁切页一个框。`-cropBox "0.15,0.1,0.6,0.7"`
             if let box = (options["cropBox"] as? String)?.split(separator: ",").compactMap({ Double($0) }), box.count == 4 {
                 try? await Task.sleep(for: .milliseconds(800))
@@ -411,11 +437,18 @@ final class WorkspaceStore {
                                     })
             }
             // 验收用：真按一次回车，确认它等于点「确定」。`-debugKey return`
-            if options["debugKey"] as? String == "return" {
+            if let key = options["debugKey"] as? String, key == "return" {
                 try? await Task.sleep(for: .milliseconds(1200))
                 await DebugKey.pressReturn(box: { [weak self] in self?.cropDraft },
                                            applied: { [weak self] in self?.current?.parameters.crop },
                                            tab: { [weak self] in self?.inspectorTab ?? "?" })
+            } else if let key = options["debugKey"] as? String {
+                // 验收用：方向键换照片、⌫ 删一笔、Esc 退出。`-debugKey right`
+                try? await Task.sleep(for: .milliseconds(1500))
+                await DebugKey.press(key) { [weak self] in
+                    guard let self else { return "?" }
+                    return "页=\(inspectorTab) 当前=\(currentID ?? "-") 选区笔数=\(selectionParts.count)"
+                }
             }
             // 验收用：模拟切到下一张，看「裁切是否应用」有没有拦住。`-debugSwitchPhoto apply|discard|cancel|ask`
             if let mode = options["debugSwitchPhoto"] as? String, photos.count > 1 {
@@ -443,13 +476,20 @@ final class WorkspaceStore {
                 }
             }
             // 验收用：跑一次「确定」，看会不会跳页。`-debugAction finishCrop`
-            if options["debugAction"] as? String == "finishCrop" {
+            if let action = options["debugAction"] as? String {
                 try? await Task.sleep(for: .milliseconds(600))
-                let before = inspectorTab
-                finishCrop()
-                print("debugAction 点确定前=\(before) 后=\(inspectorTab) 已写入=\(String(describing: current?.parameters.crop)) "
-                      + "历史条数=\(undoChanges.count)")
-                fflush(stdout)
+                if action == "finishCrop" {
+                    let before = inspectorTab
+                    finishCrop()
+                    print("debugAction 点确定前=\(before) 后=\(inspectorTab) 已写入=\(String(describing: current?.parameters.crop)) "
+                          + "历史条数=\(undoChanges.count)")
+                    fflush(stdout)
+                } else if action == "finishAISelection" {
+                    // 验收用：点「完成」，确认回到 AI 改图并把光标交给输入框。
+                    finishAISelection()
+                    print("debugAction 完成后 页=\(inspectorTab) 聚焦=\(focusAIEditor) 标记=\(selectionParts.count)")
+                    fflush(stdout)
+                }
             }
             if let region = options["localRegion"] as? String {
                 loadAnalysis(); try? await Task.sleep(for: .seconds(2)); selectLocalRegion(region)
@@ -623,9 +663,57 @@ final class WorkspaceStore {
         if grid { refreshGrid() }
     }
 
+    /// ⌘Z 走这里：光标在输入框里就撤销文字，在画面上就撤销照片／选区。
+    /// 以前菜单直接绑 store.undo()，在输入框里按 ⌘Z 撤销的是照片。
+    func undoCommand() {
+        if revokeText(redo: false) { return }
+        undo()
+    }
+
+    func redoCommand() {
+        if revokeText(redo: true) { return }
+        redo()
+    }
+
+    private func revokeText(redo: Bool) -> Bool {
+        guard let text = NSApp.keyWindow?.firstResponder as? NSTextView,
+              let manager = text.undoManager else { return false }
+        if redo {
+            guard manager.canRedo else { return false }
+            manager.redo()
+        } else {
+            guard manager.canUndo else { return false }
+            manager.undo()
+        }
+        return true
+    }
+
+    /// Esc：从选区回到 AI 改图，或退出当前局部区域；没处理到就返回 false，把按键让回系统。
+    @discardableResult
+    func escapeCurrent() -> Bool {
+        if inspectorTab == "selection" && selectionForAI { finishAISelection(); return true }
+        if localRegion != nil { selectLocalRegion(nil); return true }
+        return false
+    }
+
     func undo() {
         finishEditing()
         guard let last = undoChanges.popLast() else { return }
+        // 参考图改动只还原参考图，不动照片参数。
+        if let state = last.referenceBefore {
+            restoreReferenceState(state)
+            redoChanges.append(last)
+            status = "已撤销：\(last.label)"
+            return
+        }
+        // 选区改动只还原那几笔，不去动照片参数。
+        if let parts = last.selectionBefore {
+            selectionParts = parts
+            refreshSelection()
+            redoChanges.append(last)
+            status = "已撤销：\(last.label)"
+            return
+        }
         for i in chatMessages.indices where chatMessages[i].changeID == last.id { chatMessages[i].wasUndone = true }
         redoChanges.append(last); applyStates(last.before)
         if let stepID = last.stepID { albumSteps.removeAll { $0.id == stepID } }
@@ -636,6 +724,19 @@ final class WorkspaceStore {
 
     func redo() {
         guard var next = redoChanges.popLast() else { return }
+        if let state = next.referenceAfter {
+            restoreReferenceState(state)
+            undoChanges.append(next)
+            status = "已重做：\(next.label)"
+            return
+        }
+        if let parts = next.selectionAfter {
+            selectionParts = parts
+            refreshSelection()
+            undoChanges.append(next)
+            status = "已重做：\(next.label)"
+            return
+        }
         for i in chatMessages.indices where chatMessages[i].changeID == next.id { chatMessages[i].wasUndone = false }
         applyStates(next.after)
         if let jumpID = next.jumpStepID {
@@ -678,6 +779,23 @@ final class WorkspaceStore {
     func toggleExcluded(_ id: String) {
         if let i = photos.firstIndex(where: { $0.id == id }) { photos[i].excluded.toggle() }
         syncAlbum()
+    }
+
+    /// ←/→：按图集里的顺序换上一张／下一张，到头就停住不绕圈。
+    func stepPhoto(_ delta: Int) {
+        guard photos.count > 1 else { return }
+        let index = photos.firstIndex { $0.id == currentID } ?? 0
+        let target = min(max(index + delta, 0), photos.count - 1)
+        guard target != index else { return }
+        selectPhoto(photos[target].id, modifiers: [])
+    }
+
+    /// ⌫：删掉最后一笔选区；没选区时把按键让回给系统。
+    @discardableResult func deleteLastSelectionPart() -> Bool {
+        guard !selectionParts.isEmpty else { return false }
+        undoSelectionPart()
+        status = "已删掉最后一笔选区 · ⌘Z 可以找回"
+        return true
     }
 
     func selectPhoto(_ id: String, modifiers: NSEvent.ModifierFlags) {

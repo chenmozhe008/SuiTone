@@ -19,6 +19,20 @@ struct WorkspaceChange {
     var jumpStepID:String? = nil
     /// 跳转前所在的历史步骤（撤销跳转时回到这里）；普通改动不用。
     var fromStepID:String? = nil
+    /// 选区类改动：只还原画了哪几笔，不动照片参数。以前这块不在栈里，画完选区按 ⌘Z 是灰的。
+    var selectionBefore:[SelectionPart]? = nil
+    var selectionAfter:[SelectionPart]? = nil
+    var selectionPhotoID:String? = nil
+    /// 参考图类改动：加了／删了参考图、改了学习范围。也只还原这一块。
+    var referenceBefore:ReferenceState? = nil
+    var referenceAfter:ReferenceState? = nil
+}
+
+/// 参考图面板的完整状态：列表＋每张的学习范围＋当前匹配范围。
+struct ReferenceState: Equatable {
+    var references:[ImportedPhoto] = []
+    var scopes:[String:String] = [:]
+    var only:String = "all"
 }
 
 struct RepairDraft {

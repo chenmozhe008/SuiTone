@@ -4,7 +4,7 @@ MODE="${1:-run}"
 APP_NAME="SuiTone"
 BUNDLE_ID="local.photo-edit.app"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_BUNDLE="$ROOT_DIR/dist/$APP_NAME.app"
+APP_BUNDLE="$ROOT_DIR/dist/随心 AI 修图.app"
 APP_MACOS="$APP_BUNDLE/Contents/MacOS"
 APP_BINARY="$APP_MACOS/$APP_NAME"
 
@@ -40,7 +40,7 @@ info=dict(CFBundleExecutable='SuiTone',CFBundleIdentifier='local.photo-edit.app'
           LSMinimumSystemVersion='14.0',NSPrincipalClass='NSApplication',NSHighResolutionCapable=True,
           PhotoEditProjectRoot=str(root))
 if (root/'app/Resources/AppIcon.icns').is_file():info['CFBundleIconFile']='AppIcon'
-with (root/'dist/SuiTone.app/Contents/Info.plist').open('wb') as f: plistlib.dump(info,f)
+with (root/'dist/随心 AI 修图.app/Contents/Info.plist').open('wb') as f: plistlib.dump(info,f)
 PY
 codesign --force --sign "$CODESIGN_IDENTITY" --identifier "$BUNDLE_ID" --timestamp=none "$APP_BUNDLE"
 codesign --verify --strict "$APP_BUNDLE"
