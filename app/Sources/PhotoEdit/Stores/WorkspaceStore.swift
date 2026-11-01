@@ -439,11 +439,14 @@ final class WorkspaceStore {
                 styleFamily = family
             }
             // 验收用：假装这家服务已经存过密钥，检查「删除密钥」按钮和主界面的模型显示。`-debugImageKey jimeng`
+            // 只补缺：不覆盖用户已保存的密钥标记、服务选择和模型——以前每次验收启动都把模型拍回默认，用户选的 flash 老是变回 pro。
             if let id = options["debugImageKey"] as? String {
-                UserDefaults.standard.set(true, forKey: "imageKeySaved." + id)
-                imageService = id
-                if let service = imageServices.first(where: { $0.id == id }) { imageModels[id] = service.defaultModel }
-                imageKeyRevision &+= 1
+                if !UserDefaults.standard.bool(forKey: "imageKeySaved." + id) {
+                    UserDefaults.standard.set(true, forKey: "imageKeySaved." + id)
+                    imageKeyRevision &+= 1
+                }
+                if imageService.isEmpty { imageService = id }
+                if imageModels[id] == nil { imageModels[id] = imageServices.first(where: { $0.id == id })?.defaultModel ?? "" }
             }
             if let settings = options["openSettings"] as? String { settingsTab = settings }
             if let point = (options["selectionPoint"] as? String)?.split(separator: ",").compactMap({ Double($0) }), point.count == 2 {

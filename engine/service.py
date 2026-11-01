@@ -219,6 +219,37 @@ def clean_region(inside):
     return inside
 
 
+def antialiased_outline(inside,width,fill=None):
+    """二值 mask →「半透明填充＋白线＋浅黑描边」的 RGBA 叠加层，线条抗锯齿。
+
+    以前白线用二值膨胀画（dilate-erode），边缘是一圈台阶，叠在照片上看就是毛边；
+    改成距离场：到边界的有符号距离决定每像素透明度，白线和描边都在 1px 内平滑过渡，
+    缩放显示也不会出锯齿。fill=None 时只画线不填充（区域轮廓用）。"""
+    import cv2
+    inside_u8=np.ascontiguousarray(inside.astype(np.uint8))
+    out_d=cv2.distanceTransform(1-inside_u8,cv2.DIST_L2,5)
+    in_d=cv2.distanceTransform(inside_u8,cv2.DIST_L2,5)
+    signed=out_d-in_d
+    half=max(.75,width/2)
+    # 完全亮度带覆盖到 |d|<=half，再往外 1px 渐隐：线宽是偶数时边界正好卡在两像素中间，
+    # 不放宽这半像素，白线峰值只有一半透明度，看着发灰。
+    ring=np.clip(half+1-np.abs(signed),0,1)
+    halo=np.clip(half+3-np.abs(signed),0,1)-ring
+    layers=[]
+    if fill is not None:
+        # 填充只在区域内、边界内侧半像素淡出；in_d 在区域外是 0，不能用 +0.5，
+        # 否则整张画面外圈都蒙上一层半透明的填充。
+        layers.append((fill[:3],fill[3]/255*np.clip(in_d-.5,0,1)))
+    layers.append(((0,0,0),halo*110/255))
+    layers.append(((255,255,255),ring*235/255))
+    comp=np.zeros((*inside.shape,4),np.float32)
+    for rgb,a in layers:
+        alpha=np.clip(a,0,1)[...,None]
+        comp[...,:3]=np.asarray(rgb,np.float32)*alpha+comp[...,:3]*(1-alpha)
+        comp[...,3:4]=alpha+comp[...,3:4]*(1-alpha)
+    return np.uint8(np.clip(comp*255+.5,0,255))
+
+
 def replay_operations(asset):
     """按原尺寸重放这张照片的编辑操作：移除杂物在原图上重做；换成生成图时直接改用存下的生成图（RAW 浮点像素随之丢弃）。"""
     image,pixels=load_pixels(asset.path)
@@ -529,9 +560,7 @@ class Engine:
         inside=(shape_mask(image,selection.get('strokes'),selection.get('radius'),selection.get('polygon'),
                            selection.get('point'),selection.get('parts'),allow_large=True)>.5).astype(np.uint8)
         width=max(2,image.width//500)
-        line=cv2.dilate(inside,np.ones((width*2+1,width*2+1),np.uint8))-cv2.erode(inside,np.ones((3,3),np.uint8))
-        rgba=np.zeros((*inside.shape,4),np.uint8);rgba[inside>0]=fill
-        rgba[cv2.dilate(line,np.ones((3,3),np.uint8))>0]=(0,0,0,110);rgba[line>0]=(255,255,255,235)
+        rgba=antialiased_outline(inside,width,fill)
         path=self.folder/(uuid4().hex+'-selection.png');save_new(Image.fromarray(rgba,'RGBA'),path)
         return dict(overlay=str(path),coverage=float(inside.mean()))
 
@@ -548,11 +577,7 @@ class Engine:
         inside=clean_region((np.asarray(mask)>.5).astype(np.uint8)) if not name.startswith('selection-') else (np.asarray(mask)>.5).astype(np.uint8)
         if not inside.any():raise ValueError('这个区域在照片里找不到')
         width=max(2,context.image.width//500)
-        kernel=np.ones((width*2+1,width*2+1),np.uint8)
-        line=cv2.dilate(inside,kernel)-cv2.erode(inside,np.ones((3,3),np.uint8))
-        shadow=cv2.dilate(line,np.ones((3,3),np.uint8))
-        rgba=np.zeros((*inside.shape,4),np.uint8)
-        rgba[shadow>0]=(0,0,0,110);rgba[line>0]=(255,255,255,235)
+        rgba=antialiased_outline(inside,width)
         path=self.folder/(uuid4().hex+'-outline.png');save_new(Image.fromarray(rgba,'RGBA'),path)
         return dict(outline=str(path))
 

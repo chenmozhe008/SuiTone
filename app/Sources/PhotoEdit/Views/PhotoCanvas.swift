@@ -15,6 +15,27 @@ struct PhotoCanvas: View {
     @State private var cropViewOffset = CGSize.zero
     @State private var cropOffsetStart = CGSize.zero
     @State private var cropCursor: CropCursor = .arrow
+    /// 文字批注的移动光标：四向箭头（即梦网页用 CSS 的 move，AppKit 没有现成的）。
+    /// 白色符号加黑影，落在任何亮暗的画面上都看得清；热点在中心。
+    static let moveCursor: NSCursor = {
+        let side: CGFloat = 22
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            guard let symbol = NSImage(systemSymbolName: "arrow.move", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 15, weight: .bold)) else { return true }
+            NSGraphicsContext.current?.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.85)
+            shadow.shadowBlurRadius = 2
+            shadow.shadowOffset = NSSize(width: 0, height: -1)
+            shadow.set()
+            NSColor.white.set()
+            symbol.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1,
+                        respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            NSGraphicsContext.current?.restoreGraphicsState()
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: side / 2, y: side / 2))
+    }()
     var body: some View {
         GeometryReader {geometry in
             if let photo=store.current {
@@ -385,49 +406,70 @@ struct PhotoCanvas: View {
         ZStack(alignment: .topLeading) {
             ForEach(Array(store.aiAnnotations.enumerated()), id: \.offset) { index, item in
                 if item.kind == "text", let p = item.points.first {
-                    let color: Color = ["red": .red, "yellow": .yellow, "green": .green, "blue": .cyan, "white": .white][item.color] ?? .yellow
-                    let fieldWidth = AnnotationTextLayout.fieldWidth(item, size: CGSize(width: w, height: h))
-                    Group {
-                    if store.editingAnnotationIndex == index {
-                        TextField("输入文字", text: Binding(
-                        get: { index < store.aiAnnotations.count ? store.aiAnnotations[index].text : "" },
-                        set: { if index < store.aiAnnotations.count { store.aiAnnotations[index].text = String($0.prefix(200)) } }))
-                        .textFieldStyle(.plain)
-                        .focused($focusedTextIndex, equals: index)
-                        // 回车只结束输入，不把这条收走：写完还能改颜色、拖动、再点一下改字。
-                        .onSubmit { store.finishAnnotationText() }
-                        .onExitCommand { store.finishAnnotationText() }
-                    } else {
-                        Text(item.text.isEmpty ? "输入文字" : item.text)
-                            .lineLimit(1).allowsHitTesting(false)
-                    }
-                    }
-                        .font(.system(size: max(12, min(w, h) / 28), weight: .semibold))
-                        .foregroundStyle(color)
-                        .frame(width: fieldWidth, alignment: .leading)
-                        // 只在字的后面垫一层很淡的底，保证在任何画面上都读得清，又不遮住照片。
-                        .padding(4).background(.black.opacity(store.activeAnnotationIndex == index ? 0.4 : 0.16), in: RoundedRectangle(cornerRadius: 4))
-                        .overlay(RoundedRectangle(cornerRadius: 4)
-                            .stroke(store.activeAnnotationIndex == index ? color : .clear,
-                                    style: StrokeStyle(lineWidth: 1, dash: store.activeAnnotationIndex == index && store.editingAnnotationIndex != index ? [4, 3] : [])))
-                        // 选中时在字中间压一个十字：整块都能拖，这个十字只是告诉人「这儿能拖」。
-                        .overlay {
-                            if store.activeAnnotationIndex == index && store.editingAnnotationIndex != index
-                                && store.annotationEditingEnabled && store.repairTool == "text" {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 18, height: 18)
-                                    .background(.black.opacity(0.55), in: Circle())
-                                    .overlay(Circle().stroke(color, lineWidth: 1))
-                                    .help("按住拖动这段文字")
-                                    .allowsHitTesting(false)
-                            }
-                        }
-                        .position(x: p[0] * w + fieldWidth / 2 + 4, y: p[1] * h + max(12, min(w, h) / 28) / 2 + 4)
+                    annotationTextRow(index, point: p, w: w, h: h)
                 }
             }
         }.frame(width: w, height: h).allowsHitTesting(store.editingAnnotationIndex != nil)
+    }
+
+    /// 一段文字批注的完整外观（底、描边、光标、位置）。单独拆成方法，
+    /// 否则整棵视图树塞在一个 body 里，编译器类型推断会超时。
+    @ViewBuilder private func annotationTextRow(_ index: Int, point p: [Double], w: CGFloat, h: CGFloat) -> some View {
+        let color: Color = annotationColor(item: store.aiAnnotations[index])
+        let fontSize = AnnotationTextLayout.fontSize(CGSize(width: w, height: h))
+        let fieldWidth = AnnotationTextLayout.fieldWidth(store.aiAnnotations[index], size: CGSize(width: w, height: h))
+        Group {
+            if store.editingAnnotationIndex == index {
+                TextField("输入文字", text: annotationTextBinding(index))
+                    .textFieldStyle(.plain)
+                    .focused($focusedTextIndex, equals: index)
+                    // 回车只结束输入，不把这条收走：写完还能改颜色、拖动、再点一下改字。
+                    .onSubmit { store.finishAnnotationText() }
+                    .onExitCommand { store.finishAnnotationText() }
+            } else {
+                Text(store.aiAnnotations[index].text.isEmpty ? "输入文字" : store.aiAnnotations[index].text)
+                    .lineLimit(1).allowsHitTesting(false)
+            }
+        }
+        .font(.system(size: fontSize, weight: .semibold))  // 与 AnnotationTextLayout.font 同一副字，改一处要改另一处
+        .foregroundStyle(color)
+        .frame(width: fieldWidth, alignment: .leading)
+        // 只在字的后面垫一层很淡的底，保证在任何画面上都读得清，又不遮住照片。
+        .padding(4).background(.black.opacity(store.activeAnnotationIndex == index ? 0.4 : 0.16), in: RoundedRectangle(cornerRadius: 4))
+        .overlay(border(for: index, color: color))
+        // 光标本事就是提示：悬在字上变四向移动箭头（即梦网页里的 move 光标，AppKit 没有现成的，自己画）。
+        .onHover { inside in
+            guard store.annotationEditingEnabled, store.repairTool == "text",
+                  store.editingAnnotationIndex != index else { return }
+            if inside { Self.moveCursor.push() } else { NSCursor.pop() }
+        }
+        .onChange(of: store.editingAnnotationIndex) { _, editing in
+            // 进输入框打字：移动箭头让位给 I 形光标。
+            if editing == index, NSCursor.current == Self.moveCursor { NSCursor.pop() }
+        }
+        .position(x: p[0] * w + fieldWidth / 2 + 4, y: p[1] * h + fontSize / 2 + 4)
+    }
+
+    /// 选中时按批注颜色描一圈虚线；没选中就不描。
+    private func border(for index: Int, color: Color) -> some View {
+        let active = store.activeAnnotationIndex == index && store.editingAnnotationIndex != index
+        return RoundedRectangle(cornerRadius: 4)
+            .stroke(active ? color : .clear, style: StrokeStyle(lineWidth: 1, dash: active ? [4, 3] : []))
+    }
+
+    private func annotationColor(item: AIAnnotation) -> Color {
+        ["red": .red, "yellow": .yellow, "green": .green, "blue": .cyan, "white": .white][item.color] ?? .yellow
+    }
+
+    /// 文字框的绑定单独拆出来：内联在视图树里会让编译器推断超时。
+    private func annotationTextBinding(_ index: Int) -> Binding<String> {
+        Binding(
+            get: { index < store.aiAnnotations.count ? store.aiAnnotations[index].text : "" },
+            set: { value in
+                guard index < store.aiAnnotations.count else { return }
+                store.aiAnnotations[index].text = String(value.prefix(200))
+            }
+        )
     }
 
     /// 文字批注「点一下」的全部结果。点空白就是在这儿写，跟即梦一样；
