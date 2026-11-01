@@ -61,6 +61,49 @@ enum DebugDrag {
     }
 }
 
+/// 验收用：往窗口里补一次真实点击（可以指定连击次数），验「单击只选中、双击才新建」这类规则。
+/// 用法：`-debugClick "0.42,0.55;0.42,0.55@2"`——`@2` 表示双击。
+enum DebugClick {
+    private static func log(_ text: String) {
+        print(text)
+        fflush(stdout)
+    }
+
+    @MainActor
+    static func run(_ spec: String, state: @escaping () -> String) async {
+        guard let window = await DebugKey.mainWindow() else { log("debugClick 找不到窗口"); return }
+        guard let content = window.contentView else { return }
+        try? await Task.sleep(for: .milliseconds(500))
+        let rect = content.frame
+        func event(_ type: NSEvent.EventType, _ location: NSPoint, clicks: Int) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                               timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                               clickCount: clicks, pressure: type == .leftMouseUp ? 0 : 1)
+        }
+
+        for part in spec.split(separator: ";") {
+            let pieces = part.split(separator: "@")
+            let values = pieces.first?.split(separator: ",").compactMap { Double($0) } ?? []
+            guard values.count == 2 else { log("debugClick 每段应为 x,y[@连击]，跳过：\(part)"); continue }
+            let clicks = pieces.count > 1 ? (Int(pieces[1]) ?? 1) : 1
+            let point = NSPoint(x: rect.minX + rect.width * values[0], y: rect.maxY - rect.height * values[1])
+            log("debugClick \(part) 之前：\(state())")
+            for count in 1...max(1, clicks) {
+                if let down = event(.leftMouseDown, point, clicks: count) { NSApp.sendEvent(down) }
+                // 一个 1 像素的拖动：SwiftUI 的手势要看到拖动事件才会走 onEnded，
+                // 只发按下抬起的「干净点击」它是不认的。
+                let nudged = NSPoint(x: point.x + 1, y: point.y)
+                if let drag = event(.leftMouseDragged, nudged, clicks: count) { NSApp.sendEvent(drag) }
+                if let up = event(.leftMouseUp, nudged, clicks: count) { NSApp.sendEvent(up) }
+                try? await Task.sleep(for: .milliseconds(60))
+            }
+            try? await Task.sleep(for: .milliseconds(400))
+            log("debugClick \(part) 之后：\(state())")
+        }
+    }
+}
+
 /// 验收用：往窗口里补一个真实按键，验证「回车＝确定」这条路通不通。
 /// 和真手一样走 `NSApp.sendEvent`，会先经过 local key monitor，所以能验证兜底逻辑。
 enum DebugKey {

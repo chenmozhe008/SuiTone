@@ -12,7 +12,10 @@ struct SelectionToolsCard: View {
             return [
                 ("mark", "标记", "plus.viewfinder", "点一下标出物件，拖一下框出区域；每处自动编号，提示词里可以用「标记1」「标记2」分别指代。"),
                 ("brush", "画笔", "paintbrush.pointed.fill", "涂出要改的位置，按笔编号。"),
-                ("lasso", "圈选", "lasso", "沿边缘圈一圈，松手自动闭合，算一个标记。")
+                ("lasso", "圈选", "lasso", "沿边缘圈一圈，松手自动闭合，算一个标记。"),
+                ("ink", "涂画", "pencil.tip", "在画面上画线，用颜色或形状向 AI 说明要求。"),
+                ("arrow", "箭头", "arrow.up.right", "拖出箭头，指出要修改的位置。"),
+                ("text", "文字", "textformat", "点一下就写字，回车结束；之后按住字直接拖，再点一下可以改字。")
             ]
         }
         return [
@@ -27,6 +30,13 @@ struct SelectionToolsCard: View {
         tools.first { $0.id == store.repairTool }?.hint ?? ""
     }
 
+    /// 选中的那条（必须真是文字）：颜色、改字、删除都按它来。
+    private var activeTextIndex: Int? {
+        guard let index = store.activeAnnotationIndex, store.aiAnnotations.indices.contains(index),
+              store.aiAnnotations[index].kind == "text" else { return nil }
+        return index
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
@@ -37,24 +47,57 @@ struct SelectionToolsCard: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: store.selectionForAI && store.supportsJimengSelection ? 3 : 2), spacing: 6) {
                 ForEach(tools, id: \.id) { tool in
                     toolButton(tool.id, title: tool.title, icon: tool.icon)
                 }
             }
             Text(hint).font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if store.selectionForAI && store.supportsJimengSelection {
+                HStack {
+                    Text("批注颜色").font(.caption)
+                    ForEach(["red", "yellow", "green", "blue", "white"], id: \.self) { color in
+                        let tint: Color = ["red": .red, "yellow": .yellow, "green": .green, "blue": .cyan, "white": .white][color] ?? .white
+                        Button {
+                            store.annotationColor = color
+                            // 选中或正在输入的那条立刻跟着变色，改颜色不用先退出输入。
+                            if let i = store.activeAnnotationIndex, store.aiAnnotations.indices.contains(i),
+                               store.aiAnnotations[i].kind == "text" {
+                                store.aiAnnotations[i].color = color
+                            }
+                        } label: {
+                            Circle().fill(tint).frame(width: 18, height: 18)
+                                .overlay(Circle().stroke(.white, lineWidth: store.annotationColor == color ? 2 : 0))
+                        }.buttonStyle(.plain).help(color)
+                    }
+                }
+                if !store.aiAnnotations.isEmpty {
+                    HStack {
+                        Text("批注 \(store.aiAnnotations.count) 笔").font(.caption)
+                        if activeTextIndex != nil {
+                            Button("删除选中文字") { store.deleteActiveAnnotationText() }.buttonStyle(.link)
+                        }
+                        Button("撤销批注") { store.undoLastAnnotation() }.buttonStyle(.link)
+                        Button("清除批注") { store.clearAnnotations() }.buttonStyle(.link)
+                    }
+                }
+                Text("批注只发送给 AI，不直接写入原图；请在编辑要求中说明如何使用。")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if store.selectionForAI && store.supportsJimengSelection && !store.selectionParts.isEmpty {
-                Text(store.aiSelectionGuidance == "marked" ? "发给即梦的是标了青色编号的副本，生成后按选区贴回原图。" : "每个标记按编号转成坐标发给即梦；提示词里写「标记1」「标记2」即可分别指代。")
+                Text(store.selectionParts.contains(where: { $0.point != nil && !$0.subtract })
+                     ? "点标记交由模型判断范围，生成时其他位置也可能变化。"
+                     : (store.aiSelectionGuidance == "marked" ? "发给即梦的是带青色标记的副本，生成后按选区及附近合成。" : "每个标记按编号转成坐标发给即梦；提示词里写「标记1」「标记2」即可分别指代。"))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
 
             // 添加／减去是同一个开关的两个方向，做成一个分段控件：
             // 两块独立按钮并排会看着像两个不同的高亮块，分段就很清楚是「二选一」。
-            SegmentedChoice(options: [
+            if !["ink", "arrow", "text"].contains(store.repairTool) { SegmentedChoice(options: [
                 .init(value: false, title: "添加", icon: "plus", help: "把这一笔画进选区"),
                 .init(value: true, title: "减去", icon: "minus", help: "从选区里挖掉这一笔（按住 ⌥ 也能临时切换）")
-            ], selection: $store.selectionSubtract, height: 36, disabled: store.busy)
+            ], selection: $store.selectionSubtract, height: 36, disabled: store.busy) }
 
             if store.repairTool == "brush" {
                 HStack(spacing: 10) {
@@ -88,7 +131,7 @@ struct SelectionToolsCard: View {
                 Image(systemName: icon).font(.system(size: 15, weight: .semibold))
                 Text(title).font(.callout.weight(selected ? .semibold : .regular))
             }
-            .frame(maxWidth: .infinity).frame(height: 52)
+            .frame(maxWidth: .infinity).frame(height: store.selectionForAI && store.supportsJimengSelection ? 44 : 52)
             .chipStyle(selected)
         }
         .buttonStyle(.plain)

@@ -107,10 +107,10 @@ extension WorkspaceStore {
             photos[i].lookName = "原图"; photos[i].notes = []
             photos[i].previewPath = nil
         }
-        analysis = nil; styleTiles = [:]
+        clearAnalysis("复原原图"); styleTiles = [:]
         recordChange("复原原图", before: before)
         status = items.count > 1 ? "已复原 \(items.count) 张，可撤销" : "已复原，可撤销"
-        schedulePreview(); refreshGrid(); loadStyleTiles()
+        schedulePreview(); refreshGrid(); loadStyleTiles(); loadAnalysis()
     }
 
     func saveMyStyle() {

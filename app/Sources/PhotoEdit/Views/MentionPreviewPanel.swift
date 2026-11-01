@@ -25,12 +25,27 @@ final class MentionPreviewPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     var showingKey: String?
+    /// 全景→特写的过渡定时器：动画没放完就切到别处时，得把上一轮的停掉。
+    private var zoomWork: DispatchWorkItem?
 
     /// 在 `anchor`（屏幕坐标，图片块自己的矩形）正上方弹出；上面放不下就落到下方。
-    func show(key: String, image: NSImage, caption: String, above anchor: NSRect) {
+    /// 有全景图时先亮整张照片，0.3 秒内放大到标记特写——即梦点标记就是这样的。
+    func show(key: String, image: NSImage, overview: NSImage?, caption: String, above anchor: NSRect) {
         guard let size = Self.cardSize(for: image) else { return }
         card.image = image
+        card.overview = overview
         card.caption = caption
+        zoomWork?.cancel()
+        if overview != nil {
+            card.appearAt = ProcessInfo.processInfo.systemUptime
+            for step in 1...4 {
+                let work = DispatchWorkItem { [weak self] in self?.card.needsDisplay = true }
+                zoomWork = step == 4 ? work : zoomWork
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.07 * Double(step), execute: work)
+            }
+        } else {
+            card.appearAt = 0
+        }
 
         let gap: CGFloat = 8
         var origin = NSPoint(x: anchor.midX - size.width / 2, y: anchor.maxY + gap)
@@ -51,6 +66,8 @@ final class MentionPreviewPanel: NSPanel {
 
     func hide() {
         showingKey = nil
+        zoomWork?.cancel()
+        zoomWork = nil
         if isVisible { orderOut(nil) }
     }
 
@@ -69,10 +86,16 @@ final class MentionPreviewPanel: NSPanel {
 
 private final class MentionPreviewCard: NSView {
     var image: NSImage? { didSet { needsDisplay = true } }
+    /// 全景（整张照片）：show 的头 0.3 秒先画它，特写再放大淡入。
+    var overview: NSImage?
     var caption = "" { didSet { needsDisplay = true } }
+    /// show 的时刻（系统时钟）：0 表示没有过渡，直接画特写。
+    var appearAt: TimeInterval = 0
 
     private static let corner: CGFloat = 10
     private static let captionFont = NSFont.systemFont(ofSize: 11, weight: .medium)
+    /// 全景→特写的时长，跟即梦的「迅速放大」一个节奏。
+    private static let zoomDuration: TimeInterval = 0.3
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
@@ -82,10 +105,22 @@ private final class MentionPreviewCard: NSView {
         context.clip()
         NSColor(white: 0.13, alpha: 1).setFill()
         bounds.fill()
+
+        let progress = appearAt == 0 ? 1
+            : min(1, max(0, (ProcessInfo.processInfo.systemUptime - appearAt) / Self.zoomDuration))
+        if progress < 1, let overview {
+            // 第一步：整张照片完整地摆进来（不裁边），先让人知道标记在整个画面哪儿。
+            overview.draw(in: Self.aspectFit(overview.size, in: bounds), from: .zero, operation: .sourceOver, fraction: 1,
+                          respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+        }
         if let image {
-            // 卡片尺寸就是按比例算出来的，这里铺满不会变形。
-            image.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1,
+            // 特写从 88% 放大到位、逐渐盖过全景：一眼「咻」地凑近标记。
+            let inset = bounds.width * 0.06 * (1 - progress)
+            let rect = bounds.insetBy(dx: inset, dy: bounds.height * 0.06 * (1 - progress))
+            context.setAlpha(progress)
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1,
                        respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            context.setAlpha(1)
         }
         drawCaption(in: bounds)
         context.restoreGState()
@@ -95,6 +130,15 @@ private final class MentionPreviewCard: NSView {
                                   xRadius: Self.corner, yRadius: Self.corner)
         border.lineWidth = 1
         border.stroke()
+    }
+
+    /// 整图完整放进卡片（不裁不变形），剩下的是深底。
+    static func aspectFit(_ source: NSSize, in rect: NSRect) -> NSRect {
+        guard source.width > 0, source.height > 0 else { return rect }
+        let scale = min(rect.width / source.width, rect.height / source.height)
+        let size = NSSize(width: source.width * scale, height: source.height * scale)
+        return NSRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
+                      width: size.width, height: size.height)
     }
 
     /// 左下角一枚深色小胶囊，照片再亮也压得住字。

@@ -145,6 +145,7 @@ struct GenerationCard {
     /// 只改选区时的选区（原尺寸上只替换这一块）；nil 为整张
     var selection: RemovalOperation? = nil
     var selectionGuidance = "coordinates"
+    var annotations: [AIAnnotation] = []
     /// 附加参考图的本地路径（姿势、风格、物品等；张数按所选模型的官方上限）
     var references: [String] = []
     var aspectRatio: String? = nil

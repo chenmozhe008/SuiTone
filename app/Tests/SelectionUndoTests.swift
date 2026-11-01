@@ -70,4 +70,33 @@ import Testing
         #expect(part.center[1] > 0.59 && part.center[1] < 0.61)
         #expect(SelectionPart(point: [0.3, 0.7]).center == [0.3, 0.7])
     }
+
+    @Test @MainActor func testAnnotationsSurviveReturningToAIEditAndClearWhenLeaving() {
+        let store = makeStore()
+        let annotation = AIAnnotation(kind: "text", points: [[0.3, 0.4]], color: "yellow", text: "加树")
+        store.aiAnnotations = [annotation]
+        store.finishRepairTransition(to: "aiedit")
+        #expect(store.aiAnnotations == [annotation])
+        store.leaveAIEdit()
+        #expect(store.aiAnnotations.isEmpty)
+    }
+
+    @Test @MainActor func testAIMarkingStaysOnEditPage() {
+        let store = makeStore()
+        store.inspectorTab = "aiedit"
+        store.openAISelection()
+        #expect(store.inspectorTab == "aiedit")
+        #expect(store.selectionForAI)
+        #expect(store.repairEnabled)
+    }
+
+    @Test func testTextHitTestingFollowsTheTextBox() {
+        let size = CGSize(width: 800, height: 600)
+        let items = [AIAnnotation(kind: "text", points: [[0.25, 0.4]], color: "yellow", text: "你好")]
+        // 框内（含 4pt 缓冲）算中；框外一点就是空白——点空白是新写一段，不能再把字边算进来。
+        #expect(AnnotationTextLayout.hitTest(CGPoint(x: 215, y: 250), in: size, annotations: items) == 0)
+        #expect(AnnotationTextLayout.hitTest(CGPoint(x: 197, y: 250), in: size, annotations: items) == 0)
+        #expect(AnnotationTextLayout.hitTest(CGPoint(x: 178, y: 250), in: size, annotations: items) == nil)
+        #expect(AnnotationTextLayout.hitTest(CGPoint(x: 500, y: 400), in: size, annotations: items) == nil)
+    }
 }

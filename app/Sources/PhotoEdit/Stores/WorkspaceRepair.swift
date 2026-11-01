@@ -53,6 +53,7 @@ extension WorkspaceStore {
         selectionBox = nil; repairMaskOverlay = nil
         repairStrokes = []; repairPolygon = []; repairPoint = nil
         selectionParts = []; selectionDraftBox = nil; selectionOverlay = nil; editingSelectionKey = nil
+        aiAnnotations = []; annotationDraft = []; activeAnnotationIndex = nil; editingAnnotationIndex = nil
         selectionRevision += 1
     }
 
@@ -127,17 +128,21 @@ extension WorkspaceStore {
             for p in part.strokes?.flatMap({ $0 }) ?? [] { include(p[0], p[1], part.radius ?? brushSize) }
         }
         selectionBox = [max(0, box[0]), max(0, box[1]), min(1, box[2]), min(1, box[3])]
-        let revision = selectionRevision, parts = selectionParts
+        let revision = selectionRevision
+        // 即梦的点是坐标标记，不是自动抠出的主体；混合圈选时也不能把它扩成整块背景。
+        let parts = (supportsJimengSelection && (selectionForAI || inspectorTab == "aiedit"))
+            ? selectionParts.filter { $0.point == nil } : selectionParts
         // AI 改图页的选区是画面重点，用青色标注，跟普通选区的淡红区分开；
         // 从 AI 改图点进来画选区的这一页也算在内，颜色不能中途变。
         let color = (inspectorTab == "aiedit" || (selectionForAI && inspectorTab == "selection")) ? "cyan" : "red"
         selectionOverlayColor = color
         // 全是标记：画布自己画圈和框，不再问引擎要遮罩。
-        if drawsMarksLocally { return }
+        if drawsMarksLocally || parts.isEmpty { return }
         Task {
             struct Overlay: Decodable { var overlay: String; var coverage: Double }
             do {
                 let body: [String: Any] = ["id": photo.assetID, "color": color,
+                    "params": try EngineClient.object(photo.parameters),
                     "selection": ["parts": try parts.map { try EngineClient.object($0) }]]
                 let result: Overlay = try await engine.request("selection-overlay", body: body)
                 guard revision == selectionRevision, current?.id == photo.id else { return }
@@ -209,11 +214,13 @@ extension WorkspaceStore {
         let keepSelection = ["chat", "repair", "selection", "aiedit", "adjust"].contains(tab) && repairDraft == nil
         let savedBox = selectionBox, savedStrokes = repairStrokes, savedPolygon = repairPolygon, savedPoint = repairPoint
         let savedParts = selectionParts, savedOverlay = selectionOverlay, savedKey = editingSelectionKey
+        let savedAnnotations = aiAnnotations
         cancelRepairPreview()
         if keepSelection {
             selectionBox = savedBox; repairStrokes = savedStrokes
             repairPolygon = savedPolygon; repairPoint = savedPoint
             selectionParts = savedParts; selectionOverlay = savedOverlay; editingSelectionKey = savedKey
+            if tab == "selection" || tab == "aiedit" { aiAnnotations = savedAnnotations }
             // 标注色跟页签走：进 AI 改图页换青色、离开换回淡红，已有选区时重新合成一次。
             let targetColor = tab == "aiedit" ? "cyan" : "red"
             if !selectionParts.isEmpty && selectionOverlayColor != targetColor { refreshSelection() }
@@ -263,7 +270,8 @@ extension WorkspaceStore {
         guard commitPrepared(prepared, expected: before) else { cancelRepairPreview(); return }
         recordChange("移除杂物", before: [draft.photoID: before])
         cancelRepairPreview()
-        analysis = nil; overlay = ""; styleTiles = [:]
+        // 底图换了，区域已经由 commitPrepared 重新识别，这里只把旧结果清干净。
+        clearAnalysis("保留修复"); overlay = ""; styleTiles = [:]
         status = "已保留修复 · 可撤销"
     }
 

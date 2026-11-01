@@ -189,13 +189,28 @@ struct AdjustPanel: View {
                 // 导入后 current 可能还没 ready，activate 时拿不到分析；面板出现时补一次。
                 if store.analysis == nil { store.loadAnalysis() }
             }
+            .onChange(of: store.batchWorking) { _, working in
+                // 批量操作（参考图匹配、移除、AI 生成）结束后补一次：这些操作可能换了底图，
+                // 区域是跟着画面走的，面板开着却拿着旧结果或空结果都不对。
+                if !working, store.analysis == nil, !store.analysisLoading { store.loadAnalysis() }
+            }
             if let error = store.analysisError, store.analysis == nil {
                 Text("区域识别未完成：\(error)").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button("重新识别") { store.loadAnalysis() }
             } else if store.analysis == nil && availableRegions.isEmpty {
-                HStack { ProgressView().controlSize(.small); Text("正在识别画面区域…").font(.callout).foregroundStyle(.secondary) }
+                // 转圈只表示「真有一次识别在路上」。问过、没在跑、也没有结果时给个重试，
+                // 否则一旦哪一步把结果清空了，这里就会永远转下去。
+                if store.analysisNeedsRetry {
+                    HStack(spacing: 8) {
+                        Text("区域识别没有完成。").font(.callout).foregroundStyle(.secondary)
+                        Button("重新识别") { store.loadAnalysis() }.controlSize(.small)
+                    }
+                } else {
+                    HStack { ProgressView().controlSize(.small); Text("正在识别画面区域…").font(.callout).foregroundStyle(.secondary) }
+                }
             } else if availableRegions.isEmpty {
-                Text("这张照片没有识别到可单独调整的区域。").font(.callout).foregroundStyle(.secondary)
+                Text("没有识别到可单独调整的区域。可以使用选区工具手动选择，或调整整张照片。")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("自动识别区域和手动选区，点击后单独调整；也可以在照片上点选。")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

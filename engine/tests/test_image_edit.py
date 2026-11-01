@@ -151,6 +151,65 @@ class IdeogramTests(unittest.TestCase):
         with self.assertRaises(ValueError): ideogram_edit('key', 'ideogram-4-5', png(), '修图', references=[png()]*5, opener=opener)
 
 class NativeSelectionJobTests(unittest.TestCase):
+    def test_jimeng_point_with_lasso_does_not_segment_point_as_background(self):
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from threading import RLock
+        from time import monotonic, sleep
+        from unittest.mock import patch
+        from image_edit import ImageEditBridge
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'original.png'
+            Image.new('RGB', (200, 100), (30, 60, 90)).save(path)
+            engine = SimpleNamespace(folder=Path(folder), lock=RLock(), asset=lambda _: object(),
+                                     render_full_png=lambda *args: {'path': str(path)})
+            bridge = ImageEditBridge(engine); calls = []
+            def fake_call(service, key, model, image, prompt, **kwargs):
+                calls.append(prompt)
+                out = BytesIO(); Image.new('RGB', (200, 100), (5, 10, 15)).save(out, 'PNG')
+                return [{'data': out.getvalue()}]
+            payload = dict(id='p', service='jimeng', model='doubao-seedream-5-0-flash-260915', api_key='test',
+                           prompt='按两处标记修改', image_consent=True, selection_guidance='marked',
+                           selection={'parts':[{'point':[.1,.1]}, {'polygon':[[.5,.5],[.8,.5],[.7,.8]]}]})
+            with patch('image_edit.call_service', side_effect=fake_call), patch('inpaint.object_mask', side_effect=AssertionError('unexpected segmentation')):
+                job = bridge.start(payload)['id']; deadline = monotonic() + 5
+                while monotonic() < deadline and bridge.status(job)['state'] == 'running': sleep(.01)
+                state = bridge.status(job)
+            self.assertEqual(state['state'], 'done', state)
+            self.assertIn('青色', calls[0])
+
+    def test_annotation_only_is_sent_without_selection_composite(self):
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from threading import RLock
+        from time import monotonic, sleep
+        from unittest.mock import patch
+        from image_edit import ImageEditBridge
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'original.png'
+            Image.new('RGB', (200, 100), (30, 60, 90)).save(path)
+            engine = SimpleNamespace(folder=Path(folder), lock=RLock(), asset=lambda _: object(),
+                                     render_full_png=lambda *args: {'path': str(path)})
+            bridge = ImageEditBridge(engine); calls = []
+            def fake_call(service, key, model, image, prompt, **kwargs):
+                with Image.open(BytesIO(image)) as img: calls.append((img.convert('RGB').getpixel((80, 50)), prompt))
+                out = BytesIO(); Image.new('RGB', (200, 100), (5, 10, 15)).save(out, 'PNG')
+                return [{'data': out.getvalue()}]
+            payload = dict(id='p', service='jimeng', model='doubao-seedream-5-0-flash-260915', api_key='test',
+                           prompt='箭头处添加小船', image_consent=True,
+                           annotations=[{'kind':'arrow', 'points':[[.1,.5],[.8,.5]], 'color':'yellow', 'text':''}])
+            with patch('image_edit.call_service', side_effect=fake_call):
+                job = bridge.start(payload)['id']; deadline = monotonic() + 5
+                while monotonic() < deadline and bridge.status(job)['state'] == 'running': sleep(.01)
+                state = bridge.status(job)
+            self.assertEqual(state['state'], 'done', state)
+            self.assertGreater(calls[0][0][0], 100)
+            self.assertIn('临时批注', calls[0][1])
+            self.assertIn('<point>800 500</point>', calls[0][1])
+            with Image.open(path) as original, Image.open(state['paths'][0]) as output:
+                self.assertEqual(original.getpixel((80,50)), (30,60,90))
+                self.assertEqual(output.getpixel((80,50)), (5,10,15))
+
     def test_marked_selection_is_a_separate_copy_and_preserves_inner_holes(self):
         import numpy as np
         from image_edit import marked_selection_image, jimeng_interactive_prompt
@@ -360,6 +419,36 @@ class AspectRatioTests(unittest.TestCase):
 
 
 class MarkSelectionTests(unittest.TestCase):
+    def test_selection_overlay_matches_cropped_display_geometry(self):
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from service import Engine
+        with TemporaryDirectory() as folder:
+            source = Image.new('RGB', (200, 100), 'white')
+            engine = SimpleNamespace(folder=Path(folder), analysis=lambda _: (SimpleNamespace(image=source), True))
+            result = Engine.selection_overlay(engine, 'p', {'parts': [{'polygon': [[.1,.1],[.4,.1],[.4,.4],[.1,.4]]}]},
+                                              'cyan', {'crop':[.25, 0, .5, 1]})
+            with Image.open(result['overlay']) as overlay:
+                self.assertEqual(overlay.size, (100, 100))
+                self.assertGreater(overlay.getpixel((20,20))[3], 0)
+                self.assertEqual(overlay.getpixel((80,80))[3], 0)
+
+    def test_visual_annotations_are_drawn_on_a_copy_and_validated(self):
+        from image_edit import draw_annotations, validate_annotations
+        image = Image.new('RGB', (400, 300), (20, 30, 40))
+        annotations = [
+            {'kind': 'arrow', 'points': [[.1, .1], [.6, .4]], 'color': 'yellow', 'text': ''},
+            {'kind': 'ink', 'points': [[.2, .8], [.7, .8]], 'color': 'red', 'text': ''},
+            {'kind': 'text', 'points': [[.2, .5]], 'color': 'white', 'text': '改成小船'},
+        ]
+        validate_annotations(annotations)
+        marked = draw_annotations(image, annotations)
+        self.assertEqual(image.getpixel((120, 240)), (20, 30, 40))
+        self.assertNotEqual(marked.getpixel((120, 240)), (20, 30, 40))
+        self.assertNotEqual(marked.tobytes(), image.tobytes())
+        with self.assertRaises(ValueError):
+            validate_annotations([{'kind': 'arrow', 'points': [[2, 0]], 'color': 'yellow', 'text': ''}])
+
     """即梦式多标记：每个标记一个编号，提示词里能单独指代。"""
 
     def setUp(self):
