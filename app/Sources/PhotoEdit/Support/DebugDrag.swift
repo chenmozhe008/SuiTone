@@ -162,9 +162,9 @@ enum DebugKey {
         log("debugKey \(name) 后 \(state())")
     }
 
-    /// 后台启动时窗口虽然建好了，`isVisible` 还是 false，得先激活再找，否则一律「找不到窗口」。
-    @MainActor
-    static func mainWindow() async -> NSWindow? {
+/// 后台启动时窗口虽然建好了，`isVisible` 还是 false，得先激活再找，否则一律「找不到窗口」。
+@MainActor
+static func mainWindow() async -> NSWindow? {
         NSApp.activate(ignoringOtherApps: true)
         for _ in 0..<40 {
             let candidates = NSApp.windows.filter { $0.contentView != nil && $0.frame.width > 200 }
@@ -175,5 +175,37 @@ enum DebugKey {
             try? await Task.sleep(for: .milliseconds(250))
         }
         return nil
+    }
+}
+
+/// 验收用：往当前第一响应者（SwiftUI 的 TextField 字段编辑器）注入一串真实按键。
+/// 用 `-debugType "测试\n"` 模拟「打字后按回车」：`\n` 当成回车。
+/// 和 DebugKey 一样走 `NSApp.sendEvent`，会经过正常的按键分发，能验证焦点到底在不在输入框上。
+enum DebugType {
+    private static func log(_ text: String) {
+        print(text)
+        fflush(stdout)
+    }
+
+    @MainActor
+    static func run(_ text: String, state: @escaping () -> String) async {
+        guard let window = await DebugKey.mainWindow() else { log("debugType 找不到窗口"); return }
+        try? await Task.sleep(for: .milliseconds(400))
+        log("debugType \(text.replacingOccurrences(of: "\n", with: "⏎")) 前：\(state()) 首响应者=\(String(describing: window.firstResponder))")
+        for char in text {
+            let isReturn = char == "\n"
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                               timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: window.windowNumber, context: nil,
+                                               characters: isReturn ? "\r" : String(char),
+                                               charactersIgnoringModifiers: isReturn ? "\r" : String(char),
+                                               isARepeat: false, keyCode: isReturn ? 36 : 0) else {
+                log("debugType 造不出按键：\(char)"); continue
+            }
+            NSApp.sendEvent(event)
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        try? await Task.sleep(for: .milliseconds(500))
+        log("debugType \(text.replacingOccurrences(of: "\n", with: "⏎")) 后：\(state()) 首响应者=\(String(describing: window.firstResponder))")
     }
 }
