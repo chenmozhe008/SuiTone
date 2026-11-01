@@ -168,7 +168,7 @@ extension WorkspaceStore {
     /// 留着的话，切到别的页还压着上一轮的青色选区，看着像没退出去。
     func leaveAIEdit() {
         versionPreview = nil
-        guard !selectionParts.isEmpty || selectionOverlay != nil else { return }
+        guard !selectionParts.isEmpty || selectionOverlay != nil || !aiAnnotations.isEmpty else { return }
         clearRepairSelection()
     }
 

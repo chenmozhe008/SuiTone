@@ -18,7 +18,11 @@ struct AIEditPanel: View {
         service?.id == "ideogram" && onlySelection && hasSelection ? min(3, store.imageReferenceLimit) : store.imageReferenceLimit
     }
     private var referenceOverLimit: Bool { referencePaths.count > limit }
-    private var hasSelection: Bool { !store.selectionParts.isEmpty }
+    private var hasSelection: Bool {
+        !store.selectionParts.isEmpty || (store.supportsJimengSelection && store.aiAnnotations.contains {
+            $0.kind != "text" || !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        })
+    }
     /// 画面上一共标了几处（减去的笔不算，和画布上的编号一致）。
     private var marks: Int { store.selectionParts.filter { !$0.subtract }.count }
     private var chosenRatio: String? {
@@ -39,7 +43,7 @@ struct AIEditPanel: View {
                     // 所以给足高度，两条路各用一行小字写清楚，别让人猜「参考选区」是什么意思。
                     SegmentedChoice(options: [
                         .init(value: false, title: "整张照片", icon: "photo", detail: "按整张重新画"),
-                        .init(value: true, title: "参考选区", icon: "viewfinder", detail: "只改标出的位置")
+                        .init(value: true, title: "参考标记", icon: "viewfinder", detail: "按标记和批注生成")
                     ], selection: $onlySelection, height: 54, disabled: store.controlsBlocked)
                     if onlySelection && hasSelection && service?.id == "ideogram" {
                         Text("选区将发送给 Ideogram，模型会按选区编辑。")
@@ -52,18 +56,31 @@ struct AIEditPanel: View {
                             Button("清除选区") { store.clearRepairSelection() }.buttonStyle(.link)
                         }
                     }
-                    if onlySelection && !hasSelection {
+                    if onlySelection && !hasSelection && !store.repairEnabled {
                         Button { store.openAISelection() } label: {
                             Label(store.supportsJimengSelection ? "标出要改的位置" : "画选区", systemImage: "plus.viewfinder")
                                 .font(.callout.weight(.semibold)).frame(maxWidth: .infinity).padding(.vertical, 5)
                         }.buttonStyle(.borderedProminent)
                             .tint(Color(red: 0.46, green: 0.31, blue: 0.77))
-                    } else if onlySelection {
+                    } else if onlySelection && hasSelection {
                         HStack {
-                            Text("已标 \(marks) 处。").font(.callout).foregroundStyle(.secondary)
-                            Button("继续标记") { store.openAISelection() }.buttonStyle(.link)
+                            Text("已标 \(marks) 处，批注 \(store.aiAnnotations.count) 笔。").font(.callout).foregroundStyle(.secondary)
+                            if !store.repairEnabled { Button("继续标记") { store.openAISelection() }.buttonStyle(.link) }
                             Button("清除选区") { store.clearRepairSelection() }.buttonStyle(.link)
                         }
+                        if store.selectionParts.isEmpty && !store.aiAnnotations.isEmpty {
+                            Text("批注用于引导整张图生成，其他位置也可能发生变化。")
+                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                        if store.supportsJimengSelection && store.selectionParts.contains(where: { $0.point != nil && !$0.subtract }) {
+                            Text("点标记由模型判断修改范围，其他位置也可能变化；需要限制范围时可只用圈选或方框。")
+                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    if onlySelection && store.repairEnabled && store.selectionForAI {
+                        SelectionToolsCard(store: store)
+                        Text("在照片上标记后，直接在下方写修改要求并生成。")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 section("参考图（可选）", trailing: limit > 0 ? AnyView(
@@ -120,9 +137,10 @@ struct AIEditPanel: View {
                     }
                 }
                 section("编辑要求") {
-                    composer
-                    if store.supportsJimengSelection && onlySelection && marks > 1 {
-                        Text("画面标了 \(marks) 处。提示词里写「标记1」「标记2」可以分别指代，比如「标记1 换成木椅，标记2 去掉」。")
+                    if !markChips.isEmpty {
+                        Text(marks > 1
+                             ? "画面标了 \(marks) 处，标记已经放进输入框：接着写就行，比如「标记1 换成木椅，标记2 去掉」。"
+                             : "标记已经放进输入框，接着写要改成什么样就行。")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     if !referencePaths.isEmpty {
@@ -167,8 +185,10 @@ struct AIEditPanel: View {
         }
         Divider()
         VStack(alignment: .leading, spacing: 8) {
+                Text("编辑要求").font(.callout.weight(.semibold))
+                composer
                 section("生成比例") {
-                    if onlySelection && hasSelection {
+                    if onlySelection {
                         Text("参考选区时保持原图比例。")
                             .font(.callout).foregroundStyle(.secondary)
                     } else if service?.id == "ideogram" {
@@ -192,6 +212,7 @@ struct AIEditPanel: View {
                     }
                 }
                 Button {
+                    store.aiAnnotations.removeAll { $0.kind == "text" && $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                     store.startAIEdit(prompt: editor.text, onlySelection: onlySelection, references: referencePaths, aspectRatio: chosenRatio,
                                       selectionGuidance: store.supportsJimengSelection ? store.aiSelectionGuidance : "coordinates")
                 } label: {
@@ -253,7 +274,8 @@ struct AIEditPanel: View {
             }
         }
         // 在这一页画出选区就默认只改选区；选区清空则改回整张
-        .onChange(of: store.selectionParts.isEmpty) { _, empty in onlySelection = !empty }
+        .onChange(of: hasSelection) { _, hasMarks in if hasMarks { onlySelection = true } }
+        .onChange(of: onlySelection) { _, selected in if !selected { store.repairEnabled = false; store.selectionForAI = false } }
         .onChange(of: store.imageService) { _, _ in aspectRatio = "auto" }
         // 从选区页点「完成」回来：等面板铺好再把光标放进输入框。
         .onChange(of: store.focusAIEditor) { _, want in
@@ -295,13 +317,15 @@ struct AIEditPanel: View {
     }
 
     /// 输入框：默认只有占位提示；打了 @ 才在框内展开可引用的图片，选完以图片块的形式嵌进文字。
+    /// 画面上标过的位置也以小块留在框里（跟即梦一样），光标能停在它前后，退格能删。
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
             MentionEditor(model: editor,
                           placeholder: "例如：把背景换成雪山，保留人物和构图",
+                          marks: promptMarks,
                           onMention: { if !figures.isEmpty { showMention = true } },
                           onTyping: { if showMention { showMention = false } })
-                .frame(height: showMention ? 88 : 112)
+                .frame(height: showMention ? 80 : 72)
             if showMention { mentionList }
         }
         .padding(10)
@@ -310,6 +334,22 @@ struct AIEditPanel: View {
             showMention ? Color(red: 0.62, green: 0.45, blue: 1.0).opacity(0.7) : Color.white.opacity(0.06),
             lineWidth: 1))
     }
+
+    /// 画面上的编号标记：自动以「小图 + 标记N」留在输入框里，点一下先看全景、再放大到那一块。
+    private var promptMarks: [PromptMark] {
+        guard let photo = store.current else { return [] }
+        let source = photo.previewPath ?? photo.imported.path
+        let points = store.selectionParts.filter { !$0.subtract }
+        return points.indices.map { index in
+            let box = points[index].bounds
+            return PromptMark(title: "标记\(index + 1)", number: index + 1,
+                              thumbPath: box.flatMap { MarkThumbnail.path(photoPath: source, box: $0) },
+                              previewPath: box.flatMap { MarkThumbnail.preview(photoPath: source, box: $0) },
+                              overviewPath: MarkThumbnail.overview(photoPath: source))
+        }
+    }
+
+    private var markChips: [PromptMark] { promptMarks }
 
     /// 缩略图上的编号角标：实底黑底白字，图再小也能看清是第几张。
     private func figureBadge(_ name: String) -> some View {

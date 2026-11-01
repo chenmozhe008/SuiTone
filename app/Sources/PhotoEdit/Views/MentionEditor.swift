@@ -7,6 +7,8 @@ extension NSAttributedString.Key {
     static let mentionName = NSAttributedString.Key("suitone.mentionName")
     /// 图片块对应的文件路径：删掉又插、或者从外面改字之后，鼠标悬停还能找到那张图。
     static let mentionPath = NSAttributedString.Key("suitone.mentionPath")
+    /// 标记块的整张照片（全景）：点开预览先看全景，再放大到标记那一块。
+    static let mentionOverview = NSAttributedString.Key("suitone.mentionOverview")
 }
 
 extension Notification.Name {
@@ -26,7 +28,10 @@ final class MentionEditorModel: ObservableObject {
 
     func applyText(_ value: String) {
         text = value
-        let empty = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // 画面上的标记会自动留在框里，它们不算「用户写了要求」——
+        // 只有标记、没写一句话的时候，「生成」不该亮起来。
+        let content = value.replacingOccurrences(of: "标记[0-9]+", with: "", options: .regularExpression)
+        let empty = content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if empty != isEmpty { isEmpty = empty }
         let hasReferences = value.range(of: "图(?:[2-9]|1[0-4])", options: .regularExpression) != nil
         if hasReferences != hasReferenceMentions { hasReferenceMentions = hasReferences }
@@ -211,7 +216,7 @@ final class MentionTextView: NSTextView {
     }
 
     /// 光标处（或鼠标处）落在哪个图片块上；命中不成矩形就当没点到，免得旁边一个字也弹图。
-    func mention(at point: NSPoint) -> (key: String, name: String, path: String, rect: NSRect)? {
+    func mention(at point: NSPoint) -> (key: String, name: String, path: String, overview: String?, rect: NSRect)? {
         guard let layout = layoutManager, let container = textContainer,
               let storage = textStorage, storage.length > 0 else { return nil }
         let local = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
@@ -223,12 +228,14 @@ final class MentionTextView: NSTextView {
         guard let name = storage.attribute(.mentionName, at: index, effectiveRange: nil) as? String,
               let path = storage.attribute(.mentionPath, at: index, effectiveRange: nil) as? String,
               !path.isEmpty else { return nil }
+        let overview = storage.attribute(.mentionOverview, at: index, effectiveRange: nil) as? String
         let rect = textRect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
-        return ("\(name)|\(path)", name, path, rect)
+        return ("\(name)|\(path)", name, path, overview, rect)
     }
 
-    private func present(_ hit: (key: String, name: String, path: String, rect: NSRect)) {
+    private func present(_ hit: (key: String, name: String, path: String, overview: String?, rect: NSRect)) {
         guard let window, let image = Self.previewImage(path: hit.path) else { return }
+        let overview = hit.overview.flatMap { Self.previewImage(path: $0) }
         let panel = previewPanel ?? {
             let panel = MentionPreviewPanel()
             previewPanel = panel
@@ -237,6 +244,7 @@ final class MentionTextView: NSTextView {
         hoverKey = hit.key
         panel.show(key: hit.key,
                    image: image,
+                   overview: overview,
                    caption: "\(hit.name) · \((hit.path as NSString).lastPathComponent)",
                    above: window.convertToScreen(convert(hit.rect, to: nil)))
     }
@@ -269,6 +277,38 @@ final class MentionTextView: NSTextView {
         ])
     }
 
+    /// 标记块跟着画面走：新标的补进来，画面上删掉的收走；用户自己写的字一个不动。
+    /// 只补「这次新出现的」，所以退格删掉某个标记块之后，它不会又被塞回来。
+    func syncMarkChips(_ marks: [PromptMark], adding added: [PromptMark]) {
+        guard let storage = textStorage else { return }
+        let titles = marks.map(\.title)
+        var present: [(title: String, range: NSRange)] = []
+        storage.enumerateAttribute(.mentionName, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            if let name = value as? String, name.hasPrefix("标记") { present.append((name, range)) }
+        }
+
+        var removed = false
+        for item in present.reversed() where !titles.contains(item.title) {
+            guard shouldChangeText(in: item.range, replacementString: nil) else { continue }
+            storage.replaceCharacters(in: item.range, with: "")
+            removed = true
+        }
+        if removed { didChangeText() }
+
+        let presentTitles = present.map(\.title)
+        let missing = added.filter { !presentTitles.contains($0.title) }
+        guard !missing.isEmpty else { return }
+
+        // 补的块放在文末：不动用户已经写好的那句话，也不抢光标。
+        let caret = selectedRange()
+        for mark in missing {
+            setSelectedRange(NSRange(location: (string as NSString).length, length: 0))
+            insertMark(mark)
+        }
+        let length = (string as NSString).length
+        setSelectedRange(NSRange(location: min(caret.location, length), length: 0))
+    }
+
     /// 插一个图片块（缩略图 + 「图N」），后面跟一个空格。
     func insertMention(name: String, path: String?) {
         guard let storage = textStorage else { return }
@@ -287,6 +327,98 @@ final class MentionTextView: NSTextView {
         didChangeText()
         setSelectedRange(NSRange(location: min(range.location + chip.length, storage.length), length: 0))
         window?.makeFirstResponder(self)
+    }
+
+    /// 画面上的标记也以小块的形式嵌进提示词：跟图片块同一个路子——能点、能删，
+    /// 发出去的文字就是「标记1」这种写法，模型和画面上的编号对得上。
+    func insertMark(_ mark: PromptMark) {
+        guard let storage = textStorage else { return }
+        let metrics = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let attachment = NSTextAttachment()
+        let image = markChipImage(title: mark.title, number: mark.number, thumbPath: mark.thumbPath)
+        attachment.image = image
+        let center = (metrics.ascender + metrics.descender) / 2
+        attachment.bounds = CGRect(x: 0, y: center - image.size.height / 2,
+                                   width: image.size.width, height: image.size.height)
+        let chip = NSMutableAttributedString(attachment: attachment)
+        let chipRange = NSRange(location: 0, length: chip.length)
+        chip.addAttribute(.mentionName, value: mark.title, range: chipRange)
+        // 预览走「特写 + 全景」两张图：点一下先看全景，再放大到标记那一块。
+        if let preview = mark.previewPath ?? mark.thumbPath { chip.addAttribute(.mentionPath, value: preview, range: chipRange) }
+        if let overview = mark.overviewPath { chip.addAttribute(.mentionOverview, value: overview, range: chipRange) }
+        chip.addAttribute(.font, value: metrics, range: chipRange)
+        chip.append(NSAttributedString(string: " ", attributes: [
+            .font: metrics, .foregroundColor: NSColor.labelColor,
+        ]))
+        let range = selectedRange()
+        guard shouldChangeText(in: range, replacementString: nil) else { return }
+        storage.replaceCharacters(in: range, with: chip)
+        didChangeText()
+        setSelectedRange(NSRange(location: min(range.location + chip.length, storage.length), length: 0))
+        window?.makeFirstResponder(self)
+    }
+
+    /// 标记块：一小张框内截图 + 编号，和画布上的编号是同一个数。
+    private func markChipImage(title: String, number: Int, thumbPath: String?) -> NSImage {
+        let key = "mark|\(title)|\(number)|\(thumbPath ?? "")" as NSString
+        if let cached = Self.chipCache.object(forKey: key) { return cached }
+
+        let height: CGFloat = 22
+        let font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        let text = title as NSString
+        let textSize = text.size(withAttributes: [.font: font])
+        let side: CGFloat = 16
+        let leftInset: CGFloat = 3
+        let gap: CGFloat = 4
+        let width = leftInset + side + gap + textSize.width + 7
+        let size = NSSize(width: ceil(width), height: height)
+
+        let scale: CGFloat = 2
+        let image = NSImage(size: size)
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
+                                         pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return image }
+        rep.size = size
+        image.addRepresentation(rep)
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+
+        let body = NSBezierPath(roundedRect: NSRect(origin: .zero, size: size), xRadius: height / 2, yRadius: height / 2)
+        NSColor(white: 0.28, alpha: 1).setFill()
+        body.fill()
+        NSColor(white: 1, alpha: 0.18).setStroke()
+        body.lineWidth = 0.8
+        body.stroke()
+
+        // 左边那格放「框里那一块」的截图：一眼看出标记3 圈的是哪儿。
+        let thumbRect = NSRect(x: leftInset, y: (height - side) / 2, width: side, height: side)
+        let clip = NSBezierPath(roundedRect: thumbRect, xRadius: 4, yRadius: 4)
+        if let thumbPath, let thumb = Self.thumbnail(path: thumbPath, maxPixel: Int(side * 4)) {
+            NSGraphicsContext.saveGraphicsState()
+            clip.addClip()
+            thumb.draw(in: Self.aspectFill(thumb.size, in: thumbRect), from: .zero, operation: .sourceOver, fraction: 1,
+                       respectFlipped: false, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            NSGraphicsContext.restoreGraphicsState()
+        } else {
+            // 没有截图就退回一个编号圆点。
+            NSColor(red: 0.36, green: 0.9, blue: 1, alpha: 1).setFill()
+            NSBezierPath(ovalIn: thumbRect.insetBy(dx: 2, dy: 2)).fill()
+            let digit = "\(number)" as NSString
+            let digitFont = NSFont.systemFont(ofSize: 9, weight: .bold)
+            let digitSize = digit.size(withAttributes: [.font: digitFont])
+            digit.draw(at: NSPoint(x: thumbRect.midX - digitSize.width / 2, y: thumbRect.midY - digitSize.height / 2),
+                       withAttributes: [.font: digitFont, .foregroundColor: NSColor(red: 0.03, green: 0.16, blue: 0.19, alpha: 1)])
+        }
+
+        let textRect = NSRect(x: leftInset + side + gap, y: (height - textSize.height) / 2,
+                              width: textSize.width, height: textSize.height)
+        text.draw(in: textRect, withAttributes: [.font: font, .foregroundColor: NSColor.white])
+
+        NSGraphicsContext.restoreGraphicsState()
+        Self.chipCache.setObject(image, forKey: key)
+        return image
     }
 
     /// 在末尾追加一段纯文字（验收脚本拼提示词用）。
@@ -425,10 +557,24 @@ final class MentionTextView: NSTextView {
     }
 }
 
+/// 输入框里的一个标记块：编号 + 那一块的小图。点一下能放大看框的是哪儿。
+struct PromptMark: Equatable {
+    var title: String
+    var number: Int
+    /// 从当前照片上裁下来的那一块，输入框小方格用。
+    var thumbPath: String?
+    /// 点开浮窗的特写（标记周围一大圈）。
+    var previewPath: String?
+    /// 浮窗第一步的全景（整张照片）。
+    var overviewPath: String?
+}
+
 /// 把 MentionTextView 包进 SwiftUI：没有背景、没有边框，样式交给外层容器。
 struct MentionEditor: NSViewRepresentable {
     @ObservedObject var model: MentionEditorModel
     var placeholder: String
+    /// 画面上现有的标记：它们会以「小图 + 标记N」的形式留在输入框里，点开还能放大。
+    var marks: [PromptMark] = []
     /// 打了 @：外层据此展开候选列表
     var onMention: () -> Void
     /// 继续打字：外层据此收起候选列表
@@ -472,11 +618,18 @@ struct MentionEditor: NSViewRepresentable {
         text.onTyping = onTyping
         text.placeholder = placeholder
         if text.plainText != model.text, !text.hasMarkedText() { text.setPlainText(model.text) }
+        // 只有「标记集合变了」才动输入框，否则每敲一个字都去改一遍，光标和撤销都会乱。
+        if marks != context.coordinator.lastMarks {
+            let added = marks.filter { !context.coordinator.lastMarks.contains($0) }
+            text.syncMarkChips(marks, adding: added)
+            context.coordinator.lastMarks = marks
+        }
         model.view = text
     }
 
     final class Coordinator {
         let model: MentionEditorModel
+        var lastMarks: [PromptMark] = []
         init(model: MentionEditorModel) { self.model = model }
         func update(_ value: String) {
             // 回调一定发生在主线程（文本视图的编辑事件），这里只是把隔离信息补上。

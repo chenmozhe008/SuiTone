@@ -175,8 +175,7 @@ private struct CanvasHeader: View {
     }
 
     /// AI 改图不是普通工具：它要调外部服务、会生成新画面，所以用紫色当身份色。
-    /// 但「有颜色」只留给选中那一个状态：没选中时跟旁边一样是透明底的按钮，
-    /// 只有星星图标带一点紫——以前未选中也挂着一个紫边胶囊，切到选区页还亮着，看着像 AI 改图没退出去。
+    /// 未选中时用淡紫底提示入口；选中时用实心紫色区分当前页面。
     private var aiButton: some View {
         let on = store.inspectorTab == "aiedit"
         return Button {
@@ -185,16 +184,16 @@ private struct CanvasHeader: View {
             HStack(spacing: 5) {
                 Image(systemName: "sparkles").font(.system(size: 11, weight: .bold))
                     .foregroundStyle(on ? AnyShapeStyle(Color.white) : AnyShapeStyle(ToolAccent.ai.text))
-                Text("AI 改图").font(.callout.weight(on ? .semibold : .regular))
+                Text("AI 改图").font(.callout.weight(.semibold))
             }
             .foregroundStyle(on ? Color.white : Color.white.opacity(0.82))
             .padding(.horizontal, 10)
             .frame(height: 26)
             .background {
-                if on { ToolAccent.ai.fill }
+                if on { ToolAccent.ai.fill } else { Color.purple.opacity(0.18) }
             }
             .clipShape(Capsule())
-            .overlay(Capsule().stroke(on ? ToolAccent.ai.border.opacity(0.9) : Color.clear, lineWidth: 0.8))
+            .overlay(Capsule().stroke(on ? ToolAccent.ai.border.opacity(0.9) : Color.purple.opacity(0.38), lineWidth: 0.8))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

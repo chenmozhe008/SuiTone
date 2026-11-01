@@ -15,6 +15,17 @@ final class WorkspaceStore {
     var analysisError: String?
     var analysisAssetID: String?
     var analysisRequestID = UUID()
+    /// 真的有一次「识别画面区域」在路上。界面上的转圈只看它，不看「有没有结果」，
+    /// 否则只要有别处把 analysis 清空、又没人重新请求，转圈就永远停不下来。
+    var analysisLoading = false
+    /// 这张底图问过一次区域识别了。用来区分「还没问」和「问过没结果」——
+    /// 前者该转圈等一下，后者该给「重新识别」，不能一直转。
+    var analysisAttemptAssetID: String?
+    /// 这次识别是什么时候发出的。同一张图在跑的不重复发，但超过 45 秒还没回来就允许重发，
+    /// 免得一次没回来的请求把面板永久锁在转圈上。
+    var analysisStartedAt: Date?
+    /// 验收用：谁把 analysis 清掉的，按顺序记下来（换照片、换底图、撤销……）。
+    var analysisClearedBy: [String] = []
     var overlay = ""
     var manualOverlay: String?
     /// 局部区域的轮廓图（透明底，只画边缘），选中区域时常驻显示
@@ -126,6 +137,13 @@ final class WorkspaceStore {
     var repairTool = "brush"
     /// 从 AI 改图进入选区时，使用当前模型对应的选法。
     var selectionForAI = false
+    var aiAnnotations: [AIAnnotation] = []
+    /// 选中了哪一条文字批注：选中才能拖、才能改颜色。
+    var activeAnnotationIndex: Int?
+    /// 正在输入的是哪一条；nil 表示不在输入状态（选中还在）。
+    var editingAnnotationIndex: Int?
+    var annotationDraft: [[Double]] = []
+    var annotationColor = "yellow"
     /// 从选区返回 AI 改图后是否要把光标放进输入框（一次性）。
     var focusAIEditor = false
     var aiSelectionGuidance: String {
@@ -136,18 +154,29 @@ final class WorkspaceStore {
         return imageService == "jimeng" && (model.hasPrefix("doubao-seedream-5-0-pro") || model.hasPrefix("doubao-seedream-5-0-flash"))
     }
 
+    /// 画面上能直接摆弄标记和文字的地方：选区页，或者 AI 改图页里正在用参考标记。
+    /// 以前只认 `repairEnabled`，从选区返回 AI 改图后标记就「看得见、动不了」——
+    /// 写完字还想拖一下、或者就在这一页补一笔，都得能行。
+    var annotationEditingEnabled: Bool {
+        guard selectionForAI, supportsJimengSelection else { return false }
+        return repairEnabled || inspectorTab == "aiedit"
+    }
+
     func openAISelection() {
         selectionForAI = true
         // 即梦模式默认「标记」；已有标记时保留上次用的画笔／圈选，别把人打断。
-        if supportsJimengSelection, selectionParts.isEmpty || !["mark", "brush", "lasso"].contains(repairTool) {
+        if supportsJimengSelection, (selectionParts.isEmpty && aiAnnotations.isEmpty) || !["mark", "brush", "lasso", "ink", "arrow", "text"].contains(repairTool) {
             repairTool = "mark"
         }
-        inspectorTab = "selection"
+        if inspectorTab == "aiedit" { repairEnabled = true; splitCompare = false }
+        else { inspectorTab = "selection" }
     }
 
     /// 标完位置回 AI 改图，并把光标放进输入框——以前要自己找回来，还点不到输入。
     func finishAISelection() {
         guard selectionForAI else { return }
+        // 回 AI 改图页之前先把没写完的文字收尾：空框不留，写好的保持选中。
+        finishAnnotationText()
         inspectorTab = "aiedit"
         focusAIEditor = true
     }
@@ -375,6 +404,21 @@ final class WorkspaceStore {
             if let refs = options["aiRefs"] as? String {
                 aiEditReferences = refs.split(separator: "|").map(String.init).filter { !$0.isEmpty }
             }
+            // 验收用：加一张参考图并真的跑一次匹配，复现「匹配完局部调整一直在转」。`-matchRefs "ref.jpg"`
+            if let refs = options["matchRefs"] as? String {
+                Task {
+                    for path in refs.split(separator: "|") {
+                        importURLs([URL(fileURLWithPath: String(path))], reference: true)
+                    }
+                    try? await Task.sleep(for: .milliseconds(2500))
+                    print("debugMatch 匹配前 分析=\(analysis == nil ? "nil" : "有") 正在识别=\(analysisLoading) 清空记录=\(analysisClearedBy)")
+                    match()
+                    try? await Task.sleep(for: .seconds(6))
+                    print("debugMatch 匹配后 分析=\(analysis == nil ? "nil" : "有") 正在识别=\(analysisLoading) "
+                          + "错误=\(analysisError ?? "-") 清空记录=\(analysisClearedBy) 页=\(inspectorTab)")
+                    fflush(stdout)
+                }
+            }
             // 这几个开关要赶在切页面前设好：面板是切页那一瞬间 onAppear 的，
             // 晚一步设就等于没设（以前 -aiMention 一直是这个毛病）。
             if options["aiMention"] != nil { aiMentionDemo = true }
@@ -427,6 +471,19 @@ final class WorkspaceStore {
                 inspectorTab = "crop"
                 cropDraft = box
             }
+            // 验收用：进页时就用某个工具、带上一条文字批注，省得每次手点。
+            // `-repairTool text -annotationText "0.3,0.35:把这块换成晚霞"`
+            if let tool = options["repairTool"] as? String { repairTool = tool }
+            if let spec = (options["annotationText"] as? String)?.split(separator: ":", maxSplits: 1) {
+                let numbers = spec[0].split(separator: ",").compactMap { Double($0) }
+                if numbers.count == 2 {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    aiAnnotations.append(AIAnnotation(kind: "text", points: [Array(numbers.prefix(2))],
+                                                      color: annotationColor,
+                                                      text: spec.count > 1 ? String(spec[1]) : ""))
+                    activeAnnotationIndex = aiAnnotations.count - 1
+                }
+            }
             // 验收用：往窗口里注入一次真实拖动，验证裁切框真的能拖。`-debugDrag "0.28,0.30,0.55,0.70"`
             if let spec = options["debugDrag"] as? String {
                 try? await Task.sleep(for: .milliseconds(1200))
@@ -435,6 +492,14 @@ final class WorkspaceStore {
                                         guard let self else { return "?" }
                                         return "\(inspectorTab) 已写入=\(String(describing: current?.parameters.crop))"
                                     })
+            }
+            // 验收用：真点一下画面（可指定连击），验「单击只选中、双击才新建」。`-debugClick "0.42,0.55@2"`
+            if let spec = options["debugClick"] as? String {
+                try? await Task.sleep(for: .milliseconds(1400))
+                await DebugClick.run(spec) { [weak self] in
+                    guard let self else { return "?" }
+                    return "批注=\(aiAnnotations.map { "\($0.kind):\($0.text)" }) 选中=\(String(describing: activeAnnotationIndex)) 输入=\(String(describing: editingAnnotationIndex))"
+                }
             }
             // 验收用：真按一次回车，确认它等于点「确定」。`-debugKey return`
             if let key = options["debugKey"] as? String, key == "return" {
@@ -523,8 +588,8 @@ final class WorkspaceStore {
             cropDraft = nil
             inspectorTab = lastMainTab
         }
-        currentID = firstSelected; analysis = nil; overlay = ""; clearRepairSelection(); localRegion = nil
-        analysisTask?.cancel(); analysisTask = nil; analysisAssetID = nil; analysisError = nil
+        currentID = firstSelected; clearAnalysis("换照片"); overlay = ""; clearRepairSelection(); localRegion = nil
+        analysisTask?.cancel(); analysisTask = nil; analysisAssetID = nil; analysisError = nil; analysisLoading = false
         // 裁切框跟着照片一起换：不重置的话，上一张框好的范围会画在新照片上。
         cropDraft = current.map { $0.parameters.crop ?? [0, 0, 1, 1] }
         // 换到新照片时框收起来：这张还没开始裁，别一上来就压着上一张的框。
@@ -534,17 +599,39 @@ final class WorkspaceStore {
         if current?.ready == true { schedulePreview(); loadStyleTiles(); loadAnalysis() }
     }
 
+    /// 该给「重新识别」而不是继续转圈：问过、没在跑、也没有结果。
+    /// 界面上转圈只表示「真有一次识别在路上」，不能拿「没有结果」当「还在算」。
+    var analysisNeedsRetry: Bool {
+        analysis == nil && analysisError == nil && !analysisLoading
+            && analysisAttemptAssetID != nil && analysisAttemptAssetID == current?.assetID
+    }
+
+    /// 清掉区域识别结果时一律走这里：记下原因，好查「转圈停不下来」是哪一步造成的。
+    func clearAnalysis(_ reason: String) {
+        if analysis != nil { analysisClearedBy.append(reason) }
+        if analysisClearedBy.count > 12 { analysisClearedBy.removeFirst() }
+        analysis = nil
+    }
+
     func loadAnalysis() {
         guard let photo = current, photo.ready else { return }
-        if analysisTask != nil && analysisAssetID == photo.assetID { return }
+        // 同一张图正在识别就等它；但超过 45 秒还没回来就当作丢了，重发一次，
+        // 不然一次没回来的请求能把面板永久锁在转圈上。
+        if analysisTask != nil, analysisAssetID == photo.assetID,
+           let started = analysisStartedAt, Date().timeIntervalSince(started) < 45 { return }
         analysisTask?.cancel()
         let requestID = UUID()
         analysisRequestID = requestID
         analysisAssetID = photo.assetID
+        analysisAttemptAssetID = photo.assetID
+        analysisStartedAt = Date()
         analysisError = nil
+        analysisLoading = true
         analysisTask = Task {
             defer {
-                if analysisRequestID == requestID { analysisTask = nil; analysisAssetID = nil }
+                if analysisRequestID == requestID {
+                    analysisTask = nil; analysisAssetID = nil; analysisLoading = false; analysisStartedAt = nil
+                }
             }
             do {
                 let response: AnalysisResponse = try await engine.request("analyze", body: ["id": photo.assetID])
@@ -658,8 +745,13 @@ final class WorkspaceStore {
             photos[i].notes = snapshot.notes
             photos[i].quality = snapshot.quality
         }
-        overlay = ""; showOriginal = false; versionPreview = nil; analysis = nil
+        overlay = ""; showOriginal = false; versionPreview = nil
+        // 撤销／重做可能把照片换回另一版底图，区域得跟着新画面重新识别；
+        // 只清不重新请求的话，「局部调整」会停在一句「正在识别画面区域…」上。
+        let hadAnalysis = analysis != nil
+        clearAnalysis("撤销或重做")
         schedulePreview()
+        if hadAnalysis { loadAnalysis() }
         if grid { refreshGrid() }
     }
 
@@ -691,6 +783,8 @@ final class WorkspaceStore {
     /// Esc：从选区回到 AI 改图，或退出当前局部区域；没处理到就返回 false，把按键让回系统。
     @discardableResult
     func escapeCurrent() -> Bool {
+        // 正在写文字：Esc 先收这一段输入，别一下把人弹出这一页。
+        if editingAnnotationIndex != nil { finishAnnotationText(); return true }
         if inspectorTab == "selection" && selectionForAI { finishAISelection(); return true }
         if localRegion != nil { selectLocalRegion(nil); return true }
         return false

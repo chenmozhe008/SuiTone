@@ -6,6 +6,10 @@ import segmentation
 
 REGIONS = ('water', 'sky', 'land', 'person')
 
+# 室内／人造物占主导时，小块地面或水面可能是亮边反光的误判。
+INDOOR_LIMIT = 0.7
+INDOOR_SMALL_REGION_LIMIT = 0.03
+
 
 class Analysis:
     def __init__(self, image, rgb=None, probability_result=None):
@@ -13,6 +17,7 @@ class Analysis:
         self.rgb = np.asarray(image, np.float64) / 255 if rgb is None else rgb
         self.lab = rgb2lab(self.rgb)
         p = probability_result if probability_result is not None else segmentation.probabilities(image)
+        self.indoor_share = segmentation.dominant_share(image, segmentation.INDOOR, p)
         water = segmentation.mask(image, ['water', 'sea', 'river', 'lake', 'swimming pool'], p)
         sky = segmentation.mask(image, ['sky'], p)
         self.water, self.sky = masks(image, self.lab, (water, sky))
@@ -41,13 +46,18 @@ class Analysis:
 
     def summary(self):
         result = {}
+        # 手工拼出来的 Analysis（测试、缓存复用）没有这张表的统计，按「不是室内」处理。
+        indoor = getattr(self, 'indoor_share', 0.0) >= INDOOR_LIMIT
         for name in REGIONS:
             m = self.region(name)
             selected = m > .65
             area = float(selected.mean())
             confidence = float(m[selected].mean()) if selected.any() else 0
-            result[name] = {'area': area, 'confidence': confidence,
-                            'available': area >= (.003 if name=='person' else .01) and confidence >= .7}
+            available = area >= (.003 if name=='person' else .01) and confidence >= .7
+            # 保留室内窗景、鱼缸等较大区域，只抑制小块疑似误判。
+            if available and indoor and name in ('land', 'water') and area < INDOOR_SMALL_REGION_LIMIT:
+                available = False
+            result[name] = {'area': area, 'confidence': confidence, 'available': available}
         return result
 
     def overlay(self, name):

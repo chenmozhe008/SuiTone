@@ -514,7 +514,7 @@ class Engine:
         path=self.folder/(uuid4().hex+'-repair-overlay.png');save_new(overlay,path)
         return dict(overlay=str(path),pixels=int((m>0).sum()))
 
-    def selection_overlay(self,key,selection,color=None):
+    def selection_overlay(self,key,selection,color=None,raw=None):
         """正在画的选区合成后的样子：透明底上选中部分半透明填充、边缘白线，叠在预览上看加减后的真实结果。
         color='cyan'（AI 改图页用）时填充为青色，跟普通选区的淡红区分开。"""
         import cv2
@@ -524,9 +524,11 @@ class Engine:
         if fill is None:raise ValueError('选区颜色无效')
         shape_input(selection.get('strokes'),selection.get('radius'),selection.get('polygon'),selection.get('point'));parts_input(selection.get('parts'))
         context,_=self.analysis(key)
-        inside=(shape_mask(context.image,selection.get('strokes'),selection.get('radius'),selection.get('polygon'),
+        import geometry as geometry_module
+        image = geometry_module.apply(context.image, parameters(raw or {}))
+        inside=(shape_mask(image,selection.get('strokes'),selection.get('radius'),selection.get('polygon'),
                            selection.get('point'),selection.get('parts'),allow_large=True)>.5).astype(np.uint8)
-        width=max(2,context.image.width//500)
+        width=max(2,image.width//500)
         line=cv2.dilate(inside,np.ones((width*2+1,width*2+1),np.uint8))-cv2.erode(inside,np.ones((3,3),np.uint8))
         rgba=np.zeros((*inside.shape,4),np.uint8);rgba[inside>0]=fill
         rgba[cv2.dilate(line,np.ones((3,3),np.uint8))>0]=(0,0,0,110);rgba[line>0]=(255,255,255,235)
@@ -748,7 +750,7 @@ def serve(root, token, watch_stdin=True):
                                                                     data.get('strokes'),data.get('radius'),data.get('polygon'),data.get('point'),data.get('parts'))
                     elif self.path=='/repair-mask': result=engine.repair_mask(data['id'],data['box'],data.get('classes'),data.get('keep'),
                                                                               data.get('strokes'),data.get('radius'),data.get('polygon'),data.get('point'),data.get('parts'))
-                    elif self.path=='/selection-overlay': result=engine.selection_overlay(data['id'],data['selection'],data.get('color'))
+                    elif self.path=='/selection-overlay': result=engine.selection_overlay(data['id'],data['selection'],data.get('color'),data.get('params'))
                     elif self.path=='/region-outline': result=engine.region_outline(data['id'],data['params'],data['name'])
                     elif self.path=='/manual-mask-overlay': result=engine.manual_mask_overlay(data['id'],data['params'],data['name'])
                     elif self.path=='/adopt-generated': result=engine.adopt_generated(data['id'],data['path'])

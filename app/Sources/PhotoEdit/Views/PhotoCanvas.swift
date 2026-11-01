@@ -5,6 +5,9 @@ struct PhotoCanvas: View {
     @Bindable var store: WorkspaceStore
     @State private var drawing = false
     @State private var drawingChatSelection = false
+    @State private var textMoveStart: [Double]?
+    @State private var draggedTextIndex: Int?
+    @FocusState private var focusedTextIndex: Int?
     /// 裁切拖动：按下时抓到的框和手柄，整段拖动沿用，不跟着重算
     @State private var cropStart: [Double]?
     @State private var cropHandle: CropGeometry.Handle?
@@ -55,7 +58,11 @@ struct PhotoCanvas: View {
                             .allowsHitTesting(false)
                     }
                     // 即梦标记只有点和框：自己在画面上画标记，不去分割照片。
-                    if store.drawsMarksLocally, store.repairDraft == nil { markShapes(w: w, h: h) }
+                    if store.supportsJimengSelection && (store.selectionForAI || store.inspectorTab == "aiedit"), store.repairDraft == nil { markShapes(w: w, h: h) }
+                    if store.supportsJimengSelection && (store.selectionForAI || store.inspectorTab == "aiedit") {
+                        annotationShapes(w: w, h: h)
+                        annotationTextFields(w: w, h: h)
+                    }
                     // 每个标记钉一个编号，跟即梦一样：提示词里说「标记1」时，画面上能对上号。
                     if store.usesSelectionParts, store.repairDraft == nil {
                         ForEach(Array(store.selectionParts.filter { !$0.subtract }.enumerated()), id: \.offset) { index, part in
@@ -109,10 +116,28 @@ struct PhotoCanvas: View {
                     if drawingChatSelection { drawingChatSelection = false; return }
                     let tap=hypot(value.translation.width,value.translation.height)<4
                     let point=[Double(min(1,max(0,value.location.x/w))),Double(min(1,max(0,value.location.y/h)))]
+                    if store.annotationEditingEnabled && ["ink", "arrow", "text"].contains(store.repairTool) {
+                        if store.repairTool == "text" {
+                            let hit = AnnotationTextLayout.hitTest(value.startLocation, in: CGSize(width: w, height: h), annotations: store.aiAnnotations)
+                            if tap {
+                                // 点空白＝就在这儿写；点在字上＝选中它，选中后再点一下才改字。
+                                applyTextClick(AnnotationTextRules.click(hit: hit, active: store.activeAnnotationIndex),
+                                               at: point)
+                            } else if let index = draggedTextIndex {
+                                // 拖完保持选中，接着还能改颜色、接着再拖。
+                                store.activeAnnotationIndex = index
+                            }
+                            draggedTextIndex = nil; textMoveStart = nil
+                        } else if store.annotationDraft.count >= 2 && !tap {
+                            store.aiAnnotations.append(AIAnnotation(kind: store.repairTool, points: store.annotationDraft, color: store.annotationColor))
+                        }
+                        store.annotationDraft = []
+                        return
+                    }
                     if store.repairEnabled && store.usesSelectionParts {
                         guard !store.busy, store.repairDraft == nil else {return}
                         if store.repairTool == "object" { if tap { store.repairPoint=point; store.commitSelectionPart() } }
-                        else if store.repairTool == "mark" && tap { store.repairPoint = point; store.commitSelectionPart() }
+                        else if store.repairTool == "mark" && tap { store.selectionDraftBox = nil; store.repairPoint = point; store.commitSelectionPart() }
                         else { drawing=false; store.commitSelectionPart() }
                         return
                     }
@@ -145,9 +170,35 @@ struct PhotoCanvas: View {
                                                   to:[clamp(value.location.x/w),clamp(value.location.y/h)])
                         return
                     }
-                    guard store.repairEnabled, !store.busy, store.repairDraft == nil else {return}
+                    // AI 改图页上标记也要能拖：那一页 repairEnabled 是 false，
+                    // 但「写完字顺手挪一下」多半就发生在回到这一页之后。
+                    guard store.repairEnabled || store.annotationEditingEnabled, !store.busy, store.repairDraft == nil else {return}
                     let clamp:(CGFloat)->Double={Double(min(1,max(0,$0)))}
                     let point=[clamp(value.location.x/w),clamp(value.location.y/h)]
+                    if store.annotationEditingEnabled && store.repairTool == "text" {
+                        if draggedTextIndex == nil, let hit = AnnotationTextLayout.hitTest(value.startLocation, in: CGSize(width: w, height: h), annotations: store.aiAnnotations) {
+                            draggedTextIndex = hit
+                            textMoveStart = store.aiAnnotations[hit].points.first
+                            store.activeAnnotationIndex = hit
+                            store.annotationColor = store.aiAnnotations[hit].color
+                        }
+                        if hypot(value.translation.width, value.translation.height) >= 4,
+                           let index = draggedTextIndex, let start = textMoveStart, store.aiAnnotations.indices.contains(index) {
+                            // 一拖就离开输入框：拖的是位置，不是在选字。
+                            if store.editingAnnotationIndex == index { store.finishAnnotationText() }
+                            store.aiAnnotations[index].points = [[min(1, max(0, start[0] + value.translation.width / w)),
+                                                                  min(1, max(0, start[1] + value.translation.height / h))]]
+                        }
+                        return
+                    }
+                    if store.annotationEditingEnabled && ["ink", "arrow"].contains(store.repairTool) {
+                        let start = [clamp(value.startLocation.x/w), clamp(value.startLocation.y/h)]
+                        if store.repairTool == "arrow" { store.annotationDraft = [start, point] }
+                        else if store.annotationDraft.isEmpty { store.annotationDraft = [start, point] }
+                        else if store.annotationDraft.count < 5000 { store.annotationDraft.append(point) }
+                        return
+                    }
+                    guard store.repairEnabled else { return }
                     switch store.repairTool {
                     case "brush":
                         // 每次按下开始一笔新的轨迹；多笔累加，「重新选择」清空。
@@ -158,8 +209,8 @@ struct PhotoCanvas: View {
                     case "lasso":
                         if !drawing {drawing=true;store.repairMaskOverlay=nil;store.repairPolygon=[point]}
                         else if let last=store.repairPolygon.last,hypot(last[0]-point[0],last[1]-point[1])>0.004 {store.repairPolygon.append(point)}
-                    case "box":
-                        guard value.translation != .zero else {return}
+                    case "box", "mark":
+                        guard hypot(value.translation.width, value.translation.height) >= 4 else { return }
                         store.repairMaskOverlay=nil
                         let x0=clamp(value.startLocation.x/w),y0=clamp(value.startLocation.y/h)
                         let frame=[min(x0,point[0]),min(y0,point[1]),max(x0,point[0]),max(y0,point[1])]
@@ -205,7 +256,8 @@ struct PhotoCanvas: View {
                         canvasLabel(store.overlay.hasPrefix("selection-") ? "选区" : RegionNames.title(store.overlay)+"选区").padding(10)
                     }
                     else if store.repairEnabled && store.usesSelectionParts && store.repairDraft == nil {
-                        canvasLabel(selectionHint).padding(10)
+                        // 这行提示压在白框／画面上，别再让它吃掉落在左下角的点击。
+                        canvasLabel(selectionHint).padding(10).allowsHitTesting(false)
                     }
                 }
             } else {
@@ -218,6 +270,23 @@ struct PhotoCanvas: View {
             }
         }
         .onChange(of: store.cropEditing) { _, _ in cropViewOffset = .zero }
+        .onChange(of: store.activeAnnotationIndex) { _, index in
+            if index == nil { draggedTextIndex = nil; textMoveStart = nil }
+        }
+        // 「是不是在输入」放在 store 里：右侧「改文字」按钮和画面双击走同一条路。
+        .onChange(of: store.editingAnnotationIndex) { _, index in
+            Task { @MainActor in
+                await Task.yield()
+                if store.editingAnnotationIndex == index { focusedTextIndex = index }
+            }
+        }
+        .onChange(of: focusedTextIndex) { old, new in
+            // 点到别处丢了焦点＝这一段输入结束，空框顺手收掉。
+            guard new == nil, let editing = store.editingAnnotationIndex, editing == old else { return }
+            store.finishAnnotationText()
+        }
+        // 换工具、换照片时把没写完的那一段收尾，免得回来还挂在输入状态。
+        .onChange(of: store.repairTool) { _, _ in store.finishAnnotationText() }
         .onChange(of: store.current?.parameters.angle) { _, _ in cropViewOffset = .zero }
         .onChange(of: store.currentID) { _, _ in cropViewOffset = .zero }
         .dropDestination(for:URL.self) {urls,_ in store.importURLs(urls);return true}
@@ -288,6 +357,87 @@ struct PhotoCanvas: View {
                 }
             }
         }.frame(width:w,height:h).allowsHitTesting(false)
+    }
+
+    private func annotationShapes(w: CGFloat, h: CGFloat) -> some View {
+        let draft = store.annotationDraft.isEmpty ? [] : [AIAnnotation(kind: store.repairTool, points: store.annotationDraft, color: store.annotationColor)]
+        return Canvas { context, _ in
+            for item in store.aiAnnotations + draft {
+                let color: Color = ["red": .red, "yellow": .yellow, "green": .green, "blue": .cyan, "white": .white][item.color] ?? .yellow
+                let points = item.points.map { CGPoint(x: $0[0] * w, y: $0[1] * h) }
+                guard let first = points.first else { continue }
+                if item.kind != "text" && points.count >= 2 {
+                    var path = Path(); path.move(to: first)
+                    for point in points.dropFirst() { path.addLine(to: point) }
+                    if item.kind == "arrow", let end = points.last {
+                        let angle = atan2(end.y - first.y, end.x - first.x), length: CGFloat = 12
+                        path.move(to: CGPoint(x: end.x - length * cos(angle - 0.55), y: end.y - length * sin(angle - 0.55)))
+                        path.addLine(to: end)
+                        path.addLine(to: CGPoint(x: end.x - length * cos(angle + 0.55), y: end.y - length * sin(angle + 0.55)))
+                    }
+                    context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: max(2, min(w, h) / 250), lineCap: .round, lineJoin: .round))
+                }
+            }
+        }.frame(width: w, height: h).allowsHitTesting(false)
+    }
+
+    private func annotationTextFields(w: CGFloat, h: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(store.aiAnnotations.enumerated()), id: \.offset) { index, item in
+                if item.kind == "text", let p = item.points.first {
+                    let color: Color = ["red": .red, "yellow": .yellow, "green": .green, "blue": .cyan, "white": .white][item.color] ?? .yellow
+                    let fieldWidth = AnnotationTextLayout.fieldWidth(item, size: CGSize(width: w, height: h))
+                    Group {
+                    if store.editingAnnotationIndex == index {
+                        TextField("输入文字", text: Binding(
+                        get: { index < store.aiAnnotations.count ? store.aiAnnotations[index].text : "" },
+                        set: { if index < store.aiAnnotations.count { store.aiAnnotations[index].text = String($0.prefix(200)) } }))
+                        .textFieldStyle(.plain)
+                        .focused($focusedTextIndex, equals: index)
+                        // 回车只结束输入，不把这条收走：写完还能改颜色、拖动、再点一下改字。
+                        .onSubmit { store.finishAnnotationText() }
+                        .onExitCommand { store.finishAnnotationText() }
+                    } else {
+                        Text(item.text.isEmpty ? "输入文字" : item.text)
+                            .lineLimit(1).allowsHitTesting(false)
+                    }
+                    }
+                        .font(.system(size: max(12, min(w, h) / 28), weight: .semibold))
+                        .foregroundStyle(color)
+                        .frame(width: fieldWidth, alignment: .leading)
+                        // 只在字的后面垫一层很淡的底，保证在任何画面上都读得清，又不遮住照片。
+                        .padding(4).background(.black.opacity(store.activeAnnotationIndex == index ? 0.4 : 0.16), in: RoundedRectangle(cornerRadius: 4))
+                        .overlay(RoundedRectangle(cornerRadius: 4)
+                            .stroke(store.activeAnnotationIndex == index ? color : .clear,
+                                    style: StrokeStyle(lineWidth: 1, dash: store.activeAnnotationIndex == index && store.editingAnnotationIndex != index ? [4, 3] : [])))
+                        // 选中时在字中间压一个十字：整块都能拖，这个十字只是告诉人「这儿能拖」。
+                        .overlay {
+                            if store.activeAnnotationIndex == index && store.editingAnnotationIndex != index
+                                && store.annotationEditingEnabled && store.repairTool == "text" {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 18, height: 18)
+                                    .background(.black.opacity(0.55), in: Circle())
+                                    .overlay(Circle().stroke(color, lineWidth: 1))
+                                    .help("按住拖动这段文字")
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .position(x: p[0] * w + fieldWidth / 2 + 4, y: p[1] * h + max(12, min(w, h) / 28) / 2 + 4)
+                }
+            }
+        }.frame(width: w, height: h).allowsHitTesting(store.editingAnnotationIndex != nil)
+    }
+
+    /// 文字批注「点一下」的全部结果。点空白就是在这儿写，跟即梦一样；
+    /// 已有的字先选中，再点一下才进输入框——拖得动的那一下不会被当成改字。
+    private func applyTextClick(_ action: AnnotationTextClick, at point: [Double]) {
+        switch action {
+        case .select(let index): store.selectAnnotationText(index)
+        case .edit(let index): store.beginEditingAnnotationText(index)
+        case .create: store.finishAnnotationText(); store.addAnnotationText(at: point)
+        }
     }
 
     /// 修复、看选区或整张看原图时不叠加滑动对比，避免两种对比同时出现。
@@ -381,6 +531,15 @@ struct PhotoCanvas: View {
 
     /// 画选区时左下角的一行提示，代替以前压在照片上方的工具条。
     private var selectionHint: String {
+        if store.selectionForAI && store.supportsJimengSelection {
+            switch store.repairTool {
+            case "mark": return "标记：点选位置或拖出方框"
+            case "text": return "文字：点一下写字，回车结束；按住字拖动，再点一下改字"
+            case "arrow": return "箭头：拖动指向要修改的位置"
+            case "ink": return "涂画：在照片上画出说明"
+            default: break
+            }
+        }
         let tool: String
         switch store.repairTool {
         case "brush": tool = "画笔"

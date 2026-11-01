@@ -241,7 +241,7 @@ extension WorkspaceStore {
         if currentAlbumID == id {
             currentAlbumID = nil; albumSteps = []
             photos = []; references = []; selectedIDs = []; currentID = nil
-            analysis = nil; overlay = ""; undoChanges = []; redoChanges = []; activeStepID = nil
+            clearAnalysis("删除图集"); overlay = ""; undoChanges = []; redoChanges = []; activeStepID = nil
             status = "已移除图集「\(album.title)」，照片文件未删除"
         }
     }
@@ -262,7 +262,7 @@ extension WorkspaceStore {
         syncAlbum()
         photos = []; references = []; selectedIDs = []; currentID = nil
         currentAlbumID = nil; albumSteps = []
-        analysis = nil; overlay = ""; undoChanges = []; redoChanges = []; grid = false; activeStepID = nil
+        clearAnalysis("新建工作区"); overlay = ""; undoChanges = []; redoChanges = []; grid = false; activeStepID = nil
         status = "已新建图集，请选择照片"
         chooseImport()
     }

@@ -103,13 +103,16 @@ extension WorkspaceStore {
     /// Commit only when the entire photo still matches the state used to prepare the result.
     @discardableResult func commitPrepared(_ prepared: PhotoRecord, expected: EditSnapshot) -> Bool {
         guard let i = photos.firstIndex(where: { $0.id == prepared.id }), photos[i].snapshot == expected else { return false }
-        if currentID == prepared.id && photos[i].assetID != prepared.assetID {
-            analysis = nil; overlay = ""; styleTiles = [:]; selectionBox = nil; repairMaskOverlay = nil
+        // 换了底图（移除杂物、AI 生成版本）才需要重认区域；只是调色不用，参数不影响识别。
+        let rebased = currentID == prepared.id && photos[i].assetID != prepared.assetID
+        if rebased {
+            clearAnalysis("换了底图"); overlay = ""; styleTiles = [:]; selectionBox = nil; repairMaskOverlay = nil
         }
         photos[i].assetID = prepared.assetID; photos[i].parameters = prepared.parameters
         photos[i].operations = prepared.operations; photos[i].quality = prepared.quality
         photos[i].lookName = prepared.lookName; photos[i].notes = prepared.notes
         photos[i].previewPath = prepared.previewPath; photos[i].ready = prepared.ready
+        if rebased { loadAnalysis() }
         return true
     }
 

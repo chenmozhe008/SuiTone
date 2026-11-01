@@ -71,3 +71,19 @@ def mask(image, names, result=None):
     ids = [i for i, name in labels.items() if any(n in name.split(', ') for n in names)]
     small = p[ids].sum(0) if ids else np.zeros(p.shape[1:], np.float32)
     return np.clip(np.asarray(Image.fromarray(small).resize(image.size, Image.Resampling.BICUBIC)), 0, 1)
+
+
+# 室内／人造物：墙面、地面板、家具、窗框。这些类别占满画面时，说明模型看到的不是户外，
+# 这时候它给出的「山／土」多半是亮边、反光被看错了（比如一张太空照，黑底认成墙、地球亮边认成山）。
+INDOOR = ('wall', 'floor', 'ceiling', 'curtain', 'windowpane', 'door', 'stairway', 'column',
+          'bannister', 'table', 'chair', 'cabinet', 'screen', 'computer', 'bed', 'sofa',
+          'bookcase', 'counter', 'mirror', 'lamp', 'light', 'armchair', 'wardrobe',
+          'chest of drawers', 'coffee table', 'cradle', 'seat', 'shelf')
+
+
+def dominant_share(image, names, result=None):
+    """按「每个像素最可能的类别」算这些类别占多大比例。比平均概率稳：小面积误判不会顶上来。"""
+    p, labels = result if result is not None else probabilities(image)
+    ids = [i for i, name in labels.items() if any(n in name.split(', ') for n in names)]
+    if not ids: return 0.0
+    return float(np.isin(p.argmax(0), ids).mean())

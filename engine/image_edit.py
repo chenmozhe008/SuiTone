@@ -300,7 +300,15 @@ def marked_selection_image(image, hard, parts=None):
                 continue
             x0, y0 = int(bounds[0] * w), int(bounds[1] * h)
             x1, y1 = int(bounds[2] * w), int(bounds[3] * h)
-            cv2.rectangle(marked, (x0, y0), (x1, y1), color, thickness)
+            if part.get('box'):
+                cv2.rectangle(marked, (x0, y0), (x1, y1), color, thickness)
+            elif part.get('point'):
+                cv2.circle(marked, (x0, y0), max(5, thickness * 3), color, thickness, cv2.LINE_AA)
+            else:
+                paths = [part['polygon']] if part.get('polygon') else (part.get('strokes') or [])
+                for path in paths:
+                    points = np.array([[round(p[0]*w), round(p[1]*h)] for p in path], dtype=np.int32)
+                    if len(points) >= 2: cv2.polylines(marked, [points], bool(part.get('polygon')), color, thickness, cv2.LINE_AA)
             radius = max(12, round(min(w, h) / 40))
             cx = int(np.clip(x1 + radius * .7, radius, w - radius))
             cy = int(np.clip(y0, radius, h - radius))
@@ -315,6 +323,50 @@ def marked_selection_image(image, hard, parts=None):
     contours, _ = cv2.findContours(stencil, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
     cv2.drawContours(marked, contours, -1, color, thickness)
     return Image.fromarray(marked, 'RGB')
+
+
+def draw_annotations(image, annotations):
+    """Draw visual instructions on a disposable input image, never on the original."""
+    from PIL import ImageDraw, ImageFont
+    result = image.copy().convert('RGB')
+    draw = ImageDraw.Draw(result)
+    w, h = result.size
+    colors = {'red': '#ff4057', 'yellow': '#ffd34e', 'green': '#55dc8b',
+              'blue': '#46adff', 'white': '#ffffff'}
+    width = max(2, round(min(w, h) / 250))
+    for item in annotations:
+        points = [(round(p[0] * (w - 1)), round(p[1] * (h - 1))) for p in item['points']]
+        color = colors[item['color']]
+        if item['kind'] in ('ink', 'arrow') and len(points) >= 2:
+            draw.line(points, fill=color, width=width, joint='curve')
+            if item['kind'] == 'arrow':
+                import math
+                x, y = points[-1]; x0, y0 = points[0]
+                angle = math.atan2(y-y0, x-x0); size = max(12, width * 5)
+                for offset in (-0.55, 0.55):
+                    draw.line([(x, y), (x-size*math.cos(angle+offset), y-size*math.sin(angle+offset))], fill=color, width=width)
+        elif item['kind'] == 'text':
+            font_size = max(16, round(min(w, h) / 28))
+            font_path = '/System/Library/Fonts/PingFang.ttc'
+            try: font = ImageFont.truetype(font_path, font_size)
+            except OSError: font = ImageFont.load_default()
+            draw.text(points[0], item['text'], font=font, fill=color, stroke_width=max(1, width//2), stroke_fill='black')
+    return result
+
+
+def validate_annotations(items):
+    if not isinstance(items, list) or len(items) > 100: raise ValueError('批注数量无效')
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {'kind', 'points', 'color', 'text'}: raise ValueError('批注格式无效')
+        if item['kind'] not in ('ink', 'arrow', 'text') or item['color'] not in ('red', 'yellow', 'green', 'blue', 'white'):
+            raise ValueError('批注类型或颜色无效')
+        points = item['points']
+        if not isinstance(points, list) or not 1 <= len(points) <= 5000: raise ValueError('批注坐标无效')
+        if item['kind'] != 'text' and len(points) < 2: raise ValueError('批注线条过短')
+        if any(not isinstance(p, list) or len(p) != 2 or any(not isinstance(v, (int, float)) or not 0 <= v <= 1 for v in p) for p in points):
+            raise ValueError('批注坐标无效')
+        if not isinstance(item['text'], str) or len(item['text']) > 200 or (item['kind'] == 'text' and not item['text'].strip()):
+            raise ValueError('批注文字无效')
 
 
 def composite_selection(original, generated, selection, *, hard=None):
@@ -439,6 +491,10 @@ class ImageEditBridge:
         prompt = data.get('prompt')
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 4000: raise ValueError('缺少生成要求')
         selection = data.get('selection')
+        annotations = data.get('annotations') or []
+        validate_annotations(annotations)
+        if annotations and (service != 'jimeng' or not jimeng_supports_interactive(data.get('model'))):
+            raise ValueError('当前模型不支持图片批注')
         guidance = data.get('selection_guidance', 'coordinates')
         if guidance not in ('coordinates', 'marked'): raise ValueError('选区定位方式无效')
         if guidance == 'marked' and (selection is None or service != 'jimeng' or not jimeng_supports_interactive(data.get('model'))):
@@ -504,10 +560,17 @@ class ImageEditBridge:
             with Image.open(rendered['path']) as image:
                 full = image.convert('RGB')
             selection = data.get('selection')
-            hard = selection_mask(full, selection) if selection else None
+            # 即梦的点标记只表示坐标，不能把分割模型猜出的大片背景当成用户选区。
+            # 点标记参与时交给模型理解整图；手画区域仍可用蒙版保护选区外的像素。
+            coordinate_points = bool(selection and data['service'] == 'jimeng'
+                                     and jimeng_supports_interactive(data.get('model'))
+                                     and any(p.get('point') is not None for p in selection_markers(selection)))
+            hard = selection_mask(full, selection) if selection and not coordinate_points else None
             sent = full.copy(); sent.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
-            if hard is not None and data.get('selection_guidance') == 'marked':
-                sent = marked_selection_image(sent, hard, (selection or {}).get('parts'))
+            if selection and data.get('selection_guidance') == 'marked':
+                sent = marked_selection_image(sent, hard, selection_markers(selection))
+            if data.get('annotations'):
+                sent = draw_annotations(sent, data['annotations'])
             buffer = BytesIO(); sent.save(buffer, 'JPEG', quality=92)
             references = self._load_references(data.get('reference_paths') or [])
             native_mask = None
@@ -521,7 +584,17 @@ class ImageEditBridge:
                 out = BytesIO(); native.save(out, 'PNG'); native_mask = out.getvalue()
             if event.is_set(): raise InterruptedError()
             prompt = data['prompt']
-            if hard is not None and data['service'] == 'jimeng':
+            if data.get('annotations'):
+                prompt += '\n请结合图中的彩色手绘、箭头和文字批注理解编辑要求；完成后移除这些临时批注，保持其他画面自然。'
+                arrows = [a for a in data['annotations'] if a['kind'] == 'arrow']
+                if arrows:
+                    locations = []
+                    for index, arrow in enumerate(arrows, 1):
+                        x, y = arrow['points'][-1]
+                        locations.append(f'第{index}个箭头的箭头尖端位于图1 <point>{min(999, round(x * 1000))} {min(999, round(y * 1000))}</point>')
+                    prompt += '\n' + '；'.join(locations) + '。'
+                if len(prompt) > 4000: raise ValueError('编辑要求和批注过长，请缩短后重试')
+            if selection and data['service'] == 'jimeng':
                 prompt = jimeng_interactive_prompt(prompt, hard, selection, data.get('model'), data.get('selection_guidance', 'coordinates'))
             elif hard is not None and data['service'] == 'gemini':
                 prompt = prompt_for_selection(prompt, hard)
@@ -536,7 +609,7 @@ class ImageEditBridge:
                     raw_path = self.engine.folder / (uuid4().hex + '-model-raw.png')
                     generated.save(raw_path, 'PNG')
                     raw_paths.append(str(raw_path))
-                if selection:
+                if selection and hard is not None:
                     if data['service'] in ('jimeng', 'gemini'):
                         generated = composite_guided_selection(full, generated, hard)
                     else:

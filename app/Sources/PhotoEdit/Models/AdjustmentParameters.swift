@@ -145,6 +145,13 @@ struct ImportedPhoto: Decodable, Identifiable, Sendable, Equatable {
 }
 
 /// 多笔选区里的一笔：画笔、套索、点选物体或方框之一；subtract 表示从选区里减掉。
+struct AIAnnotation: Codable, Equatable, Sendable {
+    var kind: String
+    var points: [[Double]]
+    var color: String
+    var text: String = ""
+}
+
 struct SelectionPart: Codable, Equatable, Sendable {
     var box: [Double]? = nil
     var strokes: [[[Double]]]? = nil
@@ -152,6 +159,24 @@ struct SelectionPart: Codable, Equatable, Sendable {
     var polygon: [[Double]]? = nil
     var point: [Double]? = nil
     var subtract = false
+
+    /// 归一化外框：框选直接用它，点选给一个小方块，画笔／套索取轨迹外框。
+    /// 标记块的缩略图按这个框裁。
+    var bounds: [Double]? {
+        if let box, box.count == 4, box[2] > box[0], box[3] > box[1] { return box }
+        if let point, point.count == 2 {
+            let side = 0.12
+            return [max(0, point[0] - side / 2), max(0, point[1] - side / 2),
+                    min(1, point[0] + side / 2), min(1, point[1] + side / 2)]
+        }
+        let points = strokes?.flatMap { $0 } ?? polygon ?? []
+        guard let first = points.first, first.count == 2 else { return nil }
+        var out = [first[0], first[1], first[0], first[1]]
+        for p in points where p.count == 2 {
+            out = [min(out[0], p[0]), min(out[1], p[1]), max(out[2], p[0]), max(out[3], p[1])]
+        }
+        return out[2] > out[0] && out[3] > out[1] ? out : nil
+    }
 
     var kind: String {
         if strokes != nil { return "画笔" }

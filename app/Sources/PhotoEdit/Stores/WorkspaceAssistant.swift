@@ -493,6 +493,7 @@ extension WorkspaceStore {
                     body["selection"] = try EngineClient.object(selection)
                     body["selection_guidance"] = card.selectionGuidance
                 }
+                if !card.annotations.isEmpty { body["annotations"] = try card.annotations.map { try EngineClient.object($0) } }
                 if !card.references.isEmpty { body["reference_paths"] = card.references }
                 if let ratio = card.aspectRatio { body["aspect_ratio"] = ratio }
                 let started: Started = try await engine.request("image-edit-start", body: body)
@@ -575,9 +576,10 @@ extension WorkspaceStore {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let selection = onlySelection && !selectionParts.isEmpty ? removalOperation(selectionBox ?? [0, 0, 1, 1]) : nil
+        repairEnabled = false
         chatMessages.append(ChatMessage(role: "user", text: "AI 改图：" + text))
         let message = ChatMessage(role: "assistant", text: selection == nil ? "按你的要求生成整张新图。" : "参考选区和编辑要求生成新图。",
-                                  generation: GenerationCard(photoID: photo.id, prompt: text, selection: selection, selectionGuidance: selectionGuidance, references: references, aspectRatio: selection == nil ? aspectRatio : nil))
+                                  generation: GenerationCard(photoID: photo.id, prompt: text, selection: selection, selectionGuidance: selectionGuidance, annotations: onlySelection && supportsJimengSelection ? aiAnnotations : [], references: references, aspectRatio: selection == nil && aiAnnotations.isEmpty ? aspectRatio : nil))
         chatMessages.append(message)
         aiEditMessageID = message.id
         startGeneration(message.id)
