@@ -15,27 +15,11 @@ struct PhotoCanvas: View {
     @State private var cropViewOffset = CGSize.zero
     @State private var cropOffsetStart = CGSize.zero
     @State private var cropCursor: CropCursor = .arrow
-    /// 文字批注的移动光标：四向箭头（即梦网页用 CSS 的 move，AppKit 没有现成的）。
-    /// 白色符号加黑影，落在任何亮暗的画面上都看得清；热点在中心。
-    static let moveCursor: NSCursor = {
-        let side: CGFloat = 22
-        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            guard let symbol = NSImage(systemSymbolName: "arrow.move", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 15, weight: .bold)) else { return true }
-            NSGraphicsContext.current?.saveGraphicsState()
-            let shadow = NSShadow()
-            shadow.shadowColor = NSColor.black.withAlphaComponent(0.85)
-            shadow.shadowBlurRadius = 2
-            shadow.shadowOffset = NSSize(width: 0, height: -1)
-            shadow.set()
-            NSColor.white.set()
-            symbol.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1,
-                        respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
-            NSGraphicsContext.current?.restoreGraphicsState()
-            return true
-        }
-        return NSCursor(image: image, hotSpot: NSPoint(x: side / 2, y: side / 2))
-    }()
+    /// 文字批注的悬停提示：悬在字上时框里浮出「四向箭头」徽标（即梦那种可以拖动的暗示）。
+    /// 以前换成自绘的移动光标，用户实测悬过去光标直接看不见了——光标不动，徽标可见。
+    @State private var hoverTextIndex: Int?
+    /// 自算双击：上一击的落点和时刻。0.4 秒内再点同一段字＝双击进编辑。
+    @State private var lastTextTap: (index: Int, time: TimeInterval)?
     var body: some View {
         GeometryReader {geometry in
             if let photo=store.current {
@@ -141,9 +125,18 @@ struct PhotoCanvas: View {
                         if store.repairTool == "text" {
                             let hit = AnnotationTextLayout.hitTest(value.startLocation, in: CGSize(width: w, height: h), annotations: store.aiAnnotations)
                             if tap {
-                                // 点空白＝就在这儿写；点在字上＝选中它，选中后再点一下才改字。
-                                applyTextClick(AnnotationTextRules.click(hit: hit, active: store.activeAnnotationIndex),
-                                               at: point)
+                                // 点空白＝就在这儿写；点在字上＝只选中，双击才改字（单击不打字，跟即梦一致）。
+                                if let hit {
+                                    let now = ProcessInfo.processInfo.systemUptime
+                                    var isDoubleTap = false
+                                    if let last = lastTextTap, last.index == hit { isDoubleTap = now - last.time < 0.4 }
+                                    lastTextTap = (index: hit, time: now)
+                                    applyTextClick(AnnotationTextRules.click(hit: hit, doubleTap: isDoubleTap),
+                                                   at: point)
+                                } else {
+                                    lastTextTap = nil
+                                    applyTextClick(.create, at: point)
+                                }
                             } else if let index = draggedTextIndex {
                                 // 拖完保持选中，接着还能改颜色、接着再拖。
                                 store.activeAnnotationIndex = index
@@ -437,24 +430,35 @@ struct PhotoCanvas: View {
         // 只在字的后面垫一层很淡的底，保证在任何画面上都读得清，又不遮住照片。
         .padding(4).background(.black.opacity(store.activeAnnotationIndex == index ? 0.4 : 0.16), in: RoundedRectangle(cornerRadius: 4))
         .overlay(border(for: index, color: color))
-        // 光标本事就是提示：悬在字上变四向移动箭头（即梦网页里的 move 光标，AppKit 没有现成的，自己画）。
+        // 即梦那种「十字框两边有箭头」的移动徽标：悬在字上就浮出来，告诉用户这里能拖。
+        .overlay {
+            if hoverTextIndex == index, store.editingAnnotationIndex != index {
+                Image(systemName: "arrow.move")
+                    .font(.system(size: max(11, fontSize * 0.75), weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(4)
+                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 5))
+            }
+        }
+        // 悬停提示学即梦：光标保持原样，框上浮徽标。以前换成自绘光标，实测悬过去光标直接看不见。
         .onHover { inside in
             guard store.annotationEditingEnabled, store.repairTool == "text",
                   store.editingAnnotationIndex != index else { return }
-            if inside { Self.moveCursor.push() } else { NSCursor.pop() }
+            hoverTextIndex = inside ? index : (hoverTextIndex == index ? nil : hoverTextIndex)
         }
         .onChange(of: store.editingAnnotationIndex) { _, editing in
-            // 进输入框打字：移动箭头让位给 I 形光标。
-            if editing == index, NSCursor.current == Self.moveCursor { NSCursor.pop() }
+            // 进输入框打字：移动徽标让位给 I 形光标。
+            if editing == index { hoverTextIndex = nil }
         }
         .position(x: p[0] * w + fieldWidth / 2 + 4, y: p[1] * h + fontSize / 2 + 4)
     }
 
-    /// 选中时按批注颜色描一圈虚线；没选中就不描。
+    /// 选中或悬停时按批注颜色描一圈虚线；平时不描。
     private func border(for index: Int, color: Color) -> some View {
-        let active = store.activeAnnotationIndex == index && store.editingAnnotationIndex != index
+        let active = (store.activeAnnotationIndex == index || hoverTextIndex == index)
+            && store.editingAnnotationIndex != index
         return RoundedRectangle(cornerRadius: 4)
-            .stroke(active ? color : .clear, style: StrokeStyle(lineWidth: 1, dash: active ? [4, 3] : []))
+            .stroke(active ? color : .clear, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
     }
 
     private func annotationColor(item: AIAnnotation) -> Color {
@@ -473,7 +477,7 @@ struct PhotoCanvas: View {
     }
 
     /// 文字批注「点一下」的全部结果。点空白就是在这儿写，跟即梦一样；
-    /// 已有的字先选中，再点一下才进输入框——拖得动的那一下不会被当成改字。
+    /// 已有的字单击只选中（能拖），双击才进输入框——单击不打字。
     private func applyTextClick(_ action: AnnotationTextClick, at point: [Double]) {
         switch action {
         case .select(let index): store.selectAnnotationText(index)

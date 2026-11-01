@@ -156,13 +156,21 @@ if ! bash "${SRC}/script/build_and_run.sh" --build-only; then
 fi
 
 TARGET="${PREFIX}/${APP_NAME}.app"
+# 优先用开发证书固定签名：ad-hoc 签名每次编译身份都变，钥匙串认不出，
+# 用户每次启动都要重新授权 API 密钥。没有证书时退回临时签名。
+CODESIGN_IDENTITY="${CODESIGN_IDENTITY:-Apple Development}"
+if [[ "$CODESIGN_IDENTITY" != "-" ]] && ! security find-identity -v -p codesigning 2>/dev/null | grep -q "$CODESIGN_IDENTITY"; then
+  CODESIGN_IDENTITY="-"
+fi
 info "安装到 ${TARGET}"
 pkill -x SuiTone >/dev/null 2>&1 || true
 mkdir -p "${PREFIX}"
 rm -rf "${TARGET}"
 cp -R "${SRC}/dist/随心 AI 修图.app" "${TARGET}"
-codesign --force --deep --sign - --identifier "local.photo-edit.app" "${TARGET}" >/dev/null 2>&1 || warn "临时签名失败，应用可能无法打开。"
+codesign --force --sign "$CODESIGN_IDENTITY" --identifier "local.photo-edit.app" "${TARGET}" >/dev/null 2>&1 || warn "签名失败，应用可能无法打开。"
 xattr -dr com.apple.quarantine "${TARGET}" >/dev/null 2>&1 || true
+# 项目里的开发副本删掉：留着它，聚焦搜索「随心AI」会出两个一样的图标。
+rm -rf "${SRC}/dist/随心 AI 修图.app"
 
 bold "装好了"
 info "应用：${TARGET}"
