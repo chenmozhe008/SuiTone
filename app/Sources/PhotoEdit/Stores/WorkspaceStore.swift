@@ -421,6 +421,20 @@ final class WorkspaceStore {
             }
             // 这几个开关要赶在切页面前设好：面板是切页那一瞬间 onAppear 的，
             // 晚一步设就等于没设（以前 -aiMention 一直是这个毛病）。
+            // 标记要更早：面板 onAppear 会按「有没有标记」决定 onlySelection，
+            // 标记来晚了它就把 onlySelection 翻成假，顺带把 selectionForAI 清掉。
+            if let spec = options["selectionMarks"] as? String {
+                for item in spec.split(separator: "|") {
+                    let text = String(item)
+                    let numbers = text.split(whereSeparator: { $0 == ":" || $0 == "," }).compactMap { Double($0) }
+                    if text.hasPrefix("b:"), numbers.count >= 4 {
+                        selectionParts.append(SelectionPart(box: Array(numbers.prefix(4))))
+                    } else if numbers.count >= 2 {
+                        selectionParts.append(SelectionPart(point: Array(numbers.prefix(2))))
+                    }
+                }
+                refreshSelection()
+            }
             if options["aiMention"] != nil { aiMentionDemo = true }
             if options["aiGenerate"] != nil { aiAutoPrompt = true }
             if let tab = options["openTab"] as? String { inspectorTab = tab }
@@ -455,19 +469,7 @@ final class WorkspaceStore {
             }
             // 验收截图用：一次摆好几处标记，检查编号和画布角标。
             // `-selectionMarks "p:0.32,0.55|b:0.55,0.3,0.78,0.6"`（p=点一下，b=框一块）
-            if let spec = options["selectionMarks"] as? String {
-                try? await Task.sleep(for: .milliseconds(700))
-                for item in spec.split(separator: "|") {
-                    let text = String(item)
-                    let numbers = text.split(whereSeparator: { $0 == ":" || $0 == "," }).compactMap { Double($0) }
-                    if text.hasPrefix("b:"), numbers.count >= 4 {
-                        selectionParts.append(SelectionPart(box: Array(numbers.prefix(4))))
-                    } else if numbers.count >= 2 {
-                        selectionParts.append(SelectionPart(point: Array(numbers.prefix(2))))
-                    }
-                }
-                refreshSelection()
-            }
+            // （解析提前到切页之前了，这里只留原注释位置说明。）
             // 验收截图用：直接给裁切页一个框。`-cropBox "0.15,0.1,0.6,0.7"`
             if let box = (options["cropBox"] as? String)?.split(separator: ",").compactMap({ Double($0) }), box.count == 4 {
                 try? await Task.sleep(for: .milliseconds(800))
@@ -499,6 +501,22 @@ final class WorkspaceStore {
             // 验收用：真点一下画面（可指定连击），验「单击只选中、双击才新建」。`-debugClick "0.42,0.55@2"`
             if let spec = options["debugClick"] as? String {
                 try? await Task.sleep(for: .milliseconds(1400))
+                await DebugClick.run(spec) { [weak self] in
+                    guard let self else { return "?" }
+                    return "批注=\(aiAnnotations.map { "\($0.kind):\($0.text)" }) 选中=\(String(describing: activeAnnotationIndex)) 输入=\(String(describing: editingAnnotationIndex)) 工具=\(repairTool) 可编辑=\(annotationEditingEnabled) 选区模式=\(selectionForAI) 即梦=\(supportsJimengSelection) 服务=\(imageService) 模型=\(imageModelName)"
+                }
+            }
+            // 验收用：往输入框里真打一串字（\n 当回车），复现「写完回车 → 再点空白」的流程。`-debugType "测试\n"`
+            if let text = options["debugType"] as? String {
+                try? await Task.sleep(for: .milliseconds(600))
+                await DebugType.run(text) { [weak self] in
+                    guard let self else { return "?" }
+                    return "批注=\(aiAnnotations.map { "\($0.kind):\($0.text)" }) 选中=\(String(describing: activeAnnotationIndex)) 输入=\(String(describing: editingAnnotationIndex))"
+                }
+            }
+            // 验收用：打字回车之后再点一次（同一个参数域里 -debugClick 只能出现一次，这里补第二段）。
+            if let spec = options["debugClick2"] as? String {
+                try? await Task.sleep(for: .milliseconds(600))
                 await DebugClick.run(spec) { [weak self] in
                     guard let self else { return "?" }
                     return "批注=\(aiAnnotations.map { "\($0.kind):\($0.text)" }) 选中=\(String(describing: activeAnnotationIndex)) 输入=\(String(describing: editingAnnotationIndex))"
