@@ -26,16 +26,15 @@ import Testing
 
     @Test func testClickOnEmptyCanvasStartsWritingThere() {
         // 即梦那种最顺的手法：点一下照片就能写字。
-        #expect(AnnotationTextRules.click(hit: nil, active: nil) == .create)
-        #expect(AnnotationTextRules.click(hit: nil, active: 2) == .create)
+        #expect(AnnotationTextRules.click(hit: nil, doubleTap: false) == .create)
+        #expect(AnnotationTextRules.click(hit: nil, doubleTap: true) == .create)
     }
 
     @Test func testClickOnExistingTextSelectsBeforeEditing() {
-        // 第一下只选中：想拖动的那一下不会被当成改字，也不会在旁边多出一个空框。
-        #expect(AnnotationTextRules.click(hit: 1, active: nil) == .select(1))
-        #expect(AnnotationTextRules.click(hit: 1, active: 0) == .select(1))
-        // 已经选中了再点一下才进输入框改字。
-        #expect(AnnotationTextRules.click(hit: 1, active: 1) == .edit(1))
+        // 单击只选中：想拖动的那一下不会被当成改字，也不会在旁边多出一个空框。
+        #expect(AnnotationTextRules.click(hit: 1, doubleTap: false) == .select(1))
+        // 双击才进输入框改字（单击不打字，跟即梦一致）。
+        #expect(AnnotationTextRules.click(hit: 1, doubleTap: true) == .edit(1))
     }
 
     // MARK: 命中范围

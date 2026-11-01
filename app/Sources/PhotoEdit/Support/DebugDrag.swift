@@ -98,7 +98,9 @@ enum DebugClick {
                 if let up = event(.leftMouseUp, nudged, clicks: count) { NSApp.sendEvent(up) }
                 try? await Task.sleep(for: .milliseconds(60))
             }
-            try? await Task.sleep(for: .milliseconds(400))
+            // 分段间隔 250ms：比画布双击窗口（0.4s）短，两段同坐标就是一次真双击；
+            // 比手势处理间隔长，两段的状态在日志里分得开。
+            try? await Task.sleep(for: .milliseconds(250))
             log("debugClick \(part) 之后：\(state())")
         }
     }

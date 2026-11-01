@@ -51,13 +51,13 @@ enum AnnotationTextClick: Equatable {
 }
 
 enum AnnotationTextRules {
-    /// 文字工具就三步：点一下照片写字 → 回车结束 → 直接拖着走，再点一下可以改字。
+    /// 文字工具三步：点一下照片写字 → 回车结束 → 直接拖着走；双击已有的字才改字。
     ///
-    /// 点空白＝在这一处新写一段（跟即梦一样）；点在已有的字上＝选中它，
-    /// 选中状态再点一次才进输入框——这样「想拖动」的那一下不会变成「在改字」。
-    static func click(hit: Int?, active: Int?) -> AnnotationTextClick {
+    /// 点空白＝在这一处新写一段（跟即梦一样）；点在已有的字上＝只选中（能直接拖），
+    /// 双击才进输入框——「单击不打字」，跟即梦的手感一致。
+    static func click(hit: Int?, doubleTap: Bool) -> AnnotationTextClick {
         guard let hit else { return .create }
-        return active == hit ? .edit(hit) : .select(hit)
+        return doubleTap ? .edit(hit) : .select(hit)
     }
 
     /// 输入结束：空白文字不留空框；有内容就留着选中，接着能拖、能改颜色、能再改字。
