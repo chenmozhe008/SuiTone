@@ -23,4 +23,14 @@ import Testing
         wrong = obj; wrong["assets"] = [["name": "SuiTone-1.2.0-\(chip).zip", "browser_download_url": "https://github.com/chenmozhe008/SuiTone/releases/download/v1.2.0/file.zip"]]
         #expect(UpdateChecker.parse(try JSONSerialization.data(withJSONObject: wrong))?.asset == nil)
     }
+
+    @Test func recognizesOfficialArm64ArchiveAndReleaseFallback() throws {
+        if UpdateChecker.isAppleSilicon {
+            let obj: [String: Any] = ["tag_name": "v0.4.37", "html_url": "https://github.com/chenmozhe008/SuiTone/releases/tag/v0.4.37", "assets": [["name": "SuiTone-0.4.37-arm64.zip", "browser_download_url": "https://github.com/chenmozhe008/SuiTone/releases/download/v0.4.37/SuiTone-0.4.37-arm64.zip", "digest": "sha256:" + String(repeating: "a", count: 64)]]]
+            #expect(UpdateChecker.parse(try JSONSerialization.data(withJSONObject: obj))?.asset != nil)
+        }
+        let page = URL(string: "https://github.com/chenmozhe008/SuiTone/releases/tag/v0.4.37")!
+        #expect(UpdateChecker.releaseFromPage(page)?.version == "0.4.37")
+        #expect(UpdateChecker.releaseFromPage(URL(string: "https://example.com/chenmozhe008/SuiTone/releases/tag/v0.4.37")!) == nil)
+    }
 }

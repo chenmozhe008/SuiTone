@@ -81,7 +81,12 @@ final class UpdateChecker: ObservableObject {
             show(release)
             return release
         }
-        return nil
+        guard ProcessInfo.processInfo.environment["SUITONE_UPDATE_FEED"] == nil,
+              let release = await Self.checkReleasePage() else { return nil }
+        UserDefaults.standard.set(Date(), forKey: Keys.lastCheck)
+        UserDefaults.standard.set(try? JSONEncoder().encode(release), forKey: Keys.latest)
+        show(release)
+        return release
     }
 
     /// 绕开系统代理的会话，用于代理出口被限流（403）时兜底。
@@ -92,6 +97,26 @@ final class UpdateChecker: ObservableObject {
         return URLSession(configuration: config)
     }()
 
+    private nonisolated static func checkReleasePage() async -> Release? {
+        let url = URL(string: "https://github.com/chenmozhe008/SuiTone/releases/latest")!
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.httpMethod = "HEAD"
+        guard let (_, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let finalURL = http.url else { return nil }
+        return releaseFromPage(finalURL)
+    }
+
+    nonisolated static func releaseFromPage(_ url: URL) -> Release? {
+        guard url.scheme == "https", url.host == "github.com" else { return nil }
+        let parts = url.pathComponents
+        guard parts.count == 6, Array(parts[1...4]) == ["chenmozhe008", "SuiTone", "releases", "tag"] else { return nil }
+        let tag = parts[5]
+        let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+        guard !version.isEmpty, version.split(separator: ".", omittingEmptySubsequences: false).allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) else { return nil }
+        return Release(version: version, page: url, asset: nil, digest: nil, notes: [])
+    }
+
     nonisolated static func parse(_ data: Data) -> Release? {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               json["draft"] as? Bool != true, json["prerelease"] as? Bool != true,
@@ -101,8 +126,11 @@ final class UpdateChecker: ObservableObject {
               page.path.hasPrefix("/chenmozhe008/SuiTone/releases/") else { return nil }
         let assets = json["assets"] as? [[String: Any]] ?? []
         // 按芯片分包：Shandian-<版本>-AppleSilicon.zip / -Intel.zip（Rosetta 下 uname 不准，看 hw.optional.arm64）
-        let chip = isAppleSilicon ? "-AppleSilicon.zip" : "-Intel.zip"
-        let zip = assets.first { ($0["name"] as? String)?.hasPrefix("SuiTone-") == true && ($0["name"] as? String)?.hasSuffix(chip) == true }
+        let suffixes = isAppleSilicon ? ["-AppleSilicon.zip", "-arm64.zip"] : ["-Intel.zip", "-x86_64.zip"]
+        let zip = assets.first { item in
+            guard let name = item["name"] as? String, name.hasPrefix("SuiTone-") else { return false }
+            return suffixes.contains { name.hasSuffix($0) }
+        }
         let asset = (zip?["browser_download_url"] as? String).flatMap(URL.init(string:))
         let safeAsset = asset.flatMap { url in
             url.scheme == "https" && url.host == "github.com" && url.path.hasPrefix("/chenmozhe008/SuiTone/releases/download/") ? url : nil
@@ -135,7 +163,7 @@ final class UpdateChecker: ObservableObject {
             } else {
                 let alert = NSAlert()
                 alert.messageText = release == nil ? "无法检查更新" : "随心 AI 修图已是最新版本"
-                alert.informativeText = release == nil ? "未能连接 GitHub，请检查网络后重试。" : "当前版本 \(AppIdentity.version)。"
+                alert.informativeText = release == nil ? "无法获取 GitHub 发布信息，可能是网络异常或请求次数受限，请稍后重试。" : "当前版本 \(AppIdentity.version)。"
                 alert.runModal()
             }
         }

@@ -255,11 +255,6 @@ private struct WorkspaceStatus: View {
                             .font(.callout.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 5)
                             .background(Color.cyan.opacity(0.15), in: RoundedRectangle(cornerRadius: 7))
                     }.buttonStyle(.plain).foregroundStyle(.cyan)
-                } else {
-                    Button("v\(AppIdentity.version)") { AboutState.shared.tab = .changelog; openWindow(id: "about") }
-                        .buttonStyle(.plain).font(.callout.weight(.medium)).foregroundStyle(.primary)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Color(white: 0.23), in: RoundedRectangle(cornerRadius: 7)).help("查看更新记录")
                 }
             }
             Divider().frame(height: 16)
