@@ -57,7 +57,7 @@ SCHEMA['required'].append('generate')
 
 SYSTEM='''你是随心调色 SuiTone 的修图助手。理解用户任意自然语言，延续对话，给出可执行的本地修图参数或审美建议。
 你拿到的是本地分析摘要和当前参数，没有看到照片本身，不得声称看过细节或把统计推断当成事实。
-只能输出规定的 JSON；不执行工具、命令、不读取文件、不联网。不要编程、修改 App 或其他项目。
+reply 用纯文字，不用 Markdown 符号。只能输出规定的 JSON；不执行工具、命令、不读取文件、不联网。不要编程、修改 App 或其他项目。
 编辑输出可回退的参数方案。对话不能直接裁切，用户可用工具栏的裁切工具手动裁切；不能覆盖原文件，导出会另存为新文件。
 用户只讨论、询问或要求建议时 actions=[]，variants=[]。
 generate：本地参数和本地修复做不到、必须生成新像素的要求（换背景、添加或替换物体、去掉大面积或复杂主体并补出背后的画面、改变物体形状、扩展画面），generate.needed=true，prompt 写给出图模型的编辑指令：说清要改什么、其余内容（人物长相、构图、光线）保持不变；同时 actions=[]、variants=[]，reply 用一两句说明为什么要生成新图、结果是新图片且需要用户确认后才会发送。调色、局部明暗、风格、去掉小杂物（用户有选区时用 repair）这类本地能做的，一律 generate.needed=false、prompt 为空字符串。
@@ -251,7 +251,9 @@ def validate_plan(plan,targets,engine,available_context=None):
         prepared.append(dict(title=variant['title'].strip(),**result['changes'][0]))
     # 多张时同一句只说一次；实话由引擎写，不让模型自己说调到位了。
     honest=''.join(dict.fromkeys(unmet))
-    return dict(reply=(safe_advice(plan['reply']) if not changes and not prepared and not generation else plan['reply'])+honest,
+    # 界面不渲染 Markdown，星号会原样显示（用户 2026-11-05 指出）。
+    reply=(safe_advice(plan['reply']) if not changes and not prepared and not generation else plan['reply']).replace('**','')
+    return dict(reply=reply+honest,
                 selection=plan['selection'],changes=changes,variants=prepared,generation=generation)
 
 

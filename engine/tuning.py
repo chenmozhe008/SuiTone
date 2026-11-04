@@ -11,9 +11,10 @@ GOAL_REGIONS = ('all', 'water', 'sky', 'land', 'person', 'selected')
 LEVELS = ('slight', 'moderate', 'strong')
 DIRECTIONS = ('up', 'down')
 # 三档目标：brightness/warmth/tint 是 Lab 变化量，saturation 是色度倍数减一，contrast/clarity 是反差变化比例。
-# 色温、色调的引擎上限大约只有 b* ±5、a* ±3.5（4 张公开样片实测），三档按这个算，再高也到不了。
-TARGETS = dict(brightness=(3., 6., 10.), warmth=(2.5, 4., 5.5), tint=(1.5, 2.5, 3.5),
-               saturation=(.10, .20, .35), contrast=(.04, .07, .10), clarity=(.05, .08, .10))
+# 整张色温、色调的引擎上限大约只有 b* ±5、a* ±3.5（4 张公开样片实测），局部色温可到 b* ±12。
+# 2026-11-05 用户评分：亮度 +3、暖 +4 看不出来（案例 10、14），13、19 也偏弱，所以整体上调。整张色温到不了强档时如实说明。
+TARGETS = dict(brightness=(5., 8., 12.), warmth=(4., 6.5, 9.), tint=(2., 3., 3.5),
+               saturation=(.15, .25, .40), contrast=(.04, .07, .10), clarity=(.05, .08, .10))
 # 整张提亮用 light：只推中间调，曝光会很快把高光顶爆。
 GLOBAL_KEYS = dict(brightness='light', warmth='temperature', tint='tint', saturation='saturation',
                    contrast='contrast', clarity='dehaze_amt')
