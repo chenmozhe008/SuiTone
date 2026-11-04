@@ -123,7 +123,7 @@ class TuningTests(unittest.TestCase):
         finally:
             tuning.solve_goal = real
         self.assertGreater(params['contrast'], 0)
-        self.assertIn('对比', notes[0])
+        self.assertIn('通透', notes[0])
 
     def test_compare_reports_real_change(self):
         params, _ = apply_operations(neutral(), [dict(parameter='light', mode='set', value=.5)], self.analysis)
