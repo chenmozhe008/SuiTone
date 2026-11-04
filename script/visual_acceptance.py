@@ -44,6 +44,10 @@ CASES = [
 ]
 
 
+# --provider claude 换服务商；默认沿用 codex。
+PROVIDER = next((a.split('=',1)[1] for a in sys.argv if a.startswith('--provider=')),'codex')
+
+
 def invoke(engine, request):
     job=engine.assistant.start(request)['id']
     deadline=monotonic()+260
@@ -61,7 +65,7 @@ def execute_case(engine, asset, case, output, review):
     before=engine.preview(asset.id,original)['preview']
     shutil.copyfile(before, output/(number+'-before.png'))
     target=dict(id=asset.id,params=original,quality=dict(denoise=False,scale=1))
-    initial=invoke(engine,dict(provider='codex',message=prompt,targets=[target],image_consent=True))
+    initial=invoke(engine,dict(provider=PROVIDER,message=prompt,targets=[target],image_consent=True))
     row=dict(id=number,scene=scene,prompt=prompt,initial=initial,review=None,manual_grade=None)
     if initial['state']!='done':return row
     changes=initial.get('changes',[])
@@ -74,7 +78,7 @@ def execute_case(engine, asset, case, output, review):
         final=change['params']
         if review:
             second_target=dict(id=asset.id,params=final,quality=target['quality'])
-            second=invoke(engine,dict(provider='codex',message='请对照调整前后照片，检查原要求：'+prompt+'。若效果合适则不修改；只允许微调已有调整参数。',
+            second=invoke(engine,dict(provider=PROVIDER,message='请对照调整前后照片，检查原要求：'+prompt+'。若效果合适则不修改；只允许微调已有调整参数。',
                                       targets=[second_target],image_consent=True,review_only=True,
                                       review_before=[dict(id=asset.id,source_id=asset.id,params=original,quality=target['quality'])]))
             row['review']=second
@@ -96,10 +100,13 @@ def main():
         return 0
     review='--review' in sys.argv
     # 05 已在正式 App 中完成一次测试，不重复计入 20 句。
-    cases=[case for case in CASES if case[0]!='05']
+    # --all 连 05 一起跑（重测时用）。
+    cases=CASES if '--all' in sys.argv else [case for case in CASES if case[0]!='05']
+    only=next((a.split('=',1)[1].split(',') for a in sys.argv if a.startswith('--only=')),None)
+    if only:cases=[case for case in cases if case[0] in only]
     folder=ROOT/'output'/('visual-acceptance-'+datetime.now().astimezone().strftime('%Y%m%d-%H%M%S'))
     folder.mkdir(parents=True,exist_ok=False)
-    report=dict(status='running', image_pixels_sent=True, provider='codex', manual_score=None,
+    report=dict(status='running', image_pixels_sent=True, provider=PROVIDER, manual_score=None,
                 case_05='已在正式 App 单独运行，见 output/stage2-20261028/03-codex-vision-night.png', cases=[])
     path=folder/'results.json'
     engine=Engine(ROOT);assets={}

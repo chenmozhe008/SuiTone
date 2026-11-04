@@ -132,13 +132,13 @@ class EngineTests(unittest.TestCase):
         plan=dict(reply='请在导出流程中设置 3:4，保存时选择覆盖原文件。',selection='none',actions=[])
         result=validate_plan(plan,[dict(id='a',params=neutral())],engine)
         self.assertIn('不能覆盖原文件',result['reply'])
-        self.assertIn('不支持裁切',result['reply'])
+        self.assertIn('裁切工具',result['reply'])
         self.assertNotIn('选择覆盖',result['reply'])
         self.assertEqual(safe_advice('请涂抹或框选后再修复。'),'请涂抹或框选后再修复。')
         self.assertIn('画笔、套索、点选物体和方框',SYSTEM)
         self.assertNotIn('只支持框选',SYSTEM)
         self.assertIn('local_selected_exposure',SYSTEM)
-        self.assertIn('不支持裁切',safe_advice('可以在导出时设置裁剪比例。'))
+        self.assertIn('裁切工具',safe_advice('可以在导出时设置裁剪比例。'))
 
     def test_visual_review_cannot_apply_preset_or_tool_operation(self):
         from assistant import validate_plan
