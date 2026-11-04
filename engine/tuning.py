@@ -262,6 +262,10 @@ def apply_goals(params, goals, analysis, selected=None):
     for goal in parse_goals(goals):
         params, report = solve_goal(params, goal, analysis, selected)
         name = REGION_TITLES[goal['region']] + METRIC_TITLES[goal['metric']]
+        # 没有雾的照片去雾没用，「通透」就只能靠拉开反差。
+        if goal['metric'] == 'clarity' and report['reason'] == 'no_effect':
+            params, report = solve_goal(params, dict(goal, metric='contrast'), analysis, selected)
+            goal = dict(goal, metric='contrast')
         if report['after'] is not None and report['after'] != report['before']:
             notes.append(f"{name} {report['before']:.2f} → {report['after']:.2f}（实测 {_amount(goal['metric'], report['achieved'])}）")
         if not report['reached']:

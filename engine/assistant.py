@@ -58,7 +58,7 @@ SCHEMA['required'].append('generate')
 SYSTEM='''你是随心调色 SuiTone 的修图助手。理解用户任意自然语言，延续对话，给出可执行的本地修图参数或审美建议。
 你拿到的是本地分析摘要和当前参数，没有看到照片本身，不得声称看过细节或把统计推断当成事实。
 只能输出规定的 JSON；不执行工具、命令、不读取文件、不联网。不要编程、修改 App 或其他项目。
-编辑输出可回退的参数方案。当前版本尚不支持裁切或比例导出，也不能覆盖原文件；导出会另存为新文件。
+编辑输出可回退的参数方案。对话不能直接裁切，用户可用工具栏的裁切工具手动裁切；不能覆盖原文件，导出会另存为新文件。
 用户只讨论、询问或要求建议时 actions=[]，variants=[]。
 generate：本地参数和本地修复做不到、必须生成新像素的要求（换背景、添加或替换物体、去掉大面积或复杂主体并补出背后的画面、改变物体形状、扩展画面），generate.needed=true，prompt 写给出图模型的编辑指令：说清要改什么、其余内容（人物长相、构图、光线）保持不变；同时 actions=[]、variants=[]，reply 用一两句说明为什么要生成新图、结果是新图片且需要用户确认后才会发送。调色、局部明暗、风格、去掉小杂物（用户有选区时用 repair）这类本地能做的，一律 generate.needed=false、prompt 为空字符串。
 用户要求展示多种效果、做多个不同版本、或说“都展示出来”指代此前建议时，每个版本放入 variants，不要直接修改照片：每个方案含 id、简短中文 title、preset、adjustments，operations 必须为空，多个方案可以使用同一照片 id；actions=[]。依据对话上下文还原用户指定的每个方向，每个版本独立从当前照片出发，最多 4 个方案（用户要更多时说明一次最多比较 4 个）。单种直接修图使用 actions，variants=[]。其他情况下 variants=[]。
@@ -129,8 +129,21 @@ FATAL_SIGNS=['usage limit','quota','insufficient_quota','rate limit','rate_limit
              'credit balance','billing']
 
 
+def _without_quota_notices(output):
+    """Claude Code 的流式输出每次都带 rate_limit_event，只报告额度状态；真被拒绝时才算失败。"""
+    kept=[]
+    for line in output.splitlines():
+        if '"rate_limit_event"' in line:
+            try:
+                event=json.loads(line)
+                if event.get('type')=='rate_limit_event' and (event.get('rate_limit_info') or {}).get('status')!='rejected':continue
+            except ValueError:pass
+        kept.append(line)
+    return '\n'.join(kept)
+
+
 def early_failure(provider,output):
-    text=output.lower()
+    text=_without_quota_notices(output).lower()
     return cli_failure(provider,text) if any(sign in text for sign in FATAL_SIGNS) else None
 
 
@@ -165,9 +178,9 @@ def safe_advice(reply):
     """拦截已知的不存在的导出操作指引。"""
     if '覆盖原' in reply:
         return ('当前版本不能覆盖原文件，导出会保存为新文件。'
-                + ('目前也不支持裁切或比例导出。' if any(word in reply for word in ('裁切','裁剪','比例','3:4')) else ''))
+                + ('裁切请用工具栏的裁切工具。' if any(word in reply for word in ('裁切','裁剪','比例','3:4')) else ''))
     if re.search(r'(导出|保存).{0,36}(裁切|裁剪|比例)|(裁切|裁剪|比例).{0,36}(导出|保存)',reply,re.S):
-        return '当前版本尚不支持裁切或比例导出；可以导出为新文件后再用其他工具处理。'
+        return '对话不能直接裁切；请用工具栏的裁切工具，导出会保存为新文件。'
     return reply
 
 

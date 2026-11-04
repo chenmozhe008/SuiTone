@@ -111,11 +111,40 @@ class TuningTests(unittest.TestCase):
                 tuning.parse_goals(bad)
         self.assertEqual(tuning.parse_goals(None), [])
 
+    def test_clarity_falls_back_to_contrast_when_dehaze_does_nothing(self):
+        real = tuning.solve_goal
+        def no_haze(params, goal, analysis, selected=None):
+            if goal['metric'] == 'clarity':
+                return params, dict(goal=goal, reached=False, reason='no_effect', parameter=None, before=None, after=None, achieved=0., target=.05)
+            return real(params, goal, analysis, selected)
+        tuning.solve_goal = no_haze
+        try:
+            params, notes, _ = tuning.apply_goals(neutral(), [goal('clarity', 'slight')], self.analysis)
+        finally:
+            tuning.solve_goal = real
+        self.assertGreater(params['contrast'], 0)
+        self.assertIn('对比', notes[0])
+
     def test_compare_reports_real_change(self):
         params, _ = apply_operations(neutral(), [dict(parameter='light', mode='set', value=.5)], self.analysis)
         result = tuning.compare(self.analysis, neutral(), self.analysis, params)
         self.assertGreater(result['all']['brightness'], 2)
         self.assertIn('sky', result)
+
+
+class CliFailureTests(unittest.TestCase):
+    def event(self, status):
+        return '{"type":"rate_limit_event","rate_limit_info":{"status":"%s","overageDisabledReason":"out_of_credits"}}' % status
+
+    def test_normal_rate_limit_event_is_not_a_failure(self):
+        from assistant import early_failure
+        for status in ('allowed', 'allowed_warning'):
+            self.assertIsNone(early_failure('claude', '{"type":"system"}\n' + self.event(status)))
+
+    def test_rejected_or_plain_quota_text_still_fails(self):
+        from assistant import early_failure
+        self.assertIsNotNone(early_failure('claude', self.event('rejected')))
+        self.assertIsNotNone(early_failure('claude', 'You have hit your usage limit'))
 
 
 class PlanTests(unittest.TestCase):
