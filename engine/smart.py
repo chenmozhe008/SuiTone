@@ -117,9 +117,16 @@ def describe(analysis):
     low,mid,high=np.percentile(luma,[5,50,95])
     chroma=np.hypot(analysis.lab[...,1],analysis.lab[...,2])
     regions=analysis.summary()
+    # 近中性像素的 a/b 偏离 0 就是整体偏色，模型判断「偏冷还是偏暖」靠这个，不只靠目测。
+    neutral_pixels=(chroma<18)&(luma>15)&(luma<92)
+    cast=dict(a=float(analysis.lab[...,1][neutral_pixels].mean()),b=float(analysis.lab[...,2][neutral_pixels].mean())) if neutral_pixels.mean()>.02 else None
+    colors={name:[round(float(v),1) for v in analysis.lab[analysis.region(name)>.65].mean(0)]
+            for name,info in regions.items() if info['available']}
+    skin=np.asarray(analysis.skin)>.5
     return dict(luma_p05=float(low),luma_median=float(mid),luma_p95=float(high),
                 shadow_fraction=float((luma<8).mean()),highlight_fraction=float((luma>96).mean()),
-                mean_chroma=float(np.median(chroma)),regions=regions,
+                mean_chroma=float(np.median(chroma)),regions=regions,color_cast=cast,region_lab=colors,
+                skin_lab=[round(float(v),1) for v in analysis.lab[skin].mean(0)] if skin.mean()>.002 else None,
                 scene_hints=(['人物'] if regions['person']['available'] else [])+
                 (['开阔风景'] if regions['sky']['available'] and regions['land']['available'] else [])+
                 (['暗调／夜景候选'] if mid<25 else []))

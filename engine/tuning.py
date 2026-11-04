@@ -1,0 +1,303 @@
+"""AI 说目标，引擎算参数：在缩小的代理图上二分，量真实结果，碰到护栏就停。"""
+from copy import deepcopy
+import cv2
+import numpy as np
+from analysis import Analysis
+from grade import grade_array, rgb2lab, local_mask
+
+PROXY_EDGE = 480
+METRICS = ('brightness', 'warmth', 'tint', 'saturation', 'contrast', 'clarity')
+GOAL_REGIONS = ('all', 'water', 'sky', 'land', 'person', 'selected')
+LEVELS = ('slight', 'moderate', 'strong')
+DIRECTIONS = ('up', 'down')
+# 三档目标：brightness/warmth/tint 是 Lab 变化量，saturation 是色度倍数减一，contrast/clarity 是反差变化比例。
+# 色温、色调的引擎上限大约只有 b* ±5、a* ±3.5（4 张公开样片实测），三档按这个算，再高也到不了。
+TARGETS = dict(brightness=(3., 6., 10.), warmth=(2.5, 4., 5.5), tint=(1.5, 2.5, 3.5),
+               saturation=(.10, .20, .35), contrast=(.04, .07, .10), clarity=(.05, .08, .10))
+# 整张提亮用 light：只推中间调，曝光会很快把高光顶爆。
+GLOBAL_KEYS = dict(brightness='light', warmth='temperature', tint='tint', saturation='saturation',
+                   contrast='contrast', clarity='dehaze_amt')
+LOCAL_FIELDS_BY_METRIC = dict(brightness='exposure', warmth='temperature', saturation='saturation', contrast='contrast')
+SEARCH = dict(light=(-1, 1), temperature=(-1, 1), tint=(-1, 1), saturation=(0, 2), contrast=(0, 2), dehaze_amt=(0, 1))
+LOCAL_SEARCH = (-1, 1)
+MAX_GOALS = 8
+STEPS = 7
+TOLERANCE = .08
+# 容忍少量灯泡、反光溢出和暗角死黑；卡太严等于回到「调了看不出来」。
+HIGHLIGHT_LIMIT, SHADOW_LIMIT = .01, .02
+# 通透＝去雾加黑白点一起走，单靠去雾在没有雾的照片上几乎没变化。
+CLARITY_LEVELS = .6
+# 拉到头还不到目标三成就算没效果，不留一个白白改动的参数（比如没雾的照片开满去雾）。
+MIN_PROGRESS = .3
+OUTSIDE_LIMIT = 1.5
+WHITE_L, BLACK_L = 99.5, 1.
+DETAIL_HIGH, DETAIL_LOW = 95., 5.
+# 遮罩可信度：边界点附近（5 像素内）画面梯度低于 ALIGN_GRADIENT 算没贴边，超过 UNALIGNED_LIMIT 就不信这张遮罩。
+# 公开样片实测：雾里远山被认成天空 0.59，剪影日落的人物 0.50；贴边的人像、天空、婚纱逆光 0–0.36。
+ALIGN_GRADIENT, UNALIGNED_LIMIT = 1.5, .4
+# 不可信的遮罩上再量假边界：调整量的变化比画面本身还陡，看起来就是一块色斑。
+SEAM_GRADIENT, SEAM_LIMIT = .03, .015
+REGION_TITLES = dict(all='整张', water='水面', sky='天空', land='地面', person='人物', selected='选区')
+METRIC_TITLES = dict(brightness='亮度', warmth='冷暖', tint='色调', saturation='饱和', contrast='对比', clarity='通透')
+
+
+def proxy(analysis):
+    """同一张照片只缩一次，遮罩和图像按同一比例；缓存放在 Analysis 上，随它一起失效。"""
+    cached = analysis.__dict__.get('tuning_proxy')
+    if cached is not None:
+        return cached
+    image = analysis.image.convert('RGB')
+    if max(image.size) <= PROXY_EDGE:
+        analysis.tuning_proxy = analysis
+        return analysis
+    image.thumbnail((PROXY_EDGE, PROXY_EDGE))
+    small = Analysis.__new__(Analysis)
+    small.image = image
+    small.rgb = cv2.resize(analysis.rgb, image.size, interpolation=cv2.INTER_AREA)
+    small.lab = rgb2lab(small.rgb)
+    small.dehazed = None
+    small.indoor_share = getattr(analysis, 'indoor_share', 0.)
+    for name in ('water', 'sky', 'land', 'person', 'skin'):
+        setattr(small, name, cv2.resize(np.asarray(getattr(analysis, name), np.float32), image.size,
+                                        interpolation=cv2.INTER_AREA).astype(np.float64))
+    analysis.tuning_proxy = small
+    return small
+
+
+def render_lab(analysis, params):
+    return rgb2lab(np.clip(grade_array(analysis.image, analysis=analysis, **params), 0, 1))
+
+
+def measure(lab, inside, metric):
+    pixels = lab[inside]
+    if metric == 'brightness':
+        return float(np.median(pixels[:, 0]))
+    if metric == 'warmth':
+        return float(pixels[:, 2].mean())
+    if metric == 'tint':
+        return float(pixels[:, 1].mean())
+    if metric == 'saturation':
+        return float(np.hypot(pixels[:, 1], pixels[:, 2]).mean())
+    low, high = np.percentile(pixels[:, 0], [5, 95])
+    return float(high - low)
+
+
+def change(before, after, metric):
+    """有方向的变化量，与 TARGETS 同单位。"""
+    if metric in ('brightness', 'warmth', 'tint'):
+        return after - before
+    return after / before - 1 if before > 1e-6 else 0.
+
+
+def parse_goals(goals):
+    if goals is None:
+        return []
+    if not isinstance(goals, list) or len(goals) > MAX_GOALS:
+        raise ValueError('AI 的调整目标无效，设置未改变')
+    seen = set()
+    for goal in goals:
+        if (not isinstance(goal, dict) or set(goal) != {'metric', 'region', 'direction', 'level'}
+                or goal['metric'] not in METRICS or goal['region'] not in GOAL_REGIONS
+                or goal['direction'] not in DIRECTIONS or goal['level'] not in LEVELS):
+            raise ValueError('AI 的调整目标无效，设置未改变')
+        key = (goal['metric'], goal['region'])
+        if key in seen:
+            raise ValueError('AI 的调整目标重复，设置未改变')
+        seen.add(key)
+    return goals
+
+
+def _parameter(goal):
+    """返回 (AI 操作名, 搜索边界)；不支持的组合返回 None。"""
+    if goal['region'] == 'all':
+        key = GLOBAL_KEYS[goal['metric']]
+        return key, SEARCH[key]
+    field = LOCAL_FIELDS_BY_METRIC.get(goal['metric'])
+    return ('local_' + goal['region'] + '_' + field, LOCAL_SEARCH) if field else None
+
+
+def _current(params, key, selected):
+    if not key.startswith('local_'):
+        return float(params[key])
+    name, field = key[6:].split('_', 1)
+    if name == 'selected':
+        name = selected[0]
+    return float(params['local'].get(name, {}).get(field, 0.))
+
+
+def _with_value(params, key, value, analysis, selected):
+    from smart import apply_operations
+    operations = [dict(parameter=key, mode='set', value=float(value))]
+    if key == 'dehaze_amt':
+        operations.append(dict(parameter='black_white', mode='set', value=max(float(params['black_white']), float(value) * CLARITY_LEVELS)))
+    return apply_operations(params, operations, analysis, selected=selected)[0]
+
+
+def _masks(small, params, goal, key, selected):
+    """目标内外的像素；整张目标没有「目标外」。"""
+    if goal['region'] == 'all':
+        # 开着肤色保护时皮肤本来就不跟着变色，只量皮肤以外，否则人像永远「没达到」。
+        if goal['metric'] in ('warmth', 'tint', 'saturation') and params.get('skin_protect') and (np.asarray(small.skin) < .3).mean() > .1:
+            return np.asarray(small.skin) < .3, None
+        return np.ones(small.lab.shape[:2], bool), None
+    name = selected[0] if goal['region'] == 'selected' else goal['region']
+    values = params['local'][name]
+    mask = local_mask(small, name, float(values.get('feather', 0.)), small.lab.shape[1], params.get('manual_masks'))
+    return mask > .5, mask < .02
+
+
+def _guard(base, lab, outside, untrusted=False):
+    """违反护栏时返回原因；只算原来有细节、被调没了的像素，夜景本来就黑的和灯泡本来就爆的不算。"""
+    if ((lab[..., 0] >= WHITE_L) & (base[..., 0] < DETAIL_HIGH)).mean() > HIGHLIGHT_LIMIT:
+        return 'highlight'
+    if ((lab[..., 0] <= BLACK_L) & (base[..., 0] > DETAIL_LOW)).mean() > SHADOW_LIMIT:
+        return 'shadow'
+    if outside is not None:
+        if outside.any() and np.sqrt(((lab - base)[outside] ** 2).sum(-1)).mean() > OUTSIDE_LIMIT:
+            return 'outside'
+        if untrusted and _false_edges(base, lab) > SEAM_LIMIT:
+            return 'seam'
+    return None
+
+
+def _gradient(lab):
+    total = 0.
+    for channel in range(3):
+        smooth = cv2.GaussianBlur(lab[..., channel].astype(np.float32), (0, 0), 1.5)
+        total = total + cv2.Sobel(smooth, cv2.CV_32F, 1, 0, ksize=3) ** 2 + cv2.Sobel(smooth, cv2.CV_32F, 0, 1, ksize=3) ** 2
+    return np.sqrt(total) / 8
+
+
+def _untrusted(small, region):
+    """识别出来的区域边界是否大多落在没有真实边缘的地方。用户自己选的区域不算。"""
+    if region in ('all', 'selected'):
+        return False
+    inside = (np.asarray(small.region(region)) > .5).astype(np.uint8)
+    boundary = cv2.dilate(inside, np.ones((3, 3), np.uint8)) > inside
+    if not boundary.any():
+        return False
+    nearby = cv2.dilate(_gradient(small.lab), np.ones((11, 11), np.uint8))
+    return float((nearby[boundary] < ALIGN_GRADIENT).mean()) > UNALIGNED_LIMIT
+
+
+def _false_edges(base, lab):
+    moved = _gradient(lab - base)
+    return float(((moved > SEAM_GRADIENT) & (moved > _gradient(base))).mean())
+
+
+def solve_goal(params, goal, analysis, selected=None):
+    """解一个目标，返回 (新参数, 报告)。参数不变时报告里 reached=False 并写明原因。"""
+    report = dict(goal=deepcopy(goal), reached=False, reason=None, parameter=None, before=None, after=None,
+                  achieved=0., target=None)
+    target = TARGETS[goal['metric']][LEVELS.index(goal['level'])]
+    sign = 1 if goal['direction'] == 'up' else -1
+    report['target'] = sign * target
+    choice = _parameter(goal)
+    if choice is None:
+        report['reason'] = 'unsupported'
+        return params, report
+    key, (low, high) = choice
+    region = goal['region']
+    if region == 'selected':
+        if selected is None:
+            raise ValueError('请先选择要局部调整的区域')
+    elif region != 'all' and not analysis.summary()[region]['available']:
+        report['reason'] = 'no_region'
+        return params, report
+    small = proxy(analysis)
+    # 先写一次当前值：局部目标此时才带上默认羽化，遮罩才取得到。
+    start = _current(params, key, selected)
+    report.update(parameter=key, before=start, after=start)
+    prepared = _with_value(params, key, start, small, selected)
+    base = render_lab(small, prepared)
+    inside, outside = _masks(small, prepared, goal, key, selected)
+    if not inside.any():
+        report['reason'] = 'no_region'
+        return params, report
+    origin = measure(base, inside, goal['metric'])
+    limit = high if sign > 0 else low
+    if (limit - start) * sign <= 0:
+        report['reason'] = 'limit'
+        return params, report
+
+    untrusted = _untrusted(small, region)
+
+    def trial(value):
+        lab = render_lab(small, _with_value(params, key, value, small, selected))
+        return sign * change(origin, measure(lab, inside, goal['metric']), goal['metric']) / target, _guard(base, lab, outside, untrusted)
+
+    near, far = start, limit
+    best, best_progress, reason = start, 0., None
+    progress, blocked = trial(far)
+    if blocked is None and progress <= 1 + TOLERANCE:
+        best, best_progress, reason = far, progress, None if progress >= 1 - TOLERANCE else 'limit'
+    else:
+        for _ in range(STEPS):
+            middle = (near + far) / 2
+            progress, blocked = trial(middle)
+            if blocked is None and progress <= 1 + TOLERANCE:
+                near = middle
+                if progress > best_progress:
+                    best, best_progress = middle, progress
+                if progress >= 1 - TOLERANCE:
+                    reason = None
+                    break
+            else:
+                far = middle
+                if blocked:
+                    reason = blocked
+    # 被护栏拦住的部分进度要留下；只有拉到头也没效果才算白改。
+    if best == start or (best_progress < MIN_PROGRESS and reason in (None, 'limit')):
+        report['reason'] = reason if reason not in (None, 'limit') else 'no_effect'
+        return params, report
+    result = _with_value(params, key, best, analysis, selected)
+    report.update(after=float(best), achieved=float(sign * target * best_progress),
+                  reached=best_progress >= 1 - TOLERANCE, reason=None if best_progress >= 1 - TOLERANCE else (reason or 'limit'))
+    return result, report
+
+
+def apply_goals(params, goals, analysis, selected=None):
+    """按顺序解目标，返回 (参数, 改动说明, 没达成时给用户看的实话)。"""
+    notes, unmet = [], []
+    for goal in parse_goals(goals):
+        params, report = solve_goal(params, goal, analysis, selected)
+        name = REGION_TITLES[goal['region']] + METRIC_TITLES[goal['metric']]
+        if report['after'] is not None and report['after'] != report['before']:
+            notes.append(f"{name} {report['before']:.2f} → {report['after']:.2f}（实测 {_amount(goal['metric'], report['achieved'])}）")
+        if not report['reached']:
+            unmet.append(_explain(name, report))
+    return params, notes, unmet
+
+
+def _amount(metric, value):
+    return f'{value * 100:+.0f}%' if metric in ('saturation', 'contrast', 'clarity') else f'{value:+.1f}'
+
+
+def _explain(name, report):
+    partial = report['after'] is not None and report['after'] != report['before']
+    head = f'{name}只调到目标的一部分' if partial else f'{name}没有调整'
+    reasons = dict(highlight='再调高光会溢出', shadow='再调暗部会死黑', outside='再调会影响到这个区域以外的画面',
+                   seam='这个区域的边界识别得不准，再调会出现色块，可以用选区工具圈出来单独调',
+                   limit='已经到这个参数的上限', no_effect='这张照片上这个调整几乎没有效果',
+                   no_region='这张照片里没有识别到可靠的这个区域', unsupported='这个区域暂不支持单独调这一项')
+    return head + '：' + reasons[report['reason']] + '。'
+
+
+def compare(before_analysis, before_params, after_analysis, after_params):
+    """复看用：前后真实渲染的差值，让 AI 依据数字判断方向和幅度。尺寸不同（改过底图）时返回 None。"""
+    first, second = proxy(before_analysis), proxy(after_analysis)
+    if first.lab.shape != second.lab.shape:
+        return None
+    a, b = render_lab(first, before_params), render_lab(second, after_params)
+    result = {}
+    summary = second.summary()
+    regions = [('all', np.ones(a.shape[:2], bool))]
+    regions += [(name, second.region(name) > .65) for name in ('water', 'sky', 'land', 'person') if summary[name]['available']]
+    for name, inside in regions:
+        if not inside.any():
+            continue
+        values = {metric: change(measure(a, inside, metric), measure(b, inside, metric), metric)
+                  for metric in ('brightness', 'warmth', 'tint', 'saturation', 'contrast')}
+        values['delta_e'] = float(np.sqrt(((b - a)[inside] ** 2).sum(-1)).mean())
+        result[name] = {key: round(float(value), 3) for key, value in values.items()}
+    return result
