@@ -52,6 +52,19 @@ class TuningTests(unittest.TestCase):
                 moved = np.median(self.rendered(params)[..., 0]) - np.median(base[..., 0])
                 self.assertAlmostEqual(moved / (sign * target), 1, delta=.25)
 
+    def test_warmth_on_a_bright_photo_continues_with_tones_after_temperature_limit(self):
+        bright = scene(bright=True)
+        params, report = tuning.solve_goal(neutral(), goal('warmth', 'strong'), bright)
+        self.assertEqual(params['temperature'], 1)
+        self.assertGreater(params['highlight_chroma'], 0)
+        self.assertGreater(report['achieved'], 5)
+
+    def test_warmth_keeps_the_split_toning_a_style_already_uses(self):
+        bright = scene(bright=True)
+        styled = dict(neutral(), highlight_chroma=5., highlight_hue=20.)
+        params, _ = tuning.solve_goal(styled, goal('warmth', 'strong'), bright)
+        self.assertEqual((params['highlight_chroma'], params['highlight_hue']), (5., 20.))
+
     def test_warmth_changes_only_the_named_region(self):
         params, report = tuning.solve_goal(neutral(), goal('warmth', 'slight', region='sky'), self.analysis)
         self.assertTrue(report['reached'], report)
