@@ -46,9 +46,10 @@ codesign --force --sign "$CODESIGN_IDENTITY" --identifier "$BUNDLE_ID" --timesta
 codesign --verify --strict "$APP_BUNDLE"
 case "$MODE" in
   --build-only) ;;
+  --install-dev) "$HOME/Coding/tools/mac-app-workflow/install-dev.sh" suitone "$APP_BUNDLE" ;;
   run) stop_app; /usr/bin/open -n "$APP_BUNDLE" ;;
   --debug|debug) stop_app; lldb -- "$APP_BINARY" ;;
   --logs|logs) stop_app; /usr/bin/open -n "$APP_BUNDLE"; /usr/bin/log stream --info --style compact --predicate 'process == "SuiTone"' ;;
   --verify|verify) stop_app; /usr/bin/open -n "$APP_BUNDLE"; sleep 1; pgrep -x "$APP_NAME" >/dev/null ;;
-  *) echo 'usage: build_and_run.sh [--build-only|--verify|--debug|--logs]' >&2; exit 2 ;;
+  *) echo 'usage: build_and_run.sh [--build-only|--install-dev|--verify|--debug|--logs]' >&2; exit 2 ;;
 esac
