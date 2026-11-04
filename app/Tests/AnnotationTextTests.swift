@@ -24,9 +24,8 @@ import Testing
 
     // MARK: 点一下算什么
 
-    @Test func testClickOnEmptyCanvasStartsWritingThere() {
-        // 即梦那种最顺的手法：点一下照片就能写字。
-        #expect(AnnotationTextRules.click(hit: nil, doubleTap: false) == .create)
+    @Test func testDoubleClickOnEmptyCanvasStartsWritingThere() {
+        #expect(AnnotationTextRules.click(hit: nil, doubleTap: false) == .deselect)
         #expect(AnnotationTextRules.click(hit: nil, doubleTap: true) == .create)
     }
 
@@ -35,6 +34,31 @@ import Testing
         #expect(AnnotationTextRules.click(hit: 1, doubleTap: false) == .select(1))
         // 双击才进输入框改字（单击不打字，跟即梦一致）。
         #expect(AnnotationTextRules.click(hit: 1, doubleTap: true) == .edit(1))
+    }
+
+    @Test func testDoubleClickRequiresSystemCountAndPreviousSelection() {
+        #expect(!AnnotationTextRules.isDoubleClick(clickCount: 1, hit: 1, previousHit: 1))
+        #expect(!AnnotationTextRules.isDoubleClick(clickCount: 2, hit: 1, previousHit: nil))
+        #expect(!AnnotationTextRules.isDoubleClick(clickCount: 2, hit: 1, previousHit: 0))
+        #expect(AnnotationTextRules.isDoubleClick(clickCount: 2, hit: 1, previousHit: 1))
+    }
+
+    @Test func testBlankCreationNeedsTwoClicksAtTheSameLocation() {
+        let point = CGPoint(x: 100, y: 100)
+        #expect(!AnnotationTextRules.isDoubleBlank(clickCount: 2, point: point, previous: nil))
+        #expect(!AnnotationTextRules.isDoubleBlank(clickCount: 1, point: point, previous: point))
+        #expect(!AnnotationTextRules.isDoubleBlank(clickCount: 2, point: point, previous: CGPoint(x: 150, y: 100)))
+        #expect(AnnotationTextRules.isDoubleBlank(clickCount: 2, point: point, previous: CGPoint(x: 103, y: 102)))
+    }
+
+    @Test func testOnlyPointAndBoxMarksAreNumbered() {
+        let parts = [SelectionPart(strokes: [[[0.1, 0.1], [0.2, 0.2]]], radius: 0.02),
+                     SelectionPart(point: [0.3, 0.3], aiMarker: true),
+                     SelectionPart(polygon: [[0.1, 0.1], [0.2, 0.1], [0.2, 0.2]]),
+                     SelectionPart(box: [0.4, 0.4, 0.6, 0.6], aiMarker: true),
+                     SelectionPart(point: [0.8, 0.8], subtract: true, aiMarker: true),
+                     SelectionPart(box: [0.1, 0.2, 0.3, 0.4], aiMarker: false)]
+        #expect(parts.filter(\.isNumberedAIMarker).map(\.center) == [[0.3, 0.3], [0.5, 0.5]])
     }
 
     // MARK: 命中范围
@@ -104,7 +128,40 @@ import Testing
         #expect(store.activeAnnotationIndex == nil)
 
         store.undoLastAnnotation()
+        #expect(store.aiAnnotations.count == 2)
+        #expect(store.aiAnnotations[1].text == "第1段")
+        store.redo()
+        #expect(store.aiAnnotations.count == 1)
+    }
+
+    @Test func testTextCreationEditMoveColorAndDeleteCanBeUndone() {
+        let store = makeStore()
+        let index = store.addAnnotationText(at: [0.2, 0.3])
+        store.aiAnnotations[index].text = "初稿"
+        store.finishAnnotationText()
+        store.beginEditingAnnotationText(index)
+        store.aiAnnotations[index].text = "新文字"
+        store.finishAnnotationText()
+        let beforeMove = store.aiAnnotations
+        store.aiAnnotations[index].points = [[0.5, 0.6]]
+        store.recordAnnotationChange("移动文字", before: beforeMove)
+        store.changeAnnotationColor("red")
+        store.deleteActiveAnnotationText()
         #expect(store.aiAnnotations.isEmpty)
+        store.undo(); #expect(store.aiAnnotations.first?.color == "red")
+        store.undo(); #expect(store.aiAnnotations.first?.color == "yellow")
+        store.undo(); #expect(store.aiAnnotations.first?.points == [[0.2, 0.3]])
+        store.undo(); #expect(store.aiAnnotations.first?.text == "初稿")
+        store.undo(); #expect(store.aiAnnotations.isEmpty)
+        for _ in 0..<5 { store.redo() }
+        #expect(store.aiAnnotations.isEmpty)
+    }
+
+    @Test func testMarkerIdentitySurvivesEngineEncoding() throws {
+        let marker = SelectionPart(point: [0.3, 0.3], aiMarker: true)
+        let object = try EngineClient.object(marker)
+        #expect(object["ai_marker"] as? Bool == true)
+        #expect(object["aiMarker"] == nil)
     }
 
     @Test func testColourChangeAppliesToTheSelectedText() {

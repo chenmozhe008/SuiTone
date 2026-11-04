@@ -200,9 +200,10 @@ def selection_markers(selection):
 
     即梦网页版就是这套：点一下一个编号、拖一下一个编号，编号可以直接在提示词里引用。
     """
-    parts = [p for p in (selection.get('parts') or []) if not p.get('subtract')]
-    if not parts:
-        for key in ('box', 'point', 'polygon', 'strokes'):
+    all_parts = selection.get('parts') or []
+    parts = [p for p in all_parts if not p.get('subtract') and p.get('ai_marker', True) and (p.get('box') is not None or p.get('point') is not None)]
+    if not all_parts:
+        for key in ('box', 'point'):
             if selection.get(key) is not None:
                 parts = [selection]
                 break
@@ -249,7 +250,7 @@ def jimeng_interactive_prompt(prompt, hard, selection, model, guidance='coordina
     markers = selection_markers(selection)
     labels = [label for label in (marker_label(part) for part in markers) if label]
     if guidance == 'marked':
-        hint = ('\n以图1中青色编号标记的位置作为编辑位置，编号与下文提到的标记序号一一对应；'
+        hint = ('\n以图1中青色标记和描出的区域作为编辑位置；如有编号，编号与下文提到的标记序号一一对应；'
                 '删除所有青色标记和编号，保持原有构图、光线、色彩和背景，其余内容尽量不变。')
         if len(prompt) + len(hint) > 4000: raise ValueError('编辑要求过长，请缩短后再使用选区改图')
         return prompt + hint
@@ -284,7 +285,7 @@ def jimeng_interactive_prompt(prompt, hard, selection, model, guidance='coordina
 def marked_selection_image(image, hard, parts=None):
     """只在发给服务的副本上描出选区，原图及本地合成底图不带标记。
 
-    有 parts 时贴着每一笔画编号（①②③），跟即梦网页版一样，用户和模型都能对上号；
+    有 parts 时只给点和框标记编号，画笔和圈选只描出区域；
     没有 parts 时退回旧行为，只描整块轮廓。
     """
     import cv2
@@ -294,7 +295,8 @@ def marked_selection_image(image, hard, parts=None):
     color = (0, 230, 255)
     thickness = max(2, round(min(w, h) / 350))
     if parts:
-        for index, part in enumerate([p for p in parts if not p.get('subtract')], 1):
+        index = 0
+        for part in (p for p in parts if not p.get('subtract')):
             bounds = marker_bounds(part)
             if bounds is None:
                 continue
@@ -309,6 +311,10 @@ def marked_selection_image(image, hard, parts=None):
                 for path in paths:
                     points = np.array([[round(p[0]*w), round(p[1]*h)] for p in path], dtype=np.int32)
                     if len(points) >= 2: cv2.polylines(marked, [points], bool(part.get('polygon')), color, thickness, cv2.LINE_AA)
+                continue
+            if not part.get('ai_marker', True):
+                continue
+            index += 1
             radius = max(12, round(min(w, h) / 40))
             cx = int(np.clip(x1 + radius * .7, radius, w - radius))
             cy = int(np.clip(y0, radius, h - radius))
@@ -568,7 +574,7 @@ class ImageEditBridge:
             hard = selection_mask(full, selection) if selection and not coordinate_points else None
             sent = full.copy(); sent.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
             if selection and data.get('selection_guidance') == 'marked':
-                sent = marked_selection_image(sent, hard, selection_markers(selection))
+                sent = marked_selection_image(sent, hard, selection.get('parts') or [selection])
             if data.get('annotations'):
                 sent = draw_annotations(sent, data['annotations'])
             buffer = BytesIO(); sent.save(buffer, 'JPEG', quality=92)

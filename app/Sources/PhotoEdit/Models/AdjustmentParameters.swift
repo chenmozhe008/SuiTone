@@ -159,6 +159,11 @@ struct SelectionPart: Codable, Equatable, Sendable {
     var polygon: [[Double]]? = nil
     var point: [Double]? = nil
     var subtract = false
+    /// 区分即梦标记工具和其他工具产生的点／框；旧数据可能没有此字段。
+    var aiMarker: Bool? = nil
+
+    /// 即梦的点标记和框标记才带编号；画笔、圈选属于选区。
+    var isNumberedAIMarker: Bool { !subtract && aiMarker == true && (point != nil || box != nil) }
 
     /// 归一化外框：框选直接用它，点选给一个小方块，画笔／套索取轨迹外框。
     /// 标记块的缩略图按这个框裁。

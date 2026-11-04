@@ -389,6 +389,7 @@ import Testing
         store.imageService = "mock"
         store.inspectorTab = "aiedit"
         store.selectionParts = [SelectionPart(box: [0.5, 0, 1, 1])]; store.refreshSelection()
+        store.versionPreview = image.original
         store.startAIEdit(prompt: "把右半边换掉", onlySelection: true)
         await store.generationTask?.value
         let card = try #require(store.chatMessages.last?.generation)
@@ -397,6 +398,7 @@ import Testing
         #expect(card.beforePreview.map { FileManager.default.fileExists(atPath: $0) } == true)
         #expect(card.modelPreview.map { FileManager.default.fileExists(atPath: $0) } == true)
         #expect(store.photos[0].operations.last?.generated != nil)
+        #expect(store.versionPreview == nil && store.selectionParts.isEmpty)
         #expect(store.photos[0].parameters.exposure == 0)
         #expect(store.photoVersions.count == 2)
         store.undo(); store.previewTask?.cancel()

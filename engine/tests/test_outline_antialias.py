@@ -53,6 +53,10 @@ class OutlineAntialiasTests(unittest.TestCase):
         self.assertTrue(just_outside[0] == just_outside[1] == just_outside[2],
                         f'边界外混进了填充色：{tuple(just_outside)}')
 
+    def test_transparent_fill_uses_straight_alpha(self):
+        rgba = antialiased_outline(self.circle(), 4, (0, 215, 230, 80))
+        self.assertEqual(tuple(rgba[150, 200]), (0, 215, 230, 80))
+
 
 if __name__ == '__main__':
     unittest.main()

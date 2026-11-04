@@ -42,6 +42,7 @@ enum AnnotationTextLayout {
 
 /// 文字工具上「点一下」到底该做什么。
 enum AnnotationTextClick: Equatable {
+    case deselect
     /// 只选中：选中状态下直接拖就能挪位置，不会顺手改字。
     case select(Int)
     /// 进输入框改字。
@@ -51,12 +52,16 @@ enum AnnotationTextClick: Equatable {
 }
 
 enum AnnotationTextRules {
-    /// 文字工具三步：点一下照片写字 → 回车结束 → 直接拖着走；双击已有的字才改字。
-    ///
-    /// 点空白＝在这一处新写一段（跟即梦一样）；点在已有的字上＝只选中（能直接拖），
-    /// 双击才进输入框——「单击不打字」，跟即梦的手感一致。
+    static func isDoubleClick(clickCount: Int, hit: Int, previousHit: Int?) -> Bool {
+        clickCount >= 2 && previousHit == hit
+    }
+    static func isDoubleBlank(clickCount: Int, point: CGPoint, previous: CGPoint?) -> Bool {
+        guard clickCount >= 2, let previous else { return false }
+        return hypot(point.x - previous.x, point.y - previous.y) <= 8
+    }
+    /// 单击只选择或取消选择；双击空白新建文字，双击已有文字修改。
     static func click(hit: Int?, doubleTap: Bool) -> AnnotationTextClick {
-        guard let hit else { return .create }
+        guard let hit else { return doubleTap ? .create : .deselect }
         return doubleTap ? .edit(hit) : .select(hit)
     }
 

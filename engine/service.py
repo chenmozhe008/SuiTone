@@ -49,7 +49,8 @@ def parts_input(parts):
     if not isinstance(parts,list) or not 0<len(parts)<=60:raise ValueError('选区笔画数量无效')
     if not any(isinstance(p,dict) and not p.get('subtract') for p in parts):raise ValueError('选区至少要有一笔是添加')
     for part in parts:
-        if not isinstance(part,dict) or set(part)-{'box','strokes','radius','polygon','point','subtract'}:raise ValueError('选区笔画格式无效')
+        if not isinstance(part,dict) or set(part)-{'box','strokes','radius','polygon','point','subtract','ai_marker'}:raise ValueError('选区笔画格式无效')
+        if part.get('ai_marker') is not None and not isinstance(part['ai_marker'],bool):raise ValueError('标记格式无效')
         if not isinstance(part.get('subtract',False),bool):raise ValueError('选区笔画格式无效')
         if not any(part.get(k) is not None for k in ('box','strokes','polygon','point')):raise ValueError('选区笔画是空的')
         if part.get('box') is not None:repair_input(part['box'])
@@ -235,6 +236,9 @@ def antialiased_outline(inside,width,fill=None):
     # 不放宽这半像素，白线峰值只有一半透明度，看着发灰。
     ring=np.clip(half+1-np.abs(signed),0,1)
     halo=np.clip(half+3-np.abs(signed),0,1)-ring
+    # 平滑二值遮罩产生的像素台阶，只影响屏幕叠加层，不改变实际选区。
+    ring=np.clip(cv2.GaussianBlur(ring,(0,0),sigmaX=max(.8,width*.25))*1.25,0,1)
+    halo=cv2.GaussianBlur(halo,(0,0),sigmaX=max(.8,width*.25))
     layers=[]
     if fill is not None:
         # 填充只在区域内、边界内侧半像素淡出；in_d 在区域外是 0，不能用 +0.5，
@@ -245,8 +249,10 @@ def antialiased_outline(inside,width,fill=None):
     comp=np.zeros((*inside.shape,4),np.float32)
     for rgb,a in layers:
         alpha=np.clip(a,0,1)[...,None]
-        comp[...,:3]=np.asarray(rgb,np.float32)*alpha+comp[...,:3]*(1-alpha)
+        comp[...,:3]=(np.asarray(rgb,np.float32)/255)*alpha+comp[...,:3]*(1-alpha)
         comp[...,3:4]=alpha+comp[...,3:4]*(1-alpha)
+    # PNG 使用直通 alpha；上面的叠加过程是预乘色，保存前要还原，避免透明边缘发黑。
+    np.divide(comp[...,:3],comp[...,3:4],out=comp[...,:3],where=comp[...,3:4]>0)
     return np.uint8(np.clip(comp*255+.5,0,255))
 
 

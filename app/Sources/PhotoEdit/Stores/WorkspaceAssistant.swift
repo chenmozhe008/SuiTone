@@ -478,6 +478,8 @@ extension WorkspaceStore {
         let key = service.id == "mock" ? "" : (Keychain.read("image." + service.id) ?? "")
         guard service.id == "mock" || !key.isEmpty else { settingsTab = "image"; return }
         let model = imageModels[service.id] ?? service.defaultModel
+        let selectionAtStart = selectionParts
+        let annotationsAtStart = aiAnnotations
         updateGeneration(messageID) { $0.state = "running"; $0.error = nil }
         status = "正在用\(service.title)生成…"
         generationTask = Task {
@@ -523,7 +525,11 @@ extension WorkspaceStore {
                 }
                 // 生成已采用为照片新版本，画布上的选区标注使命完成，自动清掉；
                 // 卡片里保存了本次用的选区和参考图，重试时仍会用同样的内容。
-                clearRepairSelection()
+                if currentID == photo.id {
+                    versionPreview = nil
+                    showOriginal = false
+                    if selectionParts == selectionAtStart && aiAnnotations == annotationsAtStart { clearRepairSelection() }
+                }
                 status = "已换成生成版本，可撤销"
             } catch {
                 updateGeneration(messageID) { $0.state = "failed"; $0.error = error.localizedDescription }
