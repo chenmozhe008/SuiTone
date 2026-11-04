@@ -14,6 +14,7 @@ import re
 import base64
 from hashlib import sha256
 from smart import STYLES
+from tuning import METRICS,GOAL_REGIONS,DIRECTIONS,LEVELS,apply_goals,compare
 
 PARAMETERS=['exposure','contrast','saturation','temperature','tint','highlights','shadows',
             'black_white','dehaze_amt','effect_strength','skin_protect','smooth','bright',
@@ -34,6 +35,13 @@ SCHEMA=dict(type='object',additionalProperties=False,required=['reply','selectio
         adjustments=dict(type='array',items=dict(type='object',additionalProperties=False,
             required=['parameter','mode','value'],properties=dict(parameter=dict(type='string',enum=PARAMETERS),
             mode=dict(type='string',enum=['set','add','multiply']),value=dict(type='number')))))))))
+
+# 感觉类要求只说目标，参数由本机引擎按真实渲染结果算出来（engine/tuning.py）。
+_ACTION=SCHEMA['properties']['actions']['items']
+_ACTION['required'].append('goals')
+_ACTION['properties']['goals']=dict(type='array',items=dict(type='object',additionalProperties=False,
+    required=['metric','region','direction','level'],properties=dict(metric=dict(type='string',enum=list(METRICS)),
+    region=dict(type='string',enum=list(GOAL_REGIONS)),direction=dict(type='string',enum=list(DIRECTIONS)),level=dict(type='string',enum=list(LEVELS)))))
 
 # 一张照片可以有多套互不覆盖的参数方案；方案只预览，用户选中后才应用。
 _VARIANT_ACTION = deepcopy(SCHEMA['properties']['actions']['items'])
@@ -59,8 +67,12 @@ generate：本地参数和本地修复做不到、必须生成新像素的要求
 用户明确要求明显的电影感、胶片感或其他创作风格时，应让变化在整张预览中清晰可见，而不是只做难以察觉的微调。
 使用创作风格预设时，以预设参数作为风格基础，除非画面或用户要求需要，不要把构成风格的染色、对比、褪色等参数大幅削弱；整体强度通常保持 1。
 如果用户要求轻微、自然或保留特定区域，则按要求克制调整，不夸大效果；暗部无法恢复的细节要如实说明。
-“稍微”约束风格力度，不等于变化可以难以察觉；应根据照片中目标区域的实际问题，调整到前后预览可辨认，同时避免破坏雾气、边缘和亮部渐变。
-用户明确要求变化能看出来时，自然与可见须同时满足：重点区域要有可辨认的改善，同时保留色彩、质感和高光细节。
+goals 是感觉类要求的首选写法（“稍微亮一点”“天空暖一些”“通透一点”“颜色淡一点”），只说要什么，数值由本机引擎按真实渲染结果算出并验证，你不要猜：
+metric：brightness 亮度、warmth 冷暖（up 暖 down 冷）、tint 色调（up 洋红 down 绿）、saturation 饱和、contrast 对比、clarity 通透去雾（只能整张）；
+region：all 整张，或 water/sky/land/person 只调该区域，或 selected 用户选区（只有存在 repair_selection 时可用）；tint、clarity 只能 all；
+direction：up/down；level：slight 轻（看得出的最小变化，用户说“稍微”就用它）、moderate 中（默认）、strong 强（用户说“明显”“很多”）。
+adjustments 只用于用户说了具体数值（如“曝光加 0.2 EV”）或 goals 表达不了的参数；同一件事不要 goals 和 adjustments 都写。无 goals 时 goals=[]。
+引擎达不到目标时会把真实原因追加在你的 reply 后面，所以 reply 只说打算调什么，不要写具体数值，也不要断言已经调到位。
 preset=keep 保留现有设置；其余 preset 见文末风格清单（轻微调整＝微调求真，风格化调整＝明显风格并带质感）。
 shadow_hue/highlight_hue[-180,180]、shadow_chroma/highlight_chroma[0,30] 可分离阴影高光染色，fade[0,1]褪黑。
 adjustments 为 set/add/multiply 数值操作：exposure[-3,3]EV、contrast[0,2]、saturation[0,2]、
@@ -68,7 +80,6 @@ temperature[-1,1]正暖负冷、tint[-1,1]正洋红负绿、highlights/shadows[-
 dehaze_amt[0,1]、effect_strength[0,1]、match_strength[0,1]、smooth/bright[0,1]。
 light[-1,1] 光线总滑块（只推中间调）、vibrance[-1,1] 颜色总滑块（优先补淡色）、texture[0,1] 质感（暗角＋柔光＋颗粒，出片感）、
 whites/blacks[-1,1] 白色和黑色。局部调整用 local_<区域>_<项>，区域为 water/sky/land/person，项为 exposure/contrast/highlights/temperature/saturation[-1,1]、hue[-180,180]、feather[0,1]（羽化），只在该区域生效，适合“天空太灰”“人脸偏暗”这类要求，优先于 _l/_a/_b 区域目标色。
-contrast 是引擎对比增强的强度，0 为无调整；小数值如 0.08 往往非常轻，不能把它误当成常规照片软件里 8% 的可见对比提升。根据画面需求选择力度，不要为了明显而牺牲高光或制造色阶断层。
 skin_protect 和 *_enabled 用 set 0/1。water/sky/land/person 的 _l/_a/_b 是对应区域 Lab 目标，可用 add 微调现有区域，
 只在确实存在可靠区域时使用。L[0,100]、a/b[-100,100]，a负绿正红，b负蓝正黄。
 要查看选区时 selection 取对应名称，否则 none。曝光/对比/色温/高光/阴影等全局调整适用于任何场景。
@@ -169,7 +180,7 @@ def validate_plan(plan,targets,engine,available_context=None):
         raise ValueError('AI 选区名称无效，设置未改变')
     actions=plan.get('actions')
     if not isinstance(actions,list) or len(actions)>len(targets):raise ValueError('AI 调整范围无效，设置未改变')
-    available={t['id']:t for t in targets};seen=set();changes=[]
+    available={t['id']:t for t in targets};seen=set();changes=[];unmet=[]
     available_context=available_context or {}
     for action in actions:
         key=action['id']
@@ -188,6 +199,8 @@ def validate_plan(plan,targets,engine,available_context=None):
             selected=('selection-'+digest,shape)
         else:selected=None
         p,notes=apply_operations(p,action['adjustments'],context,selected=selected)
+        p,goal_notes,goal_unmet=apply_goals(p,action.get('goals'),context,selected)
+        notes+=goal_notes;unmet+=goal_unmet
         if preset!='keep':notes.insert(0,'应用自适应风格：'+preset)
         operations=action.get('operations',[])
         if not isinstance(operations,list) or len(operations)>4:raise ValueError('AI 操作数量无效')
@@ -201,7 +214,7 @@ def validate_plan(plan,targets,engine,available_context=None):
             if kind=='match' and value==0 and available_context.get('reference_ids'):continue
             if kind=='undo' and value==0 and available_context.get('undo_available') is True and len(actions)==1 and len(operations)==1 and preset=='keep' and not action['adjustments']:continue
             raise ValueError('AI 请求的操作不可用或缺少选区、参考图')
-        changes.append(dict(id=key,params=p,notes=notes,operations=operations))
+        changes.append(dict(id=key,params=p,notes=notes+goal_unmet,operations=operations))
     generate=plan.get('generate') or dict(needed=False,prompt='')
     if not isinstance(generate,dict) or not isinstance(generate.get('needed'),bool) or not isinstance(generate.get('prompt',''),str):
         raise ValueError('AI 的生成提议格式不正确，设置未改变')
@@ -223,7 +236,9 @@ def validate_plan(plan,targets,engine,available_context=None):
         action={k:v for k,v in variant.items() if k!='title'}
         result=validate_plan(dict(reply='',selection='none',actions=[action],variants=[]),targets,engine,available_context)
         prepared.append(dict(title=variant['title'].strip(),**result['changes'][0]))
-    return dict(reply=safe_advice(plan['reply']) if not changes and not prepared and not generation else plan['reply'],
+    # 多张时同一句只说一次；实话由引擎写，不让模型自己说调到位了。
+    honest=''.join(dict.fromkeys(unmet))
+    return dict(reply=(safe_advice(plan['reply']) if not changes and not prepared and not generation else plan['reply'])+honest,
                 selection=plan['selection'],changes=changes,variants=prepared,generation=generation)
 
 
@@ -313,6 +328,12 @@ class AssistantBridge:
                          reference_count=len(data.get('reference_ids',[])),
                          repair_selection={'id':selected['id']} if selected else None,
                          undo_available=data.get('undo_available',False),review_only=data.get('review_only',False))
+            if data.get('review_only') and data.get('review_before'):
+                current={item['id']:item for item in data['targets']}
+                with self.engine.lock:
+                    context['measured']=[dict(id=before['id'],changes=compare(self.engine.analysis(before.get('source_id',before['id']))[0],before['params'],
+                                                                                self.engine.analysis(before['id'])[0],current[before['id']]['params']))
+                                         for before in data['review_before'] if before['id'] in current]
             images=[]
             if data.get('image_consent',False):
                 from vision import prepare_images
@@ -325,6 +346,8 @@ class AssistantBridge:
                 system+='\n这是唯一一次结果复看：比较调整前后对应区域的色相、亮度和变化幅度，判断实际方向是否符合用户指定；不能仅凭参数或首轮描述认定成功。方向不符、变化不足或有不确定性时要明确说明，不要夸大效果；仅在明显需要修正时微调参数，preset 必须为 keep，operations 必须为空。若确实符合要求，actions=[]。复看时 variants 必须为空。'
                 if images and data.get('review_before'):
                     system+='\n每张对照图左侧为调整前、右侧为调整后。比较用户要求的重点区域和整体变化，不要仅因右图本身好看就判定完成；要求变化可见时若两侧差别难以辨认，应在允许范围内适度加强已有调整，同时保留自然细节。'
+                if data.get('review_before'):
+                    system+='\ncontext.measured 是引擎量出的真实前后差值：all 为整张，其余为各区域；brightness/warmth/tint 是 Lab 变化量（warmth 正为变暖），saturation/contrast 是变化比例，delta_e 约 2 以上才看得出。方向和幅度以这些数字为准，不符时用 goals 修正。'
             prompt=system+'\n'+json.dumps(context,ensure_ascii=False)
             if event.is_set():raise InterruptedError()
             with self.lock:self.jobs[key]=dict(state='thinking')
