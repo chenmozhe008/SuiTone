@@ -22,6 +22,8 @@ LOCAL_FIELDS_BY_METRIC = dict(brightness='exposure', warmth='temperature', satur
 SEARCH = dict(light=(-1, 1), temperature=(-1, 1), tint=(-1, 1), saturation=(0, 2), contrast=(0, 2), dehaze_amt=(0, 1))
 LOCAL_SEARCH = (-1, 1)
 MAX_GOALS = 8
+TONE_WARM_HUE, TONE_COOL_HUE = 70., -110.
+TONE_HIGHLIGHT, TONE_SHADOW = 16., 8.
 STEPS = 7
 TOLERANCE = .08
 # 容忍少量灯泡、反光溢出和暗角死黑；卡太严等于回到「调了看不出来」。
@@ -254,7 +256,43 @@ def solve_goal(params, goal, analysis, selected=None):
     result = _with_value(params, key, best, analysis, selected)
     report.update(after=float(best), achieved=float(sign * target * best_progress),
                   reached=best_progress >= 1 - TOLERANCE, reason=None if best_progress >= 1 - TOLERANCE else (reason or 'limit'))
+    if goal['metric'] == 'warmth' and region == 'all' and report['reason'] == 'limit':
+        result = _warm_tones(result, report, small, inside, origin, base, sign, target)
     return result, report
+
+
+def _warm_tones(params, report, small, inside, origin, base, sign, target):
+    """色温只推中间调，亮部多的照片拉满也不够，缺的用高光和阴影染色补。已有染色的风格不动。"""
+    if params['highlight_chroma'] or params['shadow_chroma']:
+        return params
+    from smart import apply_operations
+    hue = TONE_WARM_HUE if sign > 0 else TONE_COOL_HUE
+
+    def toned(amount):
+        operations = [dict(parameter='highlight_hue', mode='set', value=hue), dict(parameter='shadow_hue', mode='set', value=hue),
+                      dict(parameter='highlight_chroma', mode='set', value=amount * TONE_HIGHLIGHT),
+                      dict(parameter='shadow_chroma', mode='set', value=amount * TONE_SHADOW)]
+        return apply_operations(params, operations, small)[0]
+
+    near, far, best, best_progress, blocked_by = 0., 1., None, 0., None
+    for _ in range(STEPS):
+        middle = (near + far) / 2
+        lab = render_lab(small, toned(middle))
+        progress, blocked = sign * change(origin, measure(lab, inside, 'warmth'), 'warmth') / target, _guard(base, lab, None)
+        if blocked is None and progress <= 1 + TOLERANCE:
+            near = middle
+            if progress > best_progress:
+                best, best_progress = middle, progress
+            if progress >= 1 - TOLERANCE:
+                break
+        else:
+            far = middle
+            blocked_by = blocked or blocked_by
+    if best is None or best_progress * target <= abs(report['achieved']):
+        return params
+    reached = best_progress >= 1 - TOLERANCE
+    report.update(achieved=float(sign * target * best_progress), reached=reached, reason=None if reached else (blocked_by or 'limit'))
+    return toned(best)
 
 
 def apply_goals(params, goals, analysis, selected=None):
