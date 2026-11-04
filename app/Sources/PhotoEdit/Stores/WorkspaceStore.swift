@@ -138,6 +138,7 @@ final class WorkspaceStore {
     /// 从 AI 改图进入选区时，使用当前模型对应的选法。
     var selectionForAI = false
     var aiAnnotations: [AIAnnotation] = []
+    var annotationEditBefore: [AIAnnotation]?
     /// 选中了哪一条文字批注：选中才能拖、才能改颜色。
     var activeAnnotationIndex: Int?
     /// 正在输入的是哪一条；nil 表示不在输入状态（选中还在）。
@@ -168,6 +169,7 @@ final class WorkspaceStore {
         if supportsJimengSelection, (selectionParts.isEmpty && aiAnnotations.isEmpty) || !["mark", "brush", "lasso", "ink", "arrow", "text"].contains(repairTool) {
             repairTool = "mark"
         }
+        if !supportsJimengSelection && !["brush", "lasso", "object", "box"].contains(repairTool) { repairTool = "brush" }
         if inspectorTab == "aiedit" { repairEnabled = true; splitCompare = false }
         else { inspectorTab = "selection" }
     }
@@ -428,9 +430,9 @@ final class WorkspaceStore {
                     let text = String(item)
                     let numbers = text.split(whereSeparator: { $0 == ":" || $0 == "," }).compactMap { Double($0) }
                     if text.hasPrefix("b:"), numbers.count >= 4 {
-                        selectionParts.append(SelectionPart(box: Array(numbers.prefix(4))))
+                        selectionParts.append(SelectionPart(box: Array(numbers.prefix(4)), aiMarker: true))
                     } else if numbers.count >= 2 {
-                        selectionParts.append(SelectionPart(point: Array(numbers.prefix(2))))
+                        selectionParts.append(SelectionPart(point: Array(numbers.prefix(2)), aiMarker: true))
                     }
                 }
                 refreshSelection()
@@ -813,6 +815,10 @@ final class WorkspaceStore {
 
     func undo() {
         finishEditing()
+        finishAnnotationText()
+        if let last = undoChanges.last, let photoID = last.selectionPhotoID, photoID != currentID {
+            status = "请回到编辑这笔内容的照片后撤销"; return
+        }
         guard let last = undoChanges.popLast() else { return }
         // 参考图改动只还原参考图，不动照片参数。
         if let state = last.referenceBefore {
@@ -820,6 +826,10 @@ final class WorkspaceStore {
             redoChanges.append(last)
             status = "已撤销：\(last.label)"
             return
+        }
+        if let annotations = last.annotationsBefore {
+            aiAnnotations = annotations; activeAnnotationIndex = nil; editingAnnotationIndex = nil
+            redoChanges.append(last); status = "已撤销：\(last.label)"; return
         }
         // 选区改动只还原那几笔，不去动照片参数。
         if let parts = last.selectionBefore {
@@ -838,12 +848,20 @@ final class WorkspaceStore {
     }
 
     func redo() {
+        finishAnnotationText()
+        if let next = redoChanges.last, let photoID = next.selectionPhotoID, photoID != currentID {
+            status = "请回到编辑这笔内容的照片后重做"; return
+        }
         guard var next = redoChanges.popLast() else { return }
         if let state = next.referenceAfter {
             restoreReferenceState(state)
             undoChanges.append(next)
             status = "已重做：\(next.label)"
             return
+        }
+        if let annotations = next.annotationsAfter {
+            aiAnnotations = annotations; activeAnnotationIndex = nil; editingAnnotationIndex = nil
+            undoChanges.append(next); status = "已重做：\(next.label)"; return
         }
         if let parts = next.selectionAfter {
             selectionParts = parts

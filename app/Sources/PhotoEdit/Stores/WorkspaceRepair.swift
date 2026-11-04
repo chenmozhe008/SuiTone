@@ -53,7 +53,7 @@ extension WorkspaceStore {
         selectionBox = nil; repairMaskOverlay = nil
         repairStrokes = []; repairPolygon = []; repairPoint = nil
         selectionParts = []; selectionDraftBox = nil; selectionOverlay = nil; editingSelectionKey = nil
-        aiAnnotations = []; annotationDraft = []; activeAnnotationIndex = nil; editingAnnotationIndex = nil
+        aiAnnotations = []; annotationDraft = []; activeAnnotationIndex = nil; editingAnnotationIndex = nil; annotationEditBefore = nil
         selectionRevision += 1
     }
 
@@ -90,6 +90,7 @@ extension WorkspaceStore {
         guard var part else { return }
         if subtract && !selectionParts.contains(where: { !$0.subtract }) { status = "先添加一块选区，再用减去"; return }
         part.subtract = subtract
+        part.aiMarker = repairTool == "mark" && supportsJimengSelection
         let before = selectionParts
         selectionParts.append(part)
         recordSelection(subtract ? "减去一处" : "标记 \(selectionParts.filter { !$0.subtract }.count) 处", before: before)
@@ -131,7 +132,7 @@ extension WorkspaceStore {
         let revision = selectionRevision
         // 即梦的点是坐标标记，不是自动抠出的主体；混合圈选时也不能把它扩成整块背景。
         let parts = (supportsJimengSelection && (selectionForAI || inspectorTab == "aiedit"))
-            ? selectionParts.filter { $0.point == nil } : selectionParts
+            ? selectionParts.filter { !$0.isNumberedAIMarker } : selectionParts
         // AI 改图页的选区是画面重点，用青色标注，跟普通选区的淡红区分开；
         // 从 AI 改图点进来画选区的这一页也算在内，颜色不能中途变。
         let color = (inspectorTab == "aiedit" || (selectionForAI && inspectorTab == "selection")) ? "cyan" : "red"

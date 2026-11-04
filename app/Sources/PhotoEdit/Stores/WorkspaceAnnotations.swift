@@ -6,9 +6,29 @@ import Foundation
 /// 以前「是不是在输入」只存在画面视图里，面板上的按钮改不动它，
 /// 于是面板以为在选中、画面以为在输入，点来点去就多出空框。
 extension WorkspaceStore {
+    func recordAnnotationChange(_ label: String, before: [AIAnnotation]) {
+        guard before != aiAnnotations else { return }
+        var change = WorkspaceChange(label: label, before: [:], after: [:])
+        change.selectionPhotoID = currentID
+        change.annotationsBefore = before
+        change.annotationsAfter = aiAnnotations
+        undoChanges.append(change)
+        if undoChanges.count > 100 { undoChanges.removeFirst() }
+        redoChanges.removeAll()
+    }
+
+    func changeAnnotationColor(_ color: String) {
+        annotationColor = color
+        guard let index = activeAnnotationIndex, aiAnnotations.indices.contains(index), aiAnnotations[index].kind == "text" else { return }
+        let before = aiAnnotations
+        aiAnnotations[index].color = color
+        if editingAnnotationIndex == nil { recordAnnotationChange("修改文字颜色", before: before) }
+    }
     /// 新建一条文字批注：只有明说要加的时候才调用（画面双击、右侧「添加文字」）。
     @discardableResult
     func addAnnotationText(at point: [Double]? = nil) -> Int {
+        finishAnnotationText()
+        annotationEditBefore = aiAnnotations
         let spot = point ?? defaultAnnotationPoint()
         aiAnnotations.append(AIAnnotation(kind: "text", points: [spot], color: annotationColor))
         let index = aiAnnotations.count - 1
@@ -35,6 +55,7 @@ extension WorkspaceStore {
     func beginEditingAnnotationText(_ index: Int) {
         if editingAnnotationIndex != index { finishAnnotationText() }
         guard aiAnnotations.indices.contains(index) else { return }
+        if editingAnnotationIndex != index { annotationEditBefore = aiAnnotations }
         activeAnnotationIndex = index
         annotationColor = aiAnnotations[index].color
         editingAnnotationIndex = index
@@ -45,35 +66,43 @@ extension WorkspaceStore {
     func finishAnnotationText() {
         guard let index = editingAnnotationIndex else { return }
         editingAnnotationIndex = nil
-        guard aiAnnotations.indices.contains(index) else { activeAnnotationIndex = nil; return }
-        guard AnnotationTextRules.shouldDropAfterEditing(aiAnnotations[index].text) else { return }
-        aiAnnotations.remove(at: index)
-        if let active = activeAnnotationIndex {
-            activeAnnotationIndex = active == index ? nil : (active > index ? active - 1 : active)
+        let before = annotationEditBefore
+        annotationEditBefore = nil
+        if aiAnnotations.indices.contains(index), AnnotationTextRules.shouldDropAfterEditing(aiAnnotations[index].text) {
+            aiAnnotations.remove(at: index)
+            if let active = activeAnnotationIndex {
+                activeAnnotationIndex = active == index ? nil : (active > index ? active - 1 : active)
+            }
         }
+        if let before { recordAnnotationChange("编辑文字", before: before) }
     }
 
     /// 删掉选中的那条文字。
     func deleteActiveAnnotationText() {
+        finishAnnotationText()
         guard let index = activeAnnotationIndex, aiAnnotations.indices.contains(index) else { return }
+        let before = aiAnnotations
         aiAnnotations.remove(at: index)
         editingAnnotationIndex = nil
         activeAnnotationIndex = nil
+        recordAnnotationChange("删除文字", before: before)
     }
 
     /// 撤销最后一条批注（上一轮去掉后索引可能越界，这里顺带兜住）。
     func undoLastAnnotation() {
-        guard !aiAnnotations.isEmpty else { return }
-        aiAnnotations.removeLast()
-        editingAnnotationIndex = nil
-        if let active = activeAnnotationIndex, active >= aiAnnotations.count { activeAnnotationIndex = nil }
+        finishAnnotationText()
+        guard undoChanges.last?.annotationsBefore != nil else { return }
+        undo()
     }
 
     /// 只清批注，不动画好的选区。
     func clearAnnotations() {
+        finishAnnotationText()
+        let before = aiAnnotations
         aiAnnotations.removeAll()
         annotationDraft = []
         activeAnnotationIndex = nil
         editingAnnotationIndex = nil
+        recordAnnotationChange("清除批注", before: before)
     }
 }

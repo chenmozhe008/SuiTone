@@ -24,7 +24,7 @@ struct AIEditPanel: View {
         })
     }
     /// 画面上一共标了几处（减去的笔不算，和画布上的编号一致）。
-    private var marks: Int { store.selectionParts.filter { !$0.subtract }.count }
+    private var marks: Int { store.selectionParts.filter(\.isNumberedAIMarker).count }
     private var chosenRatio: String? {
         guard aspectRatio != "auto", !onlySelection,
               ["jimeng", "gemini", "mock"].contains(service?.id ?? "") else { return nil }
@@ -64,7 +64,7 @@ struct AIEditPanel: View {
                             .tint(Color(red: 0.46, green: 0.31, blue: 0.77))
                     } else if onlySelection && hasSelection {
                         HStack {
-                            Text("已标 \(marks) 处，批注 \(store.aiAnnotations.count) 笔。").font(.callout).foregroundStyle(.secondary)
+                            Text("标记 \(marks) 处，选区 \(store.selectionParts.filter { !$0.subtract && !$0.isNumberedAIMarker }.count) 笔，批注 \(store.aiAnnotations.count) 笔。").font(.callout).foregroundStyle(.secondary)
                             if !store.repairEnabled { Button("继续标记") { store.openAISelection() }.buttonStyle(.link) }
                             Button("清除选区") { store.clearRepairSelection() }.buttonStyle(.link)
                         }
@@ -275,7 +275,10 @@ struct AIEditPanel: View {
         }
         // 在这一页画出选区就默认只改选区；选区清空则改回整张
         .onChange(of: hasSelection) { _, hasMarks in if hasMarks { onlySelection = true } }
-        .onChange(of: onlySelection) { _, selected in if !selected { store.repairEnabled = false; store.selectionForAI = false } }
+        .onChange(of: onlySelection) { _, selected in
+            if selected { store.openAISelection() }
+            else { store.repairEnabled = false; store.selectionForAI = false }
+        }
         .onChange(of: store.imageService) { _, _ in aspectRatio = "auto" }
         // 从选区页点「完成」回来：等面板铺好再把光标放进输入框。
         .onChange(of: store.focusAIEditor) { _, want in
@@ -337,15 +340,16 @@ struct AIEditPanel: View {
 
     /// 画面上的编号标记：自动以「小图 + 标记N」留在输入框里，点一下先看全景、再放大到那一块。
     private var promptMarks: [PromptMark] {
-        guard let photo = store.current else { return [] }
+        guard store.supportsJimengSelection, let photo = store.current else { return [] }
         let source = photo.previewPath ?? photo.imported.path
-        let points = store.selectionParts.filter { !$0.subtract }
+        let points = store.selectionParts.filter(\.isNumberedAIMarker)
         return points.indices.map { index in
             let box = points[index].bounds
             return PromptMark(title: "标记\(index + 1)", number: index + 1,
                               thumbPath: box.flatMap { MarkThumbnail.path(photoPath: source, box: $0) },
-                              previewPath: box.flatMap { MarkThumbnail.preview(photoPath: source, box: $0) },
-                              overviewPath: MarkThumbnail.overview(photoPath: source))
+                              previewPath: box.flatMap { MarkThumbnail.preview(photoPath: source, box: $0, number: index + 1, isPoint: points[index].point != nil) },
+                              overviewPath: box.flatMap { MarkThumbnail.overview(photoPath: source, box: $0, number: index + 1, isPoint: points[index].point != nil) },
+                              zoomBox: box.map { MarkThumbnail.zoomBounds($0, isPoint: points[index].point != nil) })
         }
     }
 

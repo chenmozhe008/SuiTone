@@ -9,6 +9,7 @@ extension NSAttributedString.Key {
     static let mentionPath = NSAttributedString.Key("suitone.mentionPath")
     /// 标记块的整张照片（全景）：点开预览先看全景，再放大到标记那一块。
     static let mentionOverview = NSAttributedString.Key("suitone.mentionOverview")
+    static let mentionZoomBox = NSAttributedString.Key("suitone.mentionZoomBox")
 }
 
 extension Notification.Name {
@@ -216,7 +217,7 @@ final class MentionTextView: NSTextView {
     }
 
     /// 光标处（或鼠标处）落在哪个图片块上；命中不成矩形就当没点到，免得旁边一个字也弹图。
-    func mention(at point: NSPoint) -> (key: String, name: String, path: String, overview: String?, rect: NSRect)? {
+    func mention(at point: NSPoint) -> (key: String, name: String, path: String, overview: String?, zoomBox: [Double]?, rect: NSRect)? {
         guard let layout = layoutManager, let container = textContainer,
               let storage = textStorage, storage.length > 0 else { return nil }
         let local = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
@@ -229,11 +230,12 @@ final class MentionTextView: NSTextView {
               let path = storage.attribute(.mentionPath, at: index, effectiveRange: nil) as? String,
               !path.isEmpty else { return nil }
         let overview = storage.attribute(.mentionOverview, at: index, effectiveRange: nil) as? String
+        let zoomBox = storage.attribute(.mentionZoomBox, at: index, effectiveRange: nil) as? [Double]
         let rect = textRect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
-        return ("\(name)|\(path)", name, path, overview, rect)
+        return ("\(name)|\(path)", name, path, overview, zoomBox, rect)
     }
 
-    private func present(_ hit: (key: String, name: String, path: String, overview: String?, rect: NSRect)) {
+    private func present(_ hit: (key: String, name: String, path: String, overview: String?, zoomBox: [Double]?, rect: NSRect)) {
         guard let window, let image = Self.previewImage(path: hit.path) else { return }
         let overview = hit.overview.flatMap { Self.previewImage(path: $0) }
         let panel = previewPanel ?? {
@@ -245,7 +247,8 @@ final class MentionTextView: NSTextView {
         panel.show(key: hit.key,
                    image: image,
                    overview: overview,
-                   caption: "\(hit.name) · \((hit.path as NSString).lastPathComponent)",
+                   zoomBox: hit.zoomBox,
+                   caption: hit.zoomBox == nil ? "\(hit.name) · \((hit.path as NSString).lastPathComponent)" : "",
                    above: window.convertToScreen(convert(hit.rect, to: nil)))
     }
 
@@ -294,6 +297,17 @@ final class MentionTextView: NSTextView {
             removed = true
         }
         if removed { didChangeText() }
+
+        // 标记位置或照片预览更新后，同名块也要刷新预览数据；不能继续指向旧的无编号图片。
+        let currentLength = storage.length
+        if currentLength > 0 {
+            storage.enumerateAttribute(.mentionName, in: NSRange(location: 0, length: currentLength)) { value, range, _ in
+                guard let name = value as? String, let mark = marks.first(where: { $0.title == name }) else { return }
+                if let path = mark.previewPath ?? mark.thumbPath { storage.addAttribute(.mentionPath, value: path, range: range) }
+                if let overview = mark.overviewPath { storage.addAttribute(.mentionOverview, value: overview, range: range) }
+                if let zoom = mark.zoomBox { storage.addAttribute(.mentionZoomBox, value: zoom, range: range) }
+            }
+        }
 
         let presentTitles = present.map(\.title)
         let missing = added.filter { !presentTitles.contains($0.title) }
@@ -346,6 +360,7 @@ final class MentionTextView: NSTextView {
         // 预览走「特写 + 全景」两张图：点一下先看全景，再放大到标记那一块。
         if let preview = mark.previewPath ?? mark.thumbPath { chip.addAttribute(.mentionPath, value: preview, range: chipRange) }
         if let overview = mark.overviewPath { chip.addAttribute(.mentionOverview, value: overview, range: chipRange) }
+        if let zoomBox = mark.zoomBox { chip.addAttribute(.mentionZoomBox, value: zoomBox, range: chipRange) }
         chip.addAttribute(.font, value: metrics, range: chipRange)
         chip.append(NSAttributedString(string: " ", attributes: [
             .font: metrics, .foregroundColor: NSColor.labelColor,
@@ -567,6 +582,7 @@ struct PromptMark: Equatable {
     var previewPath: String?
     /// 浮窗第一步的全景（整张照片）。
     var overviewPath: String?
+    var zoomBox: [Double]? = nil
 }
 
 /// 把 MentionTextView 包进 SwiftUI：没有背景、没有边框，样式交给外层容器。

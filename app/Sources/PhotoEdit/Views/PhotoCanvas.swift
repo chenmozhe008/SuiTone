@@ -6,6 +6,7 @@ struct PhotoCanvas: View {
     @State private var drawing = false
     @State private var drawingChatSelection = false
     @State private var textMoveStart: [Double]?
+    @State private var textMoveBefore: [AIAnnotation]?
     @State private var draggedTextIndex: Int?
     @FocusState private var focusedTextIndex: Int?
     /// 裁切拖动：按下时抓到的框和手柄，整段拖动沿用，不跟着重算
@@ -18,8 +19,10 @@ struct PhotoCanvas: View {
     /// 文字批注的悬停提示：悬在字上时框里浮出「四向箭头」徽标（即梦那种可以拖动的暗示）。
     /// 以前换成自绘的移动光标，用户实测悬过去光标直接看不见了——光标不动，徽标可见。
     @State private var hoverTextIndex: Int?
-    /// 自算双击：上一击的落点和时刻。0.4 秒内再点同一段字＝双击进编辑。
-    @State private var lastTextTap: (index: Int, time: TimeInterval)?
+    @State private var textClickCandidate: Int?
+    @State private var blankTextClick: CGPoint?
+    @State private var textMouseClickCount = 1
+    @State private var textMouseDownCaptured = false
     var body: some View {
         GeometryReader {geometry in
             if let photo=store.current {
@@ -69,8 +72,8 @@ struct PhotoCanvas: View {
                         annotationTextFields(w: w, h: h)
                     }
                     // 每个标记钉一个编号，跟即梦一样：提示词里说「标记1」时，画面上能对上号。
-                    if store.usesSelectionParts, store.repairDraft == nil {
-                        ForEach(Array(store.selectionParts.filter { !$0.subtract }.enumerated()), id: \.offset) { index, part in
+                    if store.supportsJimengSelection, (store.selectionForAI || store.inspectorTab == "aiedit"), store.repairDraft == nil {
+                        ForEach(Array(store.selectionParts.filter(\.isNumberedAIMarker).enumerated()), id: \.offset) { index, part in
                             // 框的编号钉在左上角，不挡住框里的东西；点和画笔仍在中心。
                             let anchor: CGPoint = part.box.map { b in
                                 CGPoint(x: min(max(b[0] * w + 11, 12), max(w - 12, 12)),
@@ -116,6 +119,24 @@ struct PhotoCanvas: View {
                 .frame(width:w,height:h)
                 .offset(store.cropEditing && store.cropExpanded ? cropViewOffset : .zero)
                 .contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    guard store.annotationEditingEnabled, store.repairTool == "text", store.editingAnnotationIndex == nil else {
+                        hoverTextIndex = nil
+                        return
+                    }
+                    switch phase {
+                    case .active(let location):
+                        hoverTextIndex = AnnotationTextLayout.hitTest(location, in: CGSize(width: w, height: h), annotations: store.aiAnnotations)
+                    case .ended: hoverTextIndex = nil
+                    }
+                }
+                .onChange(of: store.editingAnnotationIndex) { _, _ in
+                    textClickCandidate = nil
+                    blankTextClick = nil
+                    textMouseDownCaptured = false
+                    textMouseClickCount = 1
+                    hoverTextIndex = nil
+                }
                 .gesture(DragGesture(minimumDistance:0).onEnded {value in
                     if store.inspectorTab == "crop" { return }
                     if drawingChatSelection { drawingChatSelection = false; return }
@@ -125,25 +146,32 @@ struct PhotoCanvas: View {
                         if store.repairTool == "text" {
                             let hit = AnnotationTextLayout.hitTest(value.startLocation, in: CGSize(width: w, height: h), annotations: store.aiAnnotations)
                             if tap {
-                                // 点空白＝就在这儿写；点在字上＝只选中，双击才改字（单击不打字，跟即梦一致）。
+                                // 单击只选择或取消选择，双击才创建或编辑文字。
                                 if let hit {
-                                    let now = ProcessInfo.processInfo.systemUptime
-                                    var isDoubleTap = false
-                                    if let last = lastTextTap, last.index == hit { isDoubleTap = now - last.time < 0.4 }
-                                    lastTextTap = (index: hit, time: now)
+                                    blankTextClick = nil
+                                    let isDoubleTap = AnnotationTextRules.isDoubleClick(clickCount: textMouseClickCount, hit: hit, previousHit: textClickCandidate)
+                                    textClickCandidate = isDoubleTap ? nil : hit
                                     applyTextClick(AnnotationTextRules.click(hit: hit, doubleTap: isDoubleTap),
                                                    at: point)
                                 } else {
-                                    lastTextTap = nil
-                                    applyTextClick(.create, at: point)
+                                    textClickCandidate = nil
+                                    let double = AnnotationTextRules.isDoubleBlank(clickCount: textMouseClickCount, point: value.startLocation, previous: blankTextClick)
+                                    blankTextClick = double ? nil : value.startLocation
+                                    applyTextClick(AnnotationTextRules.click(hit: nil, doubleTap: double), at: point)
                                 }
                             } else if let index = draggedTextIndex {
                                 // 拖完保持选中，接着还能改颜色、接着再拖。
                                 store.activeAnnotationIndex = index
+                                if let before = textMoveBefore { store.recordAnnotationChange("移动文字", before: before) }
+                                textClickCandidate = nil
+                                blankTextClick = nil
                             }
-                            draggedTextIndex = nil; textMoveStart = nil
+                            textMouseDownCaptured = false; textMouseClickCount = 1
+                            draggedTextIndex = nil; textMoveStart = nil; textMoveBefore = nil
                         } else if store.annotationDraft.count >= 2 && !tap {
+                            let before = store.aiAnnotations
                             store.aiAnnotations.append(AIAnnotation(kind: store.repairTool, points: store.annotationDraft, color: store.annotationColor))
+                            store.recordAnnotationChange("添加批注", before: before)
                         }
                         store.annotationDraft = []
                         return
@@ -190,8 +218,19 @@ struct PhotoCanvas: View {
                     let clamp:(CGFloat)->Double={Double(min(1,max(0,$0)))}
                     let point=[clamp(value.location.x/w),clamp(value.location.y/h)]
                     if store.annotationEditingEnabled && store.repairTool == "text" {
+                        if !textMouseDownCaptured {
+                            let event = NSApp.currentEvent
+                            if let event, [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type) {
+                                textMouseClickCount = event.clickCount
+                            } else {
+                                textMouseClickCount = 1
+                            }
+                            textMouseDownCaptured = true
+                        }
                         if draggedTextIndex == nil, let hit = AnnotationTextLayout.hitTest(value.startLocation, in: CGSize(width: w, height: h), annotations: store.aiAnnotations) {
+                            if store.editingAnnotationIndex == nil { NSApp.keyWindow?.makeFirstResponder(nil) }
                             draggedTextIndex = hit
+                            textMoveBefore = store.aiAnnotations
                             textMoveStart = store.aiAnnotations[hit].points.first
                             store.activeAnnotationIndex = hit
                             store.annotationColor = store.aiAnnotations[hit].color
@@ -355,7 +394,7 @@ struct PhotoCanvas: View {
     @ViewBuilder private func markShapes(w:CGFloat,h:CGFloat)->some View {
         let tint=Color(red:0.36,green:0.9,blue:1)
         Canvas { context,_ in
-            for part in store.selectionParts {
+            for part in store.selectionParts where part.isNumberedAIMarker {
                 let opacity = part.subtract ? 0.12 : 0.2
                 if let b=part.box {
                     let rect=CGRect(x:b[0]*w,y:b[1]*h,width:(b[2]-b[0])*w,height:(b[3]-b[1])*h)
@@ -430,26 +469,6 @@ struct PhotoCanvas: View {
         // 只在字的后面垫一层很淡的底，保证在任何画面上都读得清，又不遮住照片。
         .padding(4).background(.black.opacity(store.activeAnnotationIndex == index ? 0.4 : 0.16), in: RoundedRectangle(cornerRadius: 4))
         .overlay(border(for: index, color: color))
-        // 即梦那种「十字框两边有箭头」的移动徽标：悬在字上就浮出来，告诉用户这里能拖。
-        .overlay {
-            if hoverTextIndex == index, store.editingAnnotationIndex != index {
-                Image(systemName: "arrow.move")
-                    .font(.system(size: max(11, fontSize * 0.75), weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(4)
-                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 5))
-            }
-        }
-        // 悬停提示学即梦：光标保持原样，框上浮徽标。以前换成自绘光标，实测悬过去光标直接看不见。
-        .onHover { inside in
-            guard store.annotationEditingEnabled, store.repairTool == "text",
-                  store.editingAnnotationIndex != index else { return }
-            hoverTextIndex = inside ? index : (hoverTextIndex == index ? nil : hoverTextIndex)
-        }
-        .onChange(of: store.editingAnnotationIndex) { _, editing in
-            // 进输入框打字：移动徽标让位给 I 形光标。
-            if editing == index { hoverTextIndex = nil }
-        }
         .position(x: p[0] * w + fieldWidth / 2 + 4, y: p[1] * h + fontSize / 2 + 4)
     }
 
@@ -476,10 +495,10 @@ struct PhotoCanvas: View {
         )
     }
 
-    /// 文字批注「点一下」的全部结果。点空白就是在这儿写，跟即梦一样；
-    /// 已有的字单击只选中（能拖），双击才进输入框——单击不打字。
+    /// 单击只选中或取消选择，双击创建或修改文字。
     private func applyTextClick(_ action: AnnotationTextClick, at point: [Double]) {
         switch action {
+        case .deselect: store.selectAnnotationText(nil)
         case .select(let index): store.selectAnnotationText(index)
         case .edit(let index): store.beginEditingAnnotationText(index)
         case .create: store.finishAnnotationText(); store.addAnnotationText(at: point)
@@ -580,7 +599,7 @@ struct PhotoCanvas: View {
         if store.selectionForAI && store.supportsJimengSelection {
             switch store.repairTool {
             case "mark": return "标记：点选位置或拖出方框"
-            case "text": return "文字：点一下写字，回车结束；按住字拖动，再点一下改字"
+            case "text": return "文字：双击空白写字；拖动文字可移动，双击修改"
             case "arrow": return "箭头：拖动指向要修改的位置"
             case "ink": return "涂画：在照片上画出说明"
             default: break

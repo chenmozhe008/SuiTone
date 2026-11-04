@@ -11,11 +11,11 @@ struct SelectionToolsCard: View {
         if store.selectionForAI && store.supportsJimengSelection {
             return [
                 ("mark", "标记", "plus.viewfinder", "点一下标出物件，拖一下框出区域；每处自动编号，提示词里可以用「标记1」「标记2」分别指代。"),
-                ("brush", "画笔", "paintbrush.pointed.fill", "涂出要改的位置，按笔编号。"),
-                ("lasso", "圈选", "lasso", "沿边缘圈一圈，松手自动闭合，算一个标记。"),
+                ("brush", "画笔", "paintbrush.pointed.fill", "涂出要改的位置。"),
+                ("lasso", "圈选", "lasso", "沿边缘圈一圈，松手自动闭合。"),
                 ("ink", "涂画", "pencil.tip", "在画面上画线，用颜色或形状向 AI 说明要求。"),
                 ("arrow", "箭头", "arrow.up.right", "拖出箭头，指出要修改的位置。"),
-                ("text", "文字", "textformat", "点一下就写字，回车结束；之后按住字直接拖，再点一下可以改字。")
+                ("text", "文字", "textformat", "双击空白写字，回车结束；拖动文字可移动，双击修改。")
             ]
         }
         return [
@@ -60,12 +60,7 @@ struct SelectionToolsCard: View {
                     ForEach(["red", "yellow", "green", "blue", "white"], id: \.self) { color in
                         let tint: Color = ["red": .red, "yellow": .yellow, "green": .green, "blue": .cyan, "white": .white][color] ?? .white
                         Button {
-                            store.annotationColor = color
-                            // 选中或正在输入的那条立刻跟着变色，改颜色不用先退出输入。
-                            if let i = store.activeAnnotationIndex, store.aiAnnotations.indices.contains(i),
-                               store.aiAnnotations[i].kind == "text" {
-                                store.aiAnnotations[i].color = color
-                            }
+                            store.changeAnnotationColor(color)
                         } label: {
                             Circle().fill(tint).frame(width: 18, height: 18)
                                 .overlay(Circle().stroke(.white, lineWidth: store.annotationColor == color ? 2 : 0))
@@ -78,7 +73,7 @@ struct SelectionToolsCard: View {
                         if activeTextIndex != nil {
                             Button("删除选中文字") { store.deleteActiveAnnotationText() }.buttonStyle(.link)
                         }
-                        Button("撤销批注") { store.undoLastAnnotation() }.buttonStyle(.link)
+                        Button("撤销") { store.undo() }.buttonStyle(.link).disabled(!store.canUndo && store.editingAnnotationIndex == nil)
                         Button("清除批注") { store.clearAnnotations() }.buttonStyle(.link)
                     }
                 }
@@ -207,7 +202,8 @@ struct SelectionPanel: View {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(store.selectionParts.enumerated()), id: \.offset) { index, part in
                             HStack(spacing: 8) {
-                                Text(part.subtract ? "−" : "\(store.selectionParts.prefix(index).filter { !$0.subtract }.count + 1)")
+                                Text(part.subtract ? "−" : (store.selectionForAI && store.supportsJimengSelection && part.isNumberedAIMarker
+                                     ? "\(store.selectionParts.prefix(index).filter(\.isNumberedAIMarker).count + 1)" : "+"))
                                     .font(.system(size: 10, weight: .bold)).monospacedDigit()
                                     .foregroundStyle(part.subtract ? Color.white.opacity(0.8) : Color(red: 0.03, green: 0.16, blue: 0.19))
                                     .frame(width: 18, height: 18)

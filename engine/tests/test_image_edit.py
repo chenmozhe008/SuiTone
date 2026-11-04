@@ -509,3 +509,15 @@ class MarkSelectionTests(unittest.TestCase):
         left = [p for p in cyan if p[0] < 100]
         right = [p for p in cyan if p[0] > 100]
         self.assertTrue(left and right)
+
+    def test_only_point_and_box_are_numbered_markers(self):
+        from image_edit import selection_markers
+        brush = {'strokes': [[[.1, .1], [.2, .2]]], 'radius': .02}
+        point = {'point': [.3, .4]}
+        lasso = {'polygon': [[.4, .4], [.6, .4], [.6, .6]]}
+        box = {'box': [.7, .7, .9, .9]}
+        self.assertEqual(selection_markers({'parts': [brush, point, lasso, box]}), [point, box])
+        self.assertEqual(selection_markers({'box': [0, 0, 1, 1], 'parts': [brush, lasso]}), [])
+        self.assertEqual(selection_markers({'parts': [{'box': [.1, .1, .2, .2], 'ai_marker': False},
+                                                     {'point': [.3, .4], 'ai_marker': True}]}),
+                         [{'point': [.3, .4], 'ai_marker': True}])

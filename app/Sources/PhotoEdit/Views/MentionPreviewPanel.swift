@@ -26,22 +26,23 @@ final class MentionPreviewPanel: NSPanel {
 
     var showingKey: String?
     /// 全景→特写的过渡定时器：动画没放完就切到别处时，得把上一轮的停掉。
-    private var zoomWork: DispatchWorkItem?
+    private var zoomTimer: Timer?
 
     /// 在 `anchor`（屏幕坐标，图片块自己的矩形）正上方弹出；上面放不下就落到下方。
     /// 有全景图时先亮整张照片，0.3 秒内放大到标记特写——即梦点标记就是这样的。
-    func show(key: String, image: NSImage, overview: NSImage?, caption: String, above anchor: NSRect) {
+    func show(key: String, image: NSImage, overview: NSImage?, zoomBox: [Double]? = nil, caption: String, above anchor: NSRect) {
         guard let size = Self.cardSize(for: image) else { return }
         card.image = image
         card.overview = overview
+        card.zoomBox = zoomBox
         card.caption = caption
-        zoomWork?.cancel()
-        if overview != nil {
+        zoomTimer?.invalidate()
+        if overview != nil, zoomBox != nil {
             card.appearAt = ProcessInfo.processInfo.systemUptime
-            for step in 1...4 {
-                let work = DispatchWorkItem { [weak self] in self?.card.needsDisplay = true }
-                zoomWork = step == 4 ? work : zoomWork
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.07 * Double(step), execute: work)
+            zoomTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] timer in
+                guard let self else { timer.invalidate(); return }
+                self.card.needsDisplay = true
+                if ProcessInfo.processInfo.systemUptime - self.card.appearAt >= 0.5 { timer.invalidate() }
             }
         } else {
             card.appearAt = 0
@@ -66,8 +67,8 @@ final class MentionPreviewPanel: NSPanel {
 
     func hide() {
         showingKey = nil
-        zoomWork?.cancel()
-        zoomWork = nil
+        zoomTimer?.invalidate()
+        zoomTimer = nil
         if isVisible { orderOut(nil) }
     }
 
@@ -84,10 +85,11 @@ final class MentionPreviewPanel: NSPanel {
     }
 }
 
-private final class MentionPreviewCard: NSView {
+final class MentionPreviewCard: NSView {
     var image: NSImage? { didSet { needsDisplay = true } }
     /// 全景（整张照片）：show 的头 0.3 秒先画它，特写再放大淡入。
     var overview: NSImage?
+    var zoomBox: [Double]?
     var caption = "" { didSet { needsDisplay = true } }
     /// show 的时刻（系统时钟）：0 表示没有过渡，直接画特写。
     var appearAt: TimeInterval = 0
@@ -95,7 +97,7 @@ private final class MentionPreviewCard: NSView {
     private static let corner: CGFloat = 10
     private static let captionFont = NSFont.systemFont(ofSize: 11, weight: .medium)
     /// 全景→特写的时长，跟即梦的「迅速放大」一个节奏。
-    private static let zoomDuration: TimeInterval = 0.3
+    private static let zoomDuration: TimeInterval = 0.45
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
@@ -108,12 +110,28 @@ private final class MentionPreviewCard: NSView {
 
         let progress = appearAt == 0 ? 1
             : min(1, max(0, (ProcessInfo.processInfo.systemUptime - appearAt) / Self.zoomDuration))
-        if progress < 1, let overview {
+        if let overview, let zoomBox, zoomBox.count == 4 {
+            let start = Self.aspectFit(overview.size, in: bounds)
+            let boxWidth = max(0.01, zoomBox[2] - zoomBox[0])
+            let boxHeight = max(0.01, zoomBox[3] - zoomBox[1])
+            let scale = min(bounds.width / (overview.size.width * boxWidth), bounds.height / (overview.size.height * boxHeight))
+            let endSize = NSSize(width: overview.size.width * scale, height: overview.size.height * scale)
+            let end = NSRect(x: bounds.midX - endSize.width * (zoomBox[0] + zoomBox[2]) / 2,
+                             y: bounds.midY - endSize.height * (1 - (zoomBox[1] + zoomBox[3]) / 2),
+                             width: endSize.width, height: endSize.height)
+            let eased = 1 - pow(1 - progress, 3)
+            let rect = NSRect(x: start.minX + (end.minX - start.minX) * eased,
+                              y: start.minY + (end.minY - start.minY) * eased,
+                              width: start.width + (end.width - start.width) * eased,
+                              height: start.height + (end.height - start.height) * eased)
+            overview.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1,
+                          respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+        } else if progress < 1, let overview {
             // 第一步：整张照片完整地摆进来（不裁边），先让人知道标记在整个画面哪儿。
             overview.draw(in: Self.aspectFit(overview.size, in: bounds), from: .zero, operation: .sourceOver, fraction: 1,
                           respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
         }
-        if let image {
+        if (zoomBox == nil || overview == nil), let image {
             // 特写从 88% 放大到位、逐渐盖过全景：一眼「咻」地凑近标记。
             let inset = bounds.width * 0.06 * (1 - progress)
             let rect = bounds.insetBy(dx: inset, dy: bounds.height * 0.06 * (1 - progress))

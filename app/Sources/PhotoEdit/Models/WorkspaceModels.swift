@@ -23,6 +23,8 @@ struct WorkspaceChange {
     var selectionBefore:[SelectionPart]? = nil
     var selectionAfter:[SelectionPart]? = nil
     var selectionPhotoID:String? = nil
+    var annotationsBefore:[AIAnnotation]? = nil
+    var annotationsAfter:[AIAnnotation]? = nil
     /// 参考图类改动：加了／删了参考图、改了学习范围。也只还原这一块。
     var referenceBefore:ReferenceState? = nil
     var referenceAfter:ReferenceState? = nil
