@@ -163,6 +163,9 @@ if [[ "$CODESIGN_IDENTITY" != "-" ]] && ! security find-identity -v -p codesigni
   CODESIGN_IDENTITY="-"
 fi
 info "安装到 ${TARGET}"
+if [[ "${SRC}" == "${HOME}/Coding/Coding Project/SuiTone" && "${TARGET}" == "/Applications/随心 AI 修图.app" && -x "${HOME}/Coding/tools/mac-app-workflow/install-dev.sh" ]]; then
+  "${HOME}/Coding/tools/mac-app-workflow/install-dev.sh" suitone "${SRC}/dist/随心 AI 修图.app"
+else
 pkill -x SuiTone >/dev/null 2>&1 || true
 mkdir -p "${PREFIX}"
 rm -rf "${TARGET}"
@@ -171,6 +174,7 @@ codesign --force --sign "$CODESIGN_IDENTITY" --identifier "local.photo-edit.app"
 xattr -dr com.apple.quarantine "${TARGET}" >/dev/null 2>&1 || true
 # 项目里的开发副本删掉：留着它，聚焦搜索「随心AI」会出两个一样的图标。
 rm -rf "${SRC}/dist/随心 AI 修图.app"
+fi
 
 bold "装好了"
 info "应用：${TARGET}"
