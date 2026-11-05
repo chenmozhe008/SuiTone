@@ -9,13 +9,27 @@ enum ImportStyle: Hashable, Codable {
     case mine(UUID)
 }
 
-/// 自动导入设置。监听文件夹只看第一层，开启时已经在里面的照片不算新照片。
+/// 自动导入设置。子文件夹也看（有的平台工具按摄影师分文件夹）。
 struct AutoImportSettings: Codable, Equatable {
     var enabled = false
     var folder = ""
     var style = ImportStyle.none
     var autoExport = false
     var exportPreset = ExportPreset.builtins[0].id
+    /// 开启时文件夹里已经有的照片也处理。默认不处理，避免开启一下就把旧照片全导一遍。
+    var includeExisting = false
+
+    enum CodingKeys: String, CodingKey { case enabled, folder, style, autoExport, exportPreset, includeExisting }
+    init() {}
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        folder = try c.decodeIfPresent(String.self, forKey: .folder) ?? ""
+        style = try c.decodeIfPresent(ImportStyle.self, forKey: .style) ?? .none
+        autoExport = try c.decodeIfPresent(Bool.self, forKey: .autoExport) ?? false
+        exportPreset = try c.decodeIfPresent(String.self, forKey: .exportPreset) ?? ExportPreset.builtins[0].id
+        includeExisting = try c.decodeIfPresent(Bool.self, forKey: .includeExisting) ?? false
+    }
 }
 
 extension WorkspaceStore {
@@ -70,14 +84,19 @@ extension WorkspaceStore {
         autoImportWaiting = [:]
     }
 
-    /// 文件夹第一层里的照片。相机传到一半的文件也会被列出来，由 `readyPaths` 把关。
+    /// 文件夹里的照片，含子文件夹。相机传到一半的文件也会被列出来，由 `readyPaths` 把关。
+    /// 「已上传」是平台工具放传完文件的地方，不再处理。
     nonisolated static func folderPhotos(_ folder: String) -> [String: Int] {
-        let url = URL(fileURLWithPath: folder)
-        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
-        let items = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .isDirectoryKey]
+        guard let items = FileManager.default.enumerator(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return [:] }
         var found: [String: Int] = [:]
-        for item in items where autoImportExtensions.contains(item.pathExtension.lowercased()) {
-            guard let values = try? item.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+        for case let item as URL in items {
+            guard let values = try? item.resourceValues(forKeys: Set(keys)) else { continue }
+            if values.isDirectory == true {
+                if item.lastPathComponent == "已上传" { items.skipDescendants() }
+                continue
+            }
+            guard autoImportExtensions.contains(item.pathExtension.lowercased()), values.isRegularFile == true else { continue }
             found[item.path] = values.fileSize ?? 0
         }
         return found
@@ -93,7 +112,7 @@ extension WorkspaceStore {
     private func startAutoImport() {
         autoImportTask?.cancel()
         let folder = autoImport.folder
-        var seen = Set(Self.folderPhotos(folder).keys)
+        var seen = autoImport.includeExisting ? Set<String>() : Set(Self.folderPhotos(folder).keys)
         autoImportCount = 0
         status = "正在监听 \((folder as NSString).lastPathComponent)"
         autoImportTask = Task { [weak self] in

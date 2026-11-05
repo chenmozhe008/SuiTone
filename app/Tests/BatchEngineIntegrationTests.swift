@@ -222,4 +222,29 @@ import Testing
         #expect(try await cookie(second) == "")
         UserDefaults.standard.removeObject(forKey: WebImportController.lastAddressKey)
     }
+
+    /// 对接平台修图助手的整条线：下载文件夹进新图，修好的图同名出现在上传文件夹第一层。
+    @Test func downloadFolderToUploadFolderKeepsNamesAtTheFirstLevel() async throws {
+        let folder = try fixtureFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let down = folder.appendingPathComponent("watch"), up = folder.appendingPathComponent("out")
+        let group = down.appendingPathComponent("摄影师A")
+        try FileManager.default.createDirectory(at: group, withIntermediateDirectories: true)
+        try photo(down.appendingPathComponent("old.png"), gray: 0.5)
+        let store = makeStore(folder)
+        var parameters = AdjustmentParameters(); parameters.contrast = 0.3
+        let style = MyStyle(name: "活动风格", parameters: parameters)
+        store.myStyles = [style]
+        defer { store.myStyles = [] }
+        var settings = AutoImportSettings()
+        settings.enabled = true; settings.folder = down.path; settings.style = .mine(style.id)
+        settings.autoExport = true; settings.exportPreset = "upload"; settings.includeExisting = true
+        store.updateAutoImport(settings)
+        defer { store.stopAutoImport() }
+        try await Task.sleep(for: .seconds(1))
+        try photo(group.appendingPathComponent("new.png"), gray: 0.4)
+        await waitUntil { store.autoImportCount == 2 && !store.busy && !store.batchWorking && FileManager.default.fileExists(atPath: up.appendingPathComponent("new.jpg").path) }
+        let names = try FileManager.default.contentsOfDirectory(atPath: up.path).sorted()
+        #expect(names == ["new.jpg", "old.jpg"])
+    }
 }

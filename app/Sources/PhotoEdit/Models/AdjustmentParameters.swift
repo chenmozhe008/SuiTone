@@ -397,6 +397,7 @@ struct ExportPreset: Codable, Equatable, Identifiable, Sendable {
         builtin("full-jpeg", "全尺寸 JPEG") { _ in },
         builtin("compressed-jpeg", "压缩 JPEG") { $0.quality = 80; $0.longEdge = 2048; $0.sharpen = "screen" },
         builtin("png", "PNG") { $0.format = "png" },
+        builtin("upload", "原文件名，直接放文件夹") { $0.subfolder = "" },
         builtin("psd", "PSD 分层") { $0.format = "psd" },
         builtin("raw-xmp", "RAW 加 XMP") { $0.format = "raw_xmp" },
     ]
