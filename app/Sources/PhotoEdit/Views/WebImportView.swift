@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import WebKit
 
@@ -13,6 +14,9 @@ final class WebImportController: NSObject, ObservableObject, WKNavigationDelegat
     @Published var downloading = 0
     @Published var finished = 0
     @Published var skipped = 0
+    @Published var pageTitle = ""
+    @Published var loading = false
+    private var observers: [NSKeyValueObservation] = []
     private(set) var folder: URL?
     private var destinations: [ObjectIdentifier: URL] = [:]
     private let root: URL
@@ -23,8 +27,28 @@ final class WebImportController: NSObject, ObservableObject, WKNavigationDelegat
         self.received = received
         webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         super.init()
+        // 不带 Safari 标识时有些平台会当成不支持的浏览器。
+        webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        // 单页应用登录成功后只改地址不刷新，要盯着地址和标题，否则看不出已经进去了。
+        observers = [
+            webView.observe(\.url) { [weak self] view, _ in MainActor.assumeIsolated { if let url = view.url?.absoluteString { self?.address = url } } },
+            webView.observe(\.title) { [weak self] view, _ in MainActor.assumeIsolated { self?.pageTitle = view.title ?? "" } },
+            webView.observe(\.isLoading) { [weak self] view, _ in MainActor.assumeIsolated { self?.loading = view.isLoading } },
+        ]
+    }
+
+    /// 地址里还带 login 或 signin，就是还没登录。只用来提示，不判断账号。
+    nonisolated static func looksLikeLogin(_ address: String) -> Bool {
+        let path = URL(string: address)?.path.lowercased() ?? address.lowercased()
+        return path.contains("login") || path.contains("signin") || path.contains("passport")
+    }
+
+    /// 平台的批量下载是连点隐藏链接；当作跳转的话后一个会打断前一个，所以照片和压缩包直接走独立下载。
+    nonisolated static func isDownloadableFile(_ url: URL?) -> Bool {
+        guard let ext = url?.pathExtension.lowercased(), !ext.isEmpty else { return false }
+        return ext == "zip" || WorkspaceStore.autoImportExtensions.contains(ext)
     }
 
     nonisolated static var defaultRoot: URL {
@@ -84,7 +108,12 @@ final class WebImportController: NSObject, ObservableObject, WKNavigationDelegat
     // MARK: 浏览器
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-        action.shouldPerformDownload ? .download : .allow
+        if action.shouldPerformDownload { return .download }
+        if action.targetFrame?.isMainFrame != false, Self.isDownloadableFile(action.request.url) {
+            webView.startDownload(using: action.request) { [weak self] download in self?.start(download) }
+            return .cancel
+        }
+        return .allow
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
@@ -106,8 +135,14 @@ final class WebImportController: NSObject, ObservableObject, WKNavigationDelegat
         return nil
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if let url = webView.url?.absoluteString { address = url }
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
+        let alert = NSAlert(); alert.messageText = message; alert.runModal()
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool {
+        let alert = NSAlert(); alert.messageText = message
+        alert.addButton(withTitle: "确定"); alert.addButton(withTitle: "取消")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
@@ -140,12 +175,8 @@ private struct WebViewHost: NSViewRepresentable {
 }
 
 struct WebImportSheet: View {
-    @StateObject private var controller: WebImportController
+    @ObservedObject var controller: WebImportController
     @Environment(\.dismiss) private var dismiss
-
-    init(store: WorkspaceStore) {
-        _controller = StateObject(wrappedValue: WebImportController { [weak store] paths in store?.importDownloaded(paths) })
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -155,13 +186,15 @@ struct WebImportSheet: View {
                 TextField("照片平台的网址", text: $controller.address).textFieldStyle(.roundedBorder).onSubmit { controller.open() }
                 Button("打开") { controller.open() }
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+                    .help("关掉窗口后下载继续，登录也保留")
             }.padding(12)
             Divider()
             WebViewHost(webView: controller.webView)
             Divider()
             HStack(spacing: 10) {
-                if controller.downloading > 0 { ProgressView().controlSize(.small) }
-                Text(statusText).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                if controller.downloading > 0 || controller.loading { ProgressView().controlSize(.small) }
+                Text(pageText).font(.callout.weight(.medium)).lineLimit(1)
+                if !statusText.isEmpty { Text(statusText).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
                 Spacer()
                 if let folder = controller.folder {
                     Button("显示文件") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
@@ -169,7 +202,14 @@ struct WebImportSheet: View {
             }.padding(.horizontal, 14).frame(height: 40)
         }
         .frame(width: 1180, height: 780)
-        .onAppear { controller.open() }
+        .onAppear { if controller.webView.url == nil { controller.open() } }
+    }
+
+    private var pageText: String {
+        if controller.loading { return "正在打开…" }
+        if controller.webView.url == nil { return "" }
+        if WebImportController.looksLikeLogin(controller.address) { return "请在上方登录" }
+        return controller.pageTitle.isEmpty ? "已打开" : "当前页面：\(controller.pageTitle)"
     }
 
     private var statusText: String {
@@ -177,6 +217,7 @@ struct WebImportSheet: View {
         if controller.downloading > 0 { parts.append("正在下载 \(controller.downloading) 个") }
         if controller.finished > 0 { parts.append("已加入图集 \(controller.finished) 张") }
         if controller.skipped > 0 { parts.append("\(controller.skipped) 个文件不是照片或下载失败") }
-        return parts.isEmpty ? "登录平台后，点平台自己的下载，照片会自动加入当前图集" : parts.joined(separator: "，")
+        if parts.isEmpty, !WebImportController.looksLikeLogin(controller.address) { return "点平台自己的下载，照片会自动加入当前图集" }
+        return parts.joined(separator: "，")
     }
 }

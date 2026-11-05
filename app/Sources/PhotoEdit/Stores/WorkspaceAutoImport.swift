@@ -142,6 +142,14 @@ extension WorkspaceStore {
         return added
     }
 
+    /// 同一个浏览器留到 App 退出：关掉窗口不中断下载，也不用重新登录。
+    var webImport: WebImportController {
+        if let existing = webImportController { return existing }
+        let created = WebImportController { [weak self] paths in self?.importDownloaded(paths) }
+        webImportController = created
+        return created
+    }
+
     /// 从网页下载到的照片排队进当前图集；用户正在操作时等一等，不打断。
     func importDownloaded(_ paths: [String]) {
         let previous = webImportQueue
