@@ -1,22 +1,298 @@
 import SwiftUI
 
-struct ExportSheet:View {
-    @Bindable var store:WorkspaceStore
-    var body:some View {
-        VStack(alignment:.leading,spacing:20) {
-            Text("导出 \(store.targets.count) 张照片").font(.title2)
-            Text("选择输出选项与保存位置。").font(.callout).foregroundStyle(.secondary)
-            Picker("格式", selection: Binding(get: { store.exportOptions.format ?? "jpeg" }, set: { store.exportOptions.format = $0 })) {
-                Text("JPEG").tag("jpeg")
-                Text("PNG").tag("png")
+/// 导出：左边预设，右边按用途分组的设置。选预设只是填好右边，右边随时可改。
+struct ExportSheet: View {
+    @Bindable var store: WorkspaceStore
+    @State private var naming = false
+    @State private var newPresetName = ""
+    @State private var open: Set<String> = ["location", "name", "file"]
+    @Environment(\.dismiss) private var dismiss
+
+    private var options: Binding<ExportOptions> { $store.exportOptions }
+    private var isJPEG: Bool { store.exportOptions.format != "png" }
+    private var isUserPreset: Bool { store.exportPresets.contains { $0.id == store.selectedExportPreset } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                presets.frame(width: 216)
+                Divider()
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("导出 \(store.targets.count) 张照片").font(.title2.weight(.semibold)).padding(.horizontal, 22).padding(.top, 20)
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            location
+                            fileNaming
+                            fileSettings
+                            sizing
+                            sharpening
+                            metadata
+                            watermark
+                            infoBar
+                        }.padding(.horizontal, 22).padding(.bottom, 12)
+                    }
+                }
             }
-            Toggle("添加出片信息条",isOn:$store.exportOptions.infoBar)
+            Divider()
+            HStack(spacing: 8) {
+                Spacer()
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("导出") { store.export() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .disabled(!canExport)
+            }.padding(.horizontal, 22).padding(.vertical, 14)
+        }
+        .frame(width: 860, height: 660)
+        .alert("存为预设", isPresented: $naming) {
+            TextField("预设名称", text: $newPresetName)
+            Button("存储") { store.addExportPreset(named: newPresetName); newPresetName = "" }
+            Button("取消", role: .cancel) { newPresetName = "" }
+        }
+    }
+
+    private var canExport: Bool {
+        let o = store.exportOptions
+        if let rename = o.rename, rename.text.trimmingCharacters(in: .whitespaces).isEmpty { return false }
+        if let mark = o.watermark, mark.text.trimmingCharacters(in: .whitespaces).isEmpty, mark.logo == nil { return false }
+        if let subfolder = o.subfolder, subfolder.trimmingCharacters(in: .whitespaces).isEmpty { return false }
+        return !store.targets.isEmpty
+    }
+
+    // MARK: 预设
+
+    private var presets: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            presetHeader("内置预设")
+            ForEach(ExportPreset.builtins) { presetRow($0) }
+            presetHeader("用户预设").padding(.top, 12)
+            if store.exportPresets.isEmpty {
+                Text("把当前设置存起来，下次一键用").font(.callout).foregroundStyle(.secondary)
+                    .padding(.horizontal, 10).padding(.top, 2)
+            }
+            ScrollView { VStack(spacing: 2) { ForEach(store.exportPresets) { presetRow($0) } } }
+            Spacer(minLength: 8)
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    Button { naming = true } label: { Text("存为预设…").frame(maxWidth: .infinity) }
+                    Button { store.removeSelectedExportPreset() } label: { Image(systemName: "trash") }
+                        .disabled(!isUserPreset).help("删除这个用户预设")
+                }
+                HStack(spacing: 6) {
+                    Button { store.importExportPreset() } label: { Text("导入…").frame(maxWidth: .infinity) }
+                    Button { store.exportExportPreset() } label: { Text("导出…").frame(maxWidth: .infinity) }
+                        .help("把当前设置存成文件，发给同事")
+                }
+            }
+        }.padding(14).background(Color(white: 0.125))
+    }
+
+    private func presetHeader(_ title: String) -> some View {
+        Text(title).font(.callout.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.bottom, 2)
+    }
+
+    private func presetRow(_ preset: ExportPreset) -> some View {
+        let on = store.selectedExportPreset == preset.id
+        return Button { store.selectExportPreset(preset) } label: {
+            Text(preset.name).lineLimit(1).padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                .foregroundStyle(on ? Color.white : Color.primary)
+                .background(on ? AnyShapeStyle(ToolAccent.blue.fill) : AnyShapeStyle(Color.clear), in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    // MARK: 分组
+
+    private var location: some View {
+        section("location", "导出位置", summary: FileManager.default.displayName(atPath: store.exportFolder)) {
+            row("文件夹") {
+                Text(store.exportFolder).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                Button("选择…") { store.chooseExportFolder() }
+            }
+            row("子文件夹") {
+                TextField("留空时，多张会新建带时间的文件夹", text: Binding(get: { store.exportOptions.subfolder ?? "" }, set: { store.exportOptions.subfolder = $0.isEmpty ? nil : $0 }))
+                    .textFieldStyle(.roundedBorder).frame(width: 300)
+            }
+            row("现有文件") {
+                Picker("现有文件", selection: options.onConflict) {
+                    Text("新文件自动改名").tag("rename")
+                    Text("跳过").tag("skip")
+                }.labelsHidden().fixedSize()
+            }
+        }
+    }
+
+    private var fileNaming: some View {
+        let rename = Binding<Bool>(get: { store.exportOptions.rename != nil },
+                                   set: { store.exportOptions.rename = $0 ? ExportRename(text: "照片") : nil })
+        return section("name", "文件命名", summary: sampleName) {
+            row("文件名") {
+                Picker("文件名", selection: rename) {
+                    Text("保留原文件名").tag(false)
+                    Text("自定名称加序号").tag(true)
+                }.labelsHidden().fixedSize()
+            }
+            if store.exportOptions.rename != nil {
+                row("名称") {
+                    TextField("名称", text: Binding(get: { store.exportOptions.rename?.text ?? "" }, set: { store.exportOptions.rename?.text = $0 }))
+                        .textFieldStyle(.roundedBorder).frame(width: 240)
+                }
+                row("起始编号") {
+                    TextField("起始编号", value: Binding(get: { store.exportOptions.rename?.start ?? 1 }, set: { store.exportOptions.rename?.start = max($0, 0) }), format: .number.grouping(.never))
+                        .textFieldStyle(.roundedBorder).frame(width: 90)
+                }
+            }
+        }
+    }
+
+    private var sampleName: String {
+        let suffix = isJPEG ? ".jpg" : ".png"
+        if let rename = store.exportOptions.rename { return "\(rename.text)-\(String(format: "%04d", rename.start))\(suffix)" }
+        return ((store.targets.first?.imported.name ?? "") as NSString).deletingPathExtension + suffix
+    }
+
+    private var fileSettings: some View {
+        section("file", "文件设置", summary: isJPEG ? "JPEG，品质 \(store.exportOptions.quality)" : "PNG") {
+            row("格式") {
+                Picker("格式", selection: Binding(get: { store.exportOptions.format ?? "jpeg" }, set: { store.exportOptions.format = $0 })) {
+                    Text("JPEG").tag("jpeg")
+                    Text("PNG").tag("png")
+                }.labelsHidden().fixedSize()
+            }
+            if isJPEG {
+                row("品质") {
+                    Slider(value: Binding(get: { Double(store.exportOptions.quality) }, set: { store.exportOptions.quality = Int($0) }), in: 40...100, step: 1).frame(width: 200)
+                    Text("\(store.exportOptions.quality)").monospacedDigit().frame(width: 32, alignment: .trailing)
+                }
+            }
+            row("色彩空间") { Text("sRGB").foregroundStyle(.secondary) }
+        }
+    }
+
+    private var sizing: some View {
+        let resize = Binding<Bool>(get: { store.exportOptions.longEdge > 0 },
+                                   set: { store.exportOptions.longEdge = $0 ? 2048 : 0 })
+        return section("size", "调整图像大小", summary: store.exportOptions.longEdge > 0 ? "长边 \(store.exportOptions.longEdge) 像素" : "原尺寸") {
+            row("尺寸") {
+                Picker("尺寸", selection: resize) {
+                    Text("原尺寸").tag(false)
+                    Text("限制长边").tag(true)
+                }.labelsHidden().fixedSize()
+            }
+            if store.exportOptions.longEdge > 0 {
+                row("长边") {
+                    TextField("长边", value: Binding(get: { store.exportOptions.longEdge }, set: { store.exportOptions.longEdge = min(max($0, 1), 20000) }), format: .number.grouping(.never))
+                        .textFieldStyle(.roundedBorder).frame(width: 90)
+                    Text("像素，只缩小不放大").foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private static let sharpenTitles = ["none": "不锐化", "screen": "屏幕", "print": "打印"]
+
+    private var sharpening: some View {
+        section("sharpen", "输出锐化", summary: Self.sharpenTitles[store.exportOptions.sharpen] ?? "") {
+            row("用途") {
+                Picker("用途", selection: options.sharpen) {
+                    Text("不锐化").tag("none")
+                    Text("屏幕").tag("screen")
+                    Text("打印").tag("print")
+                }.labelsHidden().fixedSize()
+            }
+        }
+    }
+
+    private var metadata: some View {
+        section("metadata", "元数据", summary: store.exportOptions.metadata ? "保留拍摄信息" : "不保留") {
+            row("拍摄信息") {
+                Toggle("保留相机、镜头和时间", isOn: options.metadata).toggleStyle(.checkbox)
+            }
+        }
+    }
+
+    private static let positions = [("bottom_right", "右下"), ("bottom_left", "左下"), ("top_right", "右上"), ("top_left", "左上"), ("center", "居中")]
+
+    private var watermark: some View {
+        let enabled = Binding<Bool>(get: { store.exportOptions.watermark != nil },
+                                    set: { store.exportOptions.watermark = $0 ? ExportWatermark() : nil })
+        return section("mark", "添加水印", summary: watermarkSummary) {
+            row("水印") { Toggle("添加水印", isOn: enabled).toggleStyle(.checkbox) }
+            if store.exportOptions.watermark != nil {
+                row("文字") {
+                    TextField("水印文字", text: Binding(get: { store.exportOptions.watermark?.text ?? "" }, set: { store.exportOptions.watermark?.text = $0 }))
+                        .textFieldStyle(.roundedBorder).frame(width: 240)
+                }
+                row("图片") {
+                    if let logo = store.exportOptions.watermark?.logo {
+                        Text((logo as NSString).lastPathComponent).lineLimit(1).foregroundStyle(.secondary)
+                        Button("移除") { store.exportOptions.watermark?.logo = nil }
+                    }
+                    Button("选择…") { chooseLogo() }
+                }
+                row("位置") {
+                    Picker("位置", selection: Binding(get: { store.exportOptions.watermark?.position ?? "bottom_right" }, set: { store.exportOptions.watermark?.position = $0 })) {
+                        ForEach(Self.positions, id: \.0) { Text($0.1).tag($0.0) }
+                    }.labelsHidden().fixedSize()
+                }
+                row("大小") {
+                    Slider(value: Binding(get: { store.exportOptions.watermark?.size ?? 0.04 }, set: { store.exportOptions.watermark?.size = $0 }), in: 0.015...0.15).frame(width: 200)
+                }
+                row("不透明度") {
+                    Slider(value: Binding(get: { store.exportOptions.watermark?.opacity ?? 0.6 }, set: { store.exportOptions.watermark?.opacity = $0 }), in: 0.1...1).frame(width: 200)
+                    Text("\(Int((store.exportOptions.watermark?.opacity ?? 0.6) * 100))%").monospacedDigit().frame(width: 42, alignment: .trailing)
+                }
+            }
+        }
+    }
+
+    private var watermarkSummary: String {
+        guard let mark = store.exportOptions.watermark else { return "无" }
+        return Self.positions.first { $0.0 == mark.position }?.1 ?? ""
+    }
+
+    private func chooseLogo() {
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .jpeg]
+        if panel.runModal() == .OK, let url = panel.url { store.exportOptions.watermark?.logo = url.path }
+    }
+
+    private var infoBar: some View {
+        section("bar", "出片信息条", summary: store.exportOptions.infoBar ? "添加" : "无") {
+            row("信息条") { Toggle("在照片下方添加拍摄信息", isOn: options.infoBar).toggleStyle(.checkbox) }
             if store.exportOptions.infoBar {
-                TextField("地点",text:$store.exportOptions.place)
-                Text("信息条添加在照片下方，缺失的拍摄信息留空。").font(.caption).foregroundStyle(.secondary)
+                row("地点") { TextField("地点", text: options.place).textFieldStyle(.roundedBorder).frame(width: 240) }
             }
-            Text("使用照片当前的调整与画质设置。").font(.caption).foregroundStyle(.secondary)
-            HStack {Spacer();Button("取消"){store.showExportOptions=false}.keyboardShortcut(.cancelAction);Button("选择位置并导出…"){store.export()}.keyboardShortcut(.defaultAction)}
-        }.padding(26).frame(width:440)
+        }
+    }
+
+    // MARK: 版式
+
+    private func section<Content: View>(_ id: String, _ title: String, summary: String, @ViewBuilder content: () -> Content) -> some View {
+        let expanded = open.contains(id)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if expanded { open.remove(id) } else { open.insert(id) }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                    Text(title).font(.body.weight(.semibold))
+                    Spacer(minLength: 12)
+                    Text(summary).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }.padding(.horizontal, 14).frame(height: 38).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityValue(summary)
+            if expanded {
+                Divider()
+                VStack(alignment: .leading, spacing: 10, content: content).padding(14)
+            }
+        }
+        .background(Color(white: 0.19), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(ToolAccent.idleBorder))
+    }
+
+    private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 10) {
+            Text(title).foregroundStyle(.secondary).frame(width: 76, alignment: .trailing)
+            content()
+            Spacer(minLength: 0)
+        }.font(.callout)
     }
 }

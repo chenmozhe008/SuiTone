@@ -1,0 +1,141 @@
+"""导出输出：文件命名、长边缩放、输出锐化、水印。颜色在这之前已经定稿，这里只管出片。"""
+import re
+from pathlib import Path
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+MAX_LONG_EDGE = 20000
+SHARPEN = dict(none=0., screen=.35, print=.7)
+POSITIONS = ('top_left', 'top_right', 'bottom_left', 'bottom_right', 'center')
+CONFLICTS = ('rename', 'skip')
+FONTS = ('/System/Library/Fonts/PingFang.ttc', '/System/Library/Fonts/STHeiti Medium.ttc')
+
+
+def _safe_name(text):
+    """文件名里不能带路径。"""
+    return re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', str(text)).strip(' .')
+
+
+def parse(options):
+    """校验导出选项，缺的给默认值；提前报错，免得导到一半才失败。"""
+    quality = options.get('quality', 94)
+    if not isinstance(quality, int) or isinstance(quality, bool) or not 1 <= quality <= 100:
+        raise ValueError('导出品质应为 1 到 100')
+    long_edge = options.get('long_edge', 0)
+    if not isinstance(long_edge, int) or isinstance(long_edge, bool) or not 0 <= long_edge <= MAX_LONG_EDGE:
+        raise ValueError('长边像素无效')
+    sharpen = options.get('sharpen', 'none')
+    if sharpen not in SHARPEN:
+        raise ValueError('输出锐化设置无效')
+    conflict = options.get('on_conflict', 'rename')
+    if conflict not in CONFLICTS:
+        raise ValueError('现有文件的处理方式无效')
+    rename = options.get('rename') or None
+    if rename is not None:
+        start = rename.get('start', 1)
+        if not isinstance(start, int) or isinstance(start, bool) or start < 0:
+            raise ValueError('起始编号无效')
+        if not _safe_name(rename.get('text', '')):
+            raise ValueError('请填写文件名')
+        rename = dict(text=_safe_name(rename['text']), start=start)
+    subfolder = options.get('subfolder')
+    if subfolder is not None:
+        subfolder = _safe_name(subfolder)
+    watermark = options.get('watermark') or None
+    if watermark is not None:
+        text, logo = str(watermark.get('text') or '').strip(), watermark.get('logo') or None
+        if not text and not logo:
+            watermark = None
+        else:
+            position = watermark.get('position', 'bottom_right')
+            opacity, size = watermark.get('opacity', .6), watermark.get('size', .04)
+            if position not in POSITIONS:
+                raise ValueError('水印位置无效')
+            if not 0 < opacity <= 1 or not .01 <= size <= .5:
+                raise ValueError('水印设置无效')
+            if logo and not Path(logo).expanduser().is_file():
+                raise ValueError('找不到水印图片')
+            watermark = dict(text=text, logo=logo, position=position, opacity=float(opacity), size=float(size))
+    return dict(quality=quality, long_edge=long_edge, sharpen=sharpen, on_conflict=conflict, rename=rename,
+                subfolder=subfolder, watermark=watermark, metadata=options.get('metadata', True) is not False)
+
+
+def stem(settings, source_stem, index):
+    rename = settings['rename']
+    return f"{rename['text']}-{rename['start'] + index:04d}" if rename else source_stem
+
+
+def resize(image, long_edge):
+    """只缩小不放大。"""
+    if not long_edge or max(image.size) <= long_edge:
+        return image
+    scale = long_edge / max(image.size)
+    return image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))), Image.Resampling.LANCZOS)
+
+
+def shrink_source(image, pixels, params, long_edge):
+    """目标尺寸远小于原图时先缩再调色，小图导出快很多。缩到裁切后仍不小于目标，有旋转拉直时不缩。"""
+    if not long_edge or params.get('angle') or int(params.get('rotation') or 0) % 360:
+        return image, pixels
+    crop = params.get('crop') or (0, 0, 1, 1)
+    kept = max(image.width * abs(crop[2] - crop[0]), image.height * abs(crop[3] - crop[1]))
+    scale = long_edge / max(kept, 1)
+    if scale >= .9:
+        return image, pixels
+    size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+    if pixels is not None:
+        pixels = cv2.resize(pixels, size, interpolation=cv2.INTER_AREA)
+    return image.resize(size, Image.Resampling.LANCZOS), pixels
+
+
+def sharpen(image, mode):
+    amount = SHARPEN[mode]
+    if not amount:
+        return image
+    pixels = np.asarray(image, np.float32)
+    # 半径跟输出尺寸走，小图和大图的锐化观感才一致。
+    blurred = cv2.GaussianBlur(pixels, (0, 0), max(.6, max(image.size) / 2500))
+    return Image.fromarray(np.uint8(np.clip(pixels + (pixels - blurred) * amount + .5, 0, 255)))
+
+
+def _font(size):
+    for path in FONTS:
+        if Path(path).exists():
+            return ImageFont.truetype(path, size)
+    return ImageFont.load_default(size)
+
+
+def _mark(settings, width, height):
+    side = min(width, height)
+    if settings['logo']:
+        with Image.open(Path(settings['logo']).expanduser()) as logo:
+            mark = logo.convert('RGBA')
+        target = max(1, round(side * settings['size'] * 2.5))
+        return mark.resize((max(1, round(mark.width * target / mark.height)), target), Image.Resampling.LANCZOS)
+    font = _font(max(8, round(side * settings['size'])))
+    left, top, right, bottom = font.getbbox(settings['text'])
+    margin = max(2, round(side * .004))
+    mark = Image.new('RGBA', (right - left + margin * 2, bottom - top + margin * 2), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(mark)
+    # 浅色字压一层细描边，亮背景上也看得清。
+    draw.text((margin - left, margin - top), settings['text'], font=font, fill=(255, 255, 255, 255),
+              stroke_width=max(1, round(margin / 2)), stroke_fill=(0, 0, 0, 110))
+    return mark
+
+
+def watermark(image, settings):
+    if not settings:
+        return image
+    mark = _mark(settings, *image.size)
+    # 水印不能比画面大。
+    fit = min(1, image.width * .9 / mark.width, image.height * .9 / mark.height)
+    if fit < 1:
+        mark = mark.resize((max(1, round(mark.width * fit)), max(1, round(mark.height * fit))), Image.Resampling.LANCZOS)
+    alpha = mark.getchannel('A').point(lambda value: round(value * settings['opacity']))
+    gap = round(min(image.size) * .025)
+    x = {'top_left': gap, 'bottom_left': gap, 'center': (image.width - mark.width) // 2}.get(settings['position'], image.width - mark.width - gap)
+    y = {'top_left': gap, 'top_right': gap, 'center': (image.height - mark.height) // 2}.get(settings['position'], image.height - mark.height - gap)
+    result = image.copy()
+    result.paste(mark.convert('RGB'), (x, y), alpha)
+    return result

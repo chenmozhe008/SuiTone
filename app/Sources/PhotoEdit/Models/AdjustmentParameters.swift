@@ -311,21 +311,51 @@ struct RemoveResponse: Decodable, Sendable {
     var mask: String
 }
 
-struct ExportOptions: Codable, Sendable {
+struct ExportRename: Codable, Equatable, Sendable {
+    var text = ""
+    var start = 1
+}
+
+struct ExportWatermark: Codable, Equatable, Sendable {
+    var text = ""
+    var logo: String?
+    var position = "bottom_right"
+    var opacity = 0.6
+    var size = 0.04
+}
+
+struct ExportOptions: Codable, Equatable, Sendable {
     var format: String? = "jpeg"
     var infoBar = false
     var place = ""
     var lut = false
     var denoise = false
     var scale = 1
+    var quality = 94
+    var longEdge = 0
+    var sharpen = "none"
+    var onConflict = "rename"
+    var rename: ExportRename?
+    /// nil 时沿用老规矩：单张直接放，多张新建 SuiTone-时间。
+    var subfolder: String?
+    var watermark: ExportWatermark?
+    var metadata = true
 
-    enum CodingKeys: String, CodingKey { case format, infoBar, place, lut, denoise, scale }
+    enum CodingKeys: String, CodingKey { case format, infoBar, place, lut, denoise, scale, quality, longEdge, sharpen, onConflict, rename, subfolder, watermark, metadata }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(format, forKey: .format)
         try c.encode(infoBar, forKey: .infoBar)
         try c.encode(place, forKey: .place)
         try c.encode(lut, forKey: .lut)
+        try c.encode(quality, forKey: .quality)
+        try c.encode(longEdge, forKey: .longEdge)
+        try c.encode(sharpen, forKey: .sharpen)
+        try c.encode(onConflict, forKey: .onConflict)
+        try c.encodeIfPresent(rename, forKey: .rename)
+        try c.encodeIfPresent(subfolder, forKey: .subfolder)
+        try c.encodeIfPresent(watermark, forKey: .watermark)
+        try c.encode(metadata, forKey: .metadata)
     }
 
     init() {}
@@ -338,13 +368,46 @@ struct ExportOptions: Codable, Sendable {
         // 只读取旧调整记录；新记录把画质保存在每张照片上。
         denoise = try c.decodeIfPresent(Bool.self, forKey: .denoise) ?? false
         scale = try c.decodeIfPresent(Int.self, forKey: .scale) ?? 1
+        quality = try c.decodeIfPresent(Int.self, forKey: .quality) ?? 94
+        longEdge = try c.decodeIfPresent(Int.self, forKey: .longEdge) ?? 0
+        sharpen = try c.decodeIfPresent(String.self, forKey: .sharpen) ?? "none"
+        onConflict = try c.decodeIfPresent(String.self, forKey: .onConflict) ?? "rename"
+        rename = try c.decodeIfPresent(ExportRename.self, forKey: .rename)
+        subfolder = try c.decodeIfPresent(String.self, forKey: .subfolder)
+        watermark = try c.decodeIfPresent(ExportWatermark.self, forKey: .watermark)
+        metadata = try c.decodeIfPresent(Bool.self, forKey: .metadata) ?? true
     }
+}
+
+/// 一组可以存起来、发给同事的导出设置。
+struct ExportPreset: Codable, Equatable, Identifiable, Sendable {
+    var id = UUID().uuidString
+    var name: String
+    var options: ExportOptions
+
+    private static func builtin(_ id: String, _ name: String, _ change: (inout ExportOptions) -> Void) -> ExportPreset {
+        var options = ExportOptions(); change(&options)
+        return ExportPreset(id: id, name: name, options: options)
+    }
+    static let builtins = [
+        builtin("full-jpeg", "全尺寸 JPEG") { _ in },
+        builtin("compressed-jpeg", "压缩 JPEG") { $0.quality = 80; $0.longEdge = 2048; $0.sharpen = "screen" },
+        builtin("png", "PNG") { $0.format = "png" },
+    ]
+    static let fileExtension = "suiexport"
 }
 
 struct ExportResponse: Decodable, Sendable {
     var directory: String
     var files: [String]
     var lutNote: String
+    var failed: [ExportFailure]?
+    var skipped: Int?
+}
+
+struct ExportFailure: Decodable, Sendable {
+    var name: String
+    var error: String
 }
 
 struct ProjectRecipe: Codable {

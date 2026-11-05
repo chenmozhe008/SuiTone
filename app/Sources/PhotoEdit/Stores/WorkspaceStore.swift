@@ -211,6 +211,9 @@ final class WorkspaceStore {
     var exportOptions = ExportOptions()
     var showExportOptions = false
     var showSyncOptions = false
+    var exportFolder = WorkspaceStore.savedExportFolder()
+    var exportPresets = WorkspaceStore.savedExportPresets()
+    var selectedExportPreset = ExportPreset.builtins[0].id
     var photoFilter = PhotoFilter.all
     var syncGroups = WorkspaceStore.savedSyncGroups()
     var copiedSettings: CopiedSettings?
@@ -229,7 +232,8 @@ final class WorkspaceStore {
     }
     var libraryTask: Task<Void, Never>?
     /// 只在单元测试里设置：把图集写到指定目录，几个测试并行时不互相踩。
-    var libraryDirectory: URL?
+    /// 验收时传 `-libraryDirectory 路径`，测试窗口不写用户真实的图集。
+    var libraryDirectory: URL? = UserDefaults.standard.string(forKey: "libraryDirectory").map { URL(fileURLWithPath: $0) }
     /// 拖动自由旋转时的临时角度（度）：画面先在本地实时跟着转，松手才让引擎精确渲染
     var angleDraft: Double?
     var rotationEditing = false

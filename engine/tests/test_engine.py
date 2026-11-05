@@ -535,6 +535,88 @@ class EngineTests(unittest.TestCase):
             with self.assertRaises(ValueError):engine.export([dict(id=asset.id,quality=dict(scale=3))],destination,{})
             self.assertEqual(set(destination.iterdir()),before)
 
+    def neutral_params(self):
+        from smart import neutral
+        return neutral()
+
+    def export_fixture(self,root,size=(600,400)):
+        image=Image.effect_noise(size,40).convert('RGB')
+        source=root/'photo.jpg';image.save(source,exif=Image.Exif())
+        engine=Engine(root);asset=engine.import_one(source)
+        engine.analysis=lambda key:(self.context(image),True)
+        destination=root/'exports';destination.mkdir()
+        return engine,asset,destination
+
+    def test_export_renames_resizes_and_uses_subfolder(self):
+        with TemporaryDirectory() as folder:
+            engine,asset,destination=self.export_fixture(Path(folder))
+            result=engine.export([dict(id=asset.id,params=self.neutral_params())]*2,destination,dict(format='jpeg',long_edge=300,quality=70,sharpen='screen',subfolder='成片',rename=dict(text='作品',start=7)))
+            self.assertEqual(Path(result['directory']),destination.resolve()/'成片')
+            self.assertEqual(sorted(Path(p).name for p in result['files']),['作品-0007.jpg','作品-0008.jpg'])
+            with Image.open(result['files'][0]) as exported:self.assertEqual(exported.size,(300,200))
+
+    def test_export_never_upscales_and_never_overwrites(self):
+        with TemporaryDirectory() as folder:
+            engine,asset,destination=self.export_fixture(Path(folder))
+            options=dict(format='jpeg',long_edge=5000,subfolder='')
+            first=engine.export([dict(id=asset.id,params=self.neutral_params())],destination,options)
+            content=Path(first['files'][0]).read_bytes()
+            second=engine.export([dict(id=asset.id,params=self.neutral_params())],destination,options)
+            self.assertNotEqual(first['files'],second['files'])
+            self.assertEqual(Path(first['files'][0]).read_bytes(),content)
+            with Image.open(first['files'][0]) as exported:self.assertEqual(exported.size,(600,400))
+            skipped=engine.export([dict(id=asset.id,params=self.neutral_params())],destination,dict(options,on_conflict='skip'))
+            self.assertEqual((skipped['files'],skipped['skipped']),([],1))
+
+    def test_export_shrinks_source_for_small_output_but_keeps_crop_size(self):
+        import export_output
+        image=Image.new('RGB',(4000,2000));p=self.neutral_params();p['crop']=[0,0,.5,1]
+        shrunk,_=export_output.shrink_source(image,None,p,500)
+        self.assertEqual(shrunk.size,(1000,500))
+        p['angle']=2
+        self.assertEqual(export_output.shrink_source(image,None,p,500)[0].size,(4000,2000))
+
+    def test_export_watermark_changes_only_its_corner(self):
+        import export_output
+        image=Image.new('RGB',(400,300),(90,90,90))
+        marked=np.asarray(export_output.watermark(image,export_output.parse(dict(watermark=dict(text='SuiTone',position='bottom_right')))['watermark']),int)
+        moved=np.abs(marked-90).sum(-1)>0
+        self.assertTrue(moved[200:,200:].any())
+        self.assertFalse(moved[:150].any())
+
+    def test_export_keeps_camera_metadata_unless_turned_off(self):
+        with TemporaryDirectory() as folder:
+            root=Path(folder);image=Image.new('RGB',(64,48),(90,90,90))
+            exif=Image.Exif();exif[0x010F]='Canon';exif[0x0112]=1
+            source=root/'photo.jpg';image.save(source,exif=exif)
+            engine=Engine(root);asset=engine.import_one(source)
+            engine.analysis=lambda key:(self.context(image),True)
+            destination=root/'exports';destination.mkdir()
+            kept=engine.export([dict(id=asset.id,params=self.neutral_params())],destination,dict(format='jpeg'))['files'][0]
+            removed=engine.export([dict(id=asset.id,params=self.neutral_params())],destination,dict(format='jpeg',metadata=False))['files'][0]
+            with Image.open(kept) as photo:self.assertEqual(photo.getexif().get(0x010F),'Canon')
+            with Image.open(removed) as photo:self.assertIsNone(photo.getexif().get(0x010F))
+
+    def test_export_rejects_bad_options_before_writing(self):
+        with TemporaryDirectory() as folder:
+            engine,asset,destination=self.export_fixture(Path(folder))
+            for bad in (dict(quality=0),dict(long_edge=-1),dict(sharpen='x'),dict(on_conflict='overwrite'),dict(rename=dict(text=' ')),dict(watermark=dict(text='a',position='x'))):
+                with self.assertRaises(ValueError):engine.export([dict(id=asset.id,params=self.neutral_params())],destination,bad)
+            self.assertEqual(list(destination.iterdir()),[])
+
+    def test_export_reports_a_failed_photo_and_keeps_the_rest(self):
+        with TemporaryDirectory() as folder:
+            engine,asset,destination=self.export_fixture(Path(folder))
+            from unittest.mock import patch
+            real=__import__('service').replay_operations;calls=[]
+            def flaky(item):
+                calls.append(1)
+                if len(calls)==1:raise OSError('读不到文件')
+                return real(item)
+            with patch('service.replay_operations',side_effect=flaky),patch('service.EXPORT_MAX_WORKERS',1):
+                result=engine.export([dict(id=asset.id,params=self.neutral_params())]*2,destination,dict(format='jpeg'))
+            self.assertEqual((len(result['files']),len(result['failed'])),(1,1))
+
     def test_denoise_keeps_float_precision_until_final_quantization(self):
         from enhance import prepare_quality
         gradient=np.broadcast_to(np.linspace(.3,.6,512,dtype=np.float32)[None,:,None],(24,512,3)).copy()
