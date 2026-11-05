@@ -210,6 +210,10 @@ final class WorkspaceStore {
     var repairRevision = 0
     var exportOptions = ExportOptions()
     var showExportOptions = false
+    var showSyncOptions = false
+    var photoFilter = PhotoFilter.all
+    var syncGroups = WorkspaceStore.savedSyncGroups()
+    var copiedSettings: CopiedSettings?
     var lastExport: String?
     var undoChanges: [WorkspaceChange] = []
     var redoChanges: [WorkspaceChange] = []
@@ -439,6 +443,11 @@ final class WorkspaceStore {
             }
             if options["aiMention"] != nil { aiMentionDemo = true }
             if options["aiGenerate"] != nil { aiAutoPrompt = true }
+            for index in ((options["markPicked"] as? String) ?? "").split(separator: ",").compactMap({ Int($0) }) where photos.indices.contains(index) { photos[index].starred = true }
+            for index in ((options["markExcluded"] as? String) ?? "").split(separator: ",").compactMap({ Int($0) }) where photos.indices.contains(index) { photos[index].excluded = true }
+            if options["gridOnLaunch"] != nil { grid = true }
+            if options["openSheet"] as? String == "sync" { showSyncOptions = true }
+            if options["openSheet"] as? String == "export" { showExportOptions = true }
             if let tab = options["openTab"] as? String { inspectorTab = tab }
             // 验收截图用：直接进「从 AI 改图画选区」的状态。`-aiSelection 1`
             if options["aiSelection"] != nil { selectionForAI = true }
@@ -905,22 +914,14 @@ final class WorkspaceStore {
         beginEditing("恢复快照"); applySnapshot(snapshot); finishEditing()
     }
 
-    func toggleStar(_ id: String) {
-        if let i = photos.firstIndex(where: { $0.id == id }) { photos[i].starred.toggle() }
-        syncAlbum()
-    }
-    func toggleExcluded(_ id: String) {
-        if let i = photos.firstIndex(where: { $0.id == id }) { photos[i].excluded.toggle() }
-        syncAlbum()
-    }
-
     /// ←/→：按图集里的顺序换上一张／下一张，到头就停住不绕圈。
     func stepPhoto(_ delta: Int) {
-        guard photos.count > 1 else { return }
-        let index = photos.firstIndex { $0.id == currentID } ?? 0
-        let target = min(max(index + delta, 0), photos.count - 1)
+        let visible = visiblePhotos
+        guard visible.count > 1 else { return }
+        let index = visible.firstIndex { $0.id == currentID } ?? 0
+        let target = min(max(index + delta, 0), visible.count - 1)
         guard target != index else { return }
-        selectPhoto(photos[target].id, modifiers: [])
+        selectPhoto(visible[target].id, modifiers: [])
     }
 
     /// ⌫：删掉最后一笔选区；没选区时把按键让回给系统。

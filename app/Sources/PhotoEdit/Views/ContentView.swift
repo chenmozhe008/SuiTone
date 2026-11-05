@@ -59,6 +59,7 @@ struct ContentView: View {
         .alert("操作未完成", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("好") { store.error = nil }
         } message: { Text(store.error ?? "") }
+        .sheet(isPresented: $store.showSyncOptions) { SyncSheet(store: store).preferredColorScheme(.dark) }
         .sheet(isPresented: $store.showExportOptions) { ExportSheet(store: store).preferredColorScheme(.dark) }
         .sheet(isPresented: Binding(get: { store.settingsTab != nil }, set: { if !$0 { store.settingsTab = nil } })) {
             SettingsSheet(store: store)
@@ -358,18 +359,24 @@ struct ComparisonGrid: View {
     var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 16)], spacing: 18) {
-                ForEach(store.photos) { photo in
+                ForEach(store.visiblePhotos) { photo in
                     VStack(alignment: .leading, spacing: 8) {
                         LocalPhoto(path: store.showOriginal ? photo.imported.original : photo.previewPath ?? photo.imported.original)
                             .frame(height: 176).frame(maxWidth: .infinity)
                             .overlay(alignment: .topTrailing) {
                                 if !photo.ready { ProgressView().controlSize(.mini).padding(8) }
+                                else { PhotoMarkBadge(photo: photo).padding(6) }
+                            }
+                            .overlay(alignment: .topLeading) {
+                                if store.selectedIDs.count > 1 && store.selectedIDs.contains(photo.id) {
+                                    Image(systemName: "checkmark.circle.fill").font(.callout)
+                                        .foregroundStyle(.white, ToolAccent.blue.border).padding(6)
+                                }
                             }
                         HStack {
                             Text(photo.imported.name).lineLimit(1)
                             Spacer()
-                            if photo.excluded { Image(systemName: "xmark.circle") }
-                            else { Text(store.showOriginal ? "原图" : photo.lookName).foregroundStyle(.secondary) }
+                            Text(store.showOriginal ? "原图" : photo.lookName).foregroundStyle(.secondary).lineLimit(1)
                         }.font(.caption)
                     }.padding(8)
                         .background(photo.id == store.currentID ? Color(white: 0.25) : Color(white: 0.16))
@@ -377,6 +384,7 @@ struct ComparisonGrid: View {
                         .opacity(photo.excluded ? 0.35 : 1)
                         .onTapGesture(count: 2) { store.activate(photo.id); store.grid = false }
                         .onTapGesture { store.selectPhoto(photo.id, modifiers: NSEvent.modifierFlags) }
+                        .contextMenu { PhotoMarkMenu(store: store, photo: photo) }
                         .accessibilityElement(children: .combine).accessibilityLabel("预览 " + photo.imported.name)
                 }
             }.padding(20)

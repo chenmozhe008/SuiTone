@@ -7,19 +7,18 @@ struct FilmstripView: View {
         HStack(spacing: 12) {
             if store.targets.count > 1 {
                 Text("已选 \(store.targets.count) 张").fontWeight(.semibold)
-                Text("共 \(store.included.count) 张 · 改动作用于所选照片").foregroundStyle(.secondary)
-                Button("把当前调整同步到所选") { store.synchronize() }.buttonStyle(.link).disabled(store.controlsBlocked)
+                Button("同步…") { store.showSyncOptions = true }.disabled(store.controlsBlocked)
+                    .help("选择要带给其余所选照片的设置（⇧⌘S）")
             } else {
-                // 照片张数当提示放在这里（缩略图上方），标题区不再挂一行小字。
-                Text("共 \(store.included.count) 张 · 改动作用于当前照片").foregroundStyle(.secondary)
+                Text("当前 1 张").foregroundStyle(.secondary)
             }
-            Spacer()
-            Text("⌘ 点按可多选").foregroundStyle(.secondary)
+            Spacer(minLength: 12)
+            PhotoFilterBar(store: store)
         }.font(.callout).padding(.horizontal, 18).padding(.top, 10)
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 10) {
-                    ForEach(store.photos) { photo in
+                    ForEach(store.visiblePhotos) { photo in
                         Button { store.selectPhoto(photo.id, modifiers: NSEvent.modifierFlags) } label: {
                             VStack(spacing: 5) {
                                 LocalPhoto(path: store.showOriginal ? photo.imported.thumbnail : photo.previewPath ?? photo.imported.thumbnail, fill: true)
@@ -33,7 +32,7 @@ struct FilmstripView: View {
                                         }
                                     }
                                     .overlay(alignment: .topTrailing) {
-                                        if photo.starred { Image(systemName: "star.fill").font(.caption2).padding(4).background(Color(white: 0.12)) }
+                                        PhotoMarkBadge(photo: photo).padding(4)
                                     }
                                     .overlay(alignment: .bottomLeading) {
                                         if photo.aiGenerated {
@@ -56,8 +55,7 @@ struct FilmstripView: View {
                             .accessibilityValue(store.selectedIDs.contains(photo.id) ? "已选择" : "")
                             .contextMenu {
                                 Button("单张查看") { store.activate(photo.id); store.grid = false }
-                                Button(photo.starred ? "取消标星" : "标星") { store.toggleStar(photo.id) }
-                                Button(photo.excluded ? "恢复选用" : "排除") { store.toggleExcluded(photo.id) }
+                                PhotoMarkMenu(store: store, photo: photo)
                                 if photo.imported.similarTo != nil { Text("有构图相似的照片") }
                             }
                     }
@@ -70,5 +68,53 @@ struct FilmstripView: View {
                 .onChange(of: store.currentID) { _, id in if let id { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .center) } } }
         }
         }.background(Color(white: 0.12))
+    }
+}
+
+/// 留用／排除的小角标，胶片条和网格共用。
+struct PhotoMarkBadge: View {
+    let photo: PhotoRecord
+    var body: some View {
+        if photo.starred || photo.excluded {
+            Image(systemName: photo.starred ? "flag.fill" : "xmark")
+                .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                .frame(width: 20, height: 20)
+                .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 5))
+                .accessibilityLabel(photo.starred ? "留用" : "排除")
+        }
+    }
+}
+
+struct PhotoMarkMenu: View {
+    let store: WorkspaceStore
+    let photo: PhotoRecord
+    /// 右键点的是所选之外的照片时，只标这一张。
+    private func mark(picked: Bool, excluded: Bool) {
+        if !store.selectedIDs.contains(photo.id) { store.selectPhoto(photo.id, modifiers: []) }
+        store.mark(picked: picked, excluded: excluded)
+    }
+    var body: some View {
+        Button("留用（P）") { mark(picked: true, excluded: false) }
+        Button("排除（X）") { mark(picked: false, excluded: true) }
+        Button("取消标记（U）") { mark(picked: false, excluded: false) }
+    }
+}
+
+struct PhotoFilterBar: View {
+    @Bindable var store: WorkspaceStore
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(PhotoFilter.allCases) { filter in
+                let on = store.photoFilter == filter
+                Button { store.setPhotoFilter(filter) } label: {
+                    Text("\(filter.title) \(store.photoCount(filter))").monospacedDigit()
+                        .padding(.horizontal, 9).frame(height: 24)
+                        .foregroundStyle(on ? Color.white : Color.secondary)
+                        .background(on ? AnyShapeStyle(ToolAccent.blue.fill) : AnyShapeStyle(Color.clear), in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }.padding(2).background(ToolAccent.idleFill, in: RoundedRectangle(cornerRadius: 8))
+            .help("P 留用，X 排除，U 取消标记")
     }
 }
