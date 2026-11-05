@@ -175,4 +175,51 @@ import Testing
         #expect(controller.webView.url?.path == "/workpanel")
         UserDefaults.standard.removeObject(forKey: WebImportController.lastAddressKey)
     }
+
+    /// 拍立享的登录是会话 Cookie。模拟退出 App：换一个全新的浏览器存储，登录要还在；退出登录后要真的没了。
+    @Test func webLoginSurvivesARestartAndLogOutClearsIt() async throws {
+        let folder = try fixtureFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let site = folder.appendingPathComponent("site")
+        try FileManager.default.createDirectory(at: site, withIntermediateDirectories: true)
+        try "<title>页</title>".write(to: site.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        let port = Int.random(in: 42000...48000)
+        let server = Process()
+        server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        server.arguments = ["-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", site.path]
+        server.standardOutput = FileHandle.nullDevice; server.standardError = FileHandle.nullDevice
+        try server.run()
+        defer { server.terminate() }
+        try await Task.sleep(for: .seconds(1))
+        final class Box { var text: String? }
+        let box = Box()
+        let vault = LoginVault(load: { box.text }, save: { box.text = $0 })
+        let url = "http://127.0.0.1:\(port)/"
+        func browser() -> WebImportController {
+            let c = WebImportController(root: folder, store: .nonPersistent(), vault: vault) { _ in }
+            c.address = url
+            return c
+        }
+        func cookie(_ c: WebImportController) async throws -> String {
+            var loaded = false
+            for _ in 0..<75 where !loaded {
+                try await Task.sleep(for: .milliseconds(200))
+                loaded = c.webView.url != nil && !c.webView.isLoading
+            }
+            return try await c.webView.evaluateJavaScript("document.cookie") as? String ?? ""
+        }
+        let first = browser()
+        first.open()
+        #expect(try await cookie(first) == "")
+        _ = try await first.webView.evaluateJavaScript("document.cookie='plx_usr_001=token123;path=/';1")
+        await waitUntil(5) { box.text != nil }
+        #expect(box.text != nil)
+        let second = browser()
+        second.open()
+        #expect(try await cookie(second).contains("plx_usr_001=token123"))
+        await second.logOut()
+        #expect(box.text == nil)
+        #expect(try await cookie(second) == "")
+        UserDefaults.standard.removeObject(forKey: WebImportController.lastAddressKey)
+    }
 }
