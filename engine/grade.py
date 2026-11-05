@@ -13,6 +13,7 @@
   缺失时：curl -x http://127.0.0.1:7897 -L -o model.onnx https://huggingface.co/Xenova/segformer-b2-finetuned-ade-512-512/resolve/main/onnx/model.onnx （config.json 同路径）
 """
 import os, json
+import cv2
 import numpy as np
 from PIL import Image, ImageOps, ImageFilter
 
@@ -21,8 +22,11 @@ MD=str(ASSETS/'segformer')
 
 # ---------- basics ----------
 _M=np.array([[0.4124,0.3576,0.1805],[0.2126,0.7152,0.0722],[0.0193,0.1192,0.9505]]); _Mi=np.linalg.inv(_M); _WP=np.array([0.95047,1.0,1.08883])
-def _lin(c): return np.where(c<=0.04045,c/12.92,((c+0.055)/1.055)**2.4)
-def _gam(c): c=np.clip(c,0,1); return np.where(c<=0.0031308,c*12.92,1.055*c**(1/2.4)-0.055)
+def _pow(c,p):
+    # cv2.pow 比 numpy 快约 7 倍；浮点误差 3e-7，远小于 8 位输出的一级（4e-3）。
+    return cv2.pow(np.asarray(c,np.float32),p).astype(np.float64)
+def _lin(c): return np.where(c<=0.04045,c/12.92,_pow(np.maximum(c+0.055,0)/1.055,2.4))
+def _gam(c): c=np.clip(c,0,1); return np.where(c<=0.0031308,c*12.92,1.055*_pow(c,1/2.4)-0.055)
 def _expose(a,ev,highlights):
     linear=_lin(a)*2**ev
     if ev>0 and highlights<0:
@@ -36,8 +40,8 @@ def rgb2lab(a):
     x=_lin(a)@_M.T/_WP; f=np.where(x>0.008856,np.cbrt(x),7.787*x+16/116)
     return np.stack([116*f[...,1]-16,500*(f[...,0]-f[...,1]),200*(f[...,1]-f[...,2])],-1)
 def lab2rgb(l):
-    fy=(l[...,0]+16)/116; fx=fy+l[...,1]/500; fz=fy-l[...,2]/200; f=np.stack([fx,fy,fz],-1)
-    return _gam(np.where(f**3>0.008856,f**3,(f-16/116)/7.787)*_WP@_Mi.T)
+    fy=(l[...,0]+16)/116; fx=fy+l[...,1]/500; fz=fy-l[...,2]/200; f=np.stack([fx,fy,fz],-1); cube=f*f*f
+    return _gam(np.where(cube>0.008856,cube,(f-16/116)/7.787)*_WP@_Mi.T)
 def ss(x,a,b): t=np.clip((x-a)/(b-a),0,1); return t*t*(3-2*t)
 def _protect_contrast_highlights(original, adjusted):
     """平滑压缩对比增强造成的亮部增量，避免把原有细节推成一片白。"""
@@ -50,7 +54,7 @@ def blur(m,r):
     H,W=m.shape; k=max(int(r),1)
     return np.asarray(Image.fromarray(m.astype(np.float32),'F').resize((max(W//k,2),max(H//k,2)),Image.BOX).resize((W,H),Image.BICUBIC))
 def hue_pull(A,B,deg,k,w):
-    C=np.hypot(A,B); h=np.arctan2(B,A); d=np.angle(np.exp(1j*(np.deg2rad(deg)-h))); h2=h+k*w*d
+    C=np.hypot(A,B); h=np.arctan2(B,A); d=(np.deg2rad(deg)-h+np.pi)%(2*np.pi)-np.pi; h2=h+k*w*d
     return C*np.cos(h2), C*np.sin(h2)
 def load(path, crop=None, long=4032):
     """crop = (l,t,r,b) fractions; HEIC 先用 sips 转 jpg"""

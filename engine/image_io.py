@@ -44,10 +44,10 @@ def load_image(path, long=None):
         return im.copy()
 
 
-def save_new(image, path):
+def save_new(image, path, quality=94, exif=None):
     """O_EXCL 在检查与写入之间也不会覆盖已有文件。"""
     path = Path(path)
     fmt = 'PNG' if path.suffix.lower() == '.png' else 'JPEG'
     with path.open('xb') as handle:
-        image.save(handle, format=fmt, icc_profile=SRGB, **({'quality': 94, 'subsampling': 0} if fmt == 'JPEG' else {'compress_level':1}))
+        image.save(handle, format=fmt, icc_profile=SRGB, **({'exif': exif} if exif else {}), **({'quality': quality, 'subsampling': 0} if fmt == 'JPEG' else {'compress_level':1}))
     return str(path)

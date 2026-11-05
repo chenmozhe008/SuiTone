@@ -72,19 +72,25 @@ extension WorkspaceStore {
         importTask?.cancel(); batchTask?.cancel()
     }
 
-    func export() {
+    func chooseExportFolder() {
         let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false
-        panel.canCreateDirectories = true; panel.message = "单张直接导出到这里；多张会新建一个 SuiTone-时间 文件夹，已有文件不会被覆盖"
-        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        panel.canCreateDirectories = true; panel.directoryURL = URL(fileURLWithPath: exportFolder)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        exportFolder = url.path
+        UserDefaults.standard.set(url.path, forKey: Self.exportFolderKey)
+    }
+
+    func export() {
         let items = targets
         guard !items.isEmpty else { return }
+        let destination = URL(fileURLWithPath: exportFolder)
         busy = true; showExportOptions = false; status = "正在全尺寸导出…"
         Task {
             defer { busy = false }
             let progressTask = Task {
                 while !Task.isCancelled {
                     if let (done,total,name) = try? await engine.progress(), total > 0 {
-                        status = "全尺寸导出 \(min(done + 1,total))/\(total) · \(name)"
+                        status = "导出 \(min(done + 1,total))/\(total) · \(name)"
                     }
                     try? await Task.sleep(for: .seconds(1))
                 }
@@ -96,9 +102,81 @@ extension WorkspaceStore {
                                            "destination": destination.path, "options": try EngineClient.object(options)]
                 let result: ExportResponse = try await engine.request("export", body: body)
                 lastExport = result.directory
-                status = result.files.count == 1 ? "已导出 1 张到所选位置" : "已导出 \(result.files.count) 张到新文件夹"
+                status = Self.exportSummary(result)
+                if let failed = result.failed, !failed.isEmpty {
+                    self.error = "有 \(failed.count) 张没有导出成功：" + failed.prefix(3).map(\.name).joined(separator: "、")
+                }
             } catch { self.error = error.localizedDescription }
         }
+    }
+
+    nonisolated static func exportSummary(_ result: ExportResponse) -> String {
+        var parts = ["已导出 \(result.files.count) 张"]
+        if let skipped = result.skipped, skipped > 0 { parts.append("跳过已有 \(skipped) 张") }
+        if let failed = result.failed, !failed.isEmpty { parts.append("失败 \(failed.count) 张") }
+        return parts.joined(separator: "，")
+    }
+
+    // MARK: 导出预设
+
+    static let exportFolderKey = "exportFolder", exportPresetsKey = "exportPresets"
+
+    static func savedExportFolder() -> String {
+        if let saved = UserDefaults.standard.string(forKey: exportFolderKey), FileManager.default.fileExists(atPath: saved) { return saved }
+        return FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first?.path ?? NSHomeDirectory()
+    }
+
+    static func savedExportPresets() -> [ExportPreset] {
+        guard let data = UserDefaults.standard.data(forKey: exportPresetsKey) else { return [] }
+        return (try? JSONDecoder().decode([ExportPreset].self, from: data)) ?? []
+    }
+
+    private func persistExportPresets() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(exportPresets), forKey: Self.exportPresetsKey)
+    }
+
+    func addExportPreset(named name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let preset = ExportPreset(name: trimmed, options: exportOptions)
+        exportPresets.append(preset); selectedExportPreset = preset.id
+        persistExportPresets()
+    }
+
+    func removeSelectedExportPreset() {
+        exportPresets.removeAll { $0.id == selectedExportPreset }
+        selectedExportPreset = ExportPreset.builtins[0].id
+        exportOptions = ExportPreset.builtins[0].options
+        persistExportPresets()
+    }
+
+    func selectExportPreset(_ preset: ExportPreset) {
+        selectedExportPreset = preset.id
+        exportOptions = preset.options
+    }
+
+    func importExportPreset() {
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [.init(filenameExtension: ExportPreset.fileExtension) ?? .json, .json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            var preset = try JSONDecoder().decode(ExportPreset.self, from: Data(contentsOf: url))
+            preset.id = UUID().uuidString
+            // 别人机器上的水印图路径在这里不存在，留着只会导出时报错。
+            if let logo = preset.options.watermark?.logo, !FileManager.default.fileExists(atPath: logo) { preset.options.watermark?.logo = nil }
+            exportPresets.append(preset); selectExportPreset(preset)
+            persistExportPresets()
+        } catch { self.error = "这个文件不是导出预设" }
+    }
+
+    func exportExportPreset() {
+        let source = (ExportPreset.builtins + exportPresets).first { $0.id == selectedExportPreset }
+        let preset = ExportPreset(name: source?.name ?? "导出预设", options: exportOptions)
+        let panel = NSSavePanel(); panel.nameFieldStringValue = preset.name + "." + ExportPreset.fileExtension
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
+            try encoder.encode(preset).write(to: url, options: .atomic)
+        } catch { self.error = error.localizedDescription }
     }
 
     func saveProject() {

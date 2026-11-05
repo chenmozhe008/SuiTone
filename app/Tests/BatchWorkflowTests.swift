@@ -97,4 +97,41 @@ import Testing
         s.pasteSettings()
         #expect(s.photos[1].parameters.temperature == 0.3)
     }
+
+    @Test func exportOptionsRoundTripAndOldRecipesKeepDefaults() throws {
+        var options = ExportOptions()
+        options.quality = 80; options.longEdge = 2048; options.sharpen = "screen"
+        options.rename = ExportRename(text: "作品", start: 7); options.subfolder = "成片"
+        options.watermark = ExportWatermark(text: "SuiTone")
+        let decoded = try JSONDecoder().decode(ExportOptions.self, from: JSONEncoder().encode(options))
+        #expect(decoded == options)
+        let old = try JSONDecoder().decode(ExportOptions.self, from: Data(#"{"format":"png","infoBar":true,"place":"西吉"}"#.utf8))
+        #expect(old.quality == 94 && old.longEdge == 0 && old.metadata && old.rename == nil && old.infoBar)
+    }
+
+    @Test func exportOptionsReachTheEngineInItsKeys() throws {
+        var options = ExportOptions(); options.longEdge = 1000; options.onConflict = "skip"
+        let object = try EngineClient.object(options)
+        #expect(object["long_edge"] as? Int == 1000)
+        #expect(object["on_conflict"] as? String == "skip")
+    }
+
+    @Test func userPresetsAddSelectAndRemove() {
+        let s = store(["a"])
+        s.exportPresets = []
+        s.exportOptions.quality = 70
+        s.addExportPreset(named: "  小图  ")
+        #expect(s.exportPresets.map(\.name) == ["小图"] && s.selectedExportPreset == s.exportPresets[0].id)
+        s.selectExportPreset(ExportPreset.builtins[2])
+        #expect(s.exportOptions.format == "png")
+        s.selectExportPreset(s.exportPresets[0])
+        #expect(s.exportOptions.quality == 70)
+        s.removeSelectedExportPreset()
+        #expect(s.exportPresets.isEmpty && s.selectedExportPreset == ExportPreset.builtins[0].id)
+    }
+
+    @Test func exportSummaryStatesSkippedAndFailed() {
+        let result = ExportResponse(directory: "/tmp", files: ["a"], lutNote: "", failed: [ExportFailure(name: "b", error: "x")], skipped: 2)
+        #expect(WorkspaceStore.exportSummary(result) == "已导出 1 张，跳过已有 2 张，失败 1 张")
+    }
 }

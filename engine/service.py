@@ -23,6 +23,9 @@ from image_io import EXTENSIONS, load_image, load_pixels, save_new
 import segmentation
 from paths import ASSETS
 
+EXPORT_MAX_WORKERS=2
+EXPORT_BYTES_PER_PIXEL=60
+
 DEFAULTS = dict(water=[54., -17., -7.], water_var=.6, dehaze_amt=1., sky_hue=-100.,
                 autumn=.25, black_white=.5, contrast=1., exposure=0., saturation=1.,
                 skin_protect=True, smooth=0., bright=0., match_strength=1., enabled={}, regions={},auto_dehaze=True,
@@ -660,50 +663,111 @@ class Engine:
         if not items: raise ValueError('没有可导出的照片')
         output_format=options.get('format') or 'jpeg'
         if output_format not in ['jpeg','png']:raise ValueError('导出格式仅支持 JPEG 和 PNG')
+        import export_output
+        settings=export_output.parse(options)
         qualities=[quality_settings(i.get('quality',dict(denoise=options.get('denoise',False),scale=options.get('scale',1)))) for i in items]
         folder=Path(destination).expanduser().resolve(strict=True)
         if not folder.is_dir(): raise ValueError('请选择导出文件夹')
-        # 单张直接放进所选文件夹，不套一层；多张才新建一个 SuiTone-时间 的文件夹。
-        single=len(items)==1
-        if single:
-            batch=folder
-        else:
-            base='SuiTone-'+datetime.now().astimezone().strftime('%Y%m%d-%H%M%S')
-            batch=folder/base; n=2
-            while batch.exists(): batch=folder/(base+'-'+str(n)); n+=1
-            batch.mkdir()
-        result=[]
+        batch=self.export_folder(folder,len(items),settings['subfolder'])
         self.progress=dict(done=0,total=len(items),name='准备导出')
-        for item,quality in zip(items,qualities):
-            asset=self.asset(item['id']); p=parameters(item.get('params',{}))
-            self.progress=dict(done=len(result),total=len(items),name=asset.path.name)
-            image,pixels=replay_operations(asset)
-            # 共用全图统计和缓存选区，在原尺寸逐条带计算颜色，避免 8K 照片占满内存。
-            preview,_=self.quality_analysis(asset.id,quality)
-            if quality['denoise'] or quality['scale']!=1:
-                from enhance import prepare_quality
-                image,pixels=prepare_quality(image,pixels,**quality)
-            from render import render_full
-            rendered=render_full(image,p,preview,pixels=pixels)
-            import geometry as geometry_module
-            rendered=geometry_module.apply(rendered,p)
-            if options.get('info_bar'):
-                from info_bar import with_bar,meta
-                rendered=with_bar(rendered,meta(str(asset.path)),options.get('place',''))
-            suffix='.png' if output_format=='png' else '.jpg'
-            path=batch/(asset.path.stem+suffix); n=2
-            while path.exists(): path=batch/(asset.path.stem+'-'+str(n)+suffix); n+=1
-            save_new(rendered,path)
-            if options.get('lut'):
-                from lut import base_lut,write_cube
-                lut_path=path.with_suffix('.cube')
-                with lut_path.open('x'): pass
-                write_cube(base_lut(p),lut_path)
-            result.append(str(path))
-            self.progress=dict(done=len(result),total=len(items),name=asset.path.name)
-            del rendered,image,pixels
-        return dict(directory=str(batch),files=result,
+        state=dict(done=0);lock=RLock();reserved=set()
+        def one(job):
+            index,(item,quality)=job
+            asset=self.asset(item['id'])
+            with lock:self.progress=dict(done=state['done'],total=len(items),name=asset.path.name)
+            try:
+                return self.export_one(asset,item,quality,index,batch,output_format,settings,options,lock,reserved)
+            except (OSError,ValueError,MemoryError) as error:
+                return dict(name=asset.path.name,error=str(error))
+            finally:
+                with lock:
+                    state['done']+=1
+                    self.progress=dict(done=state['done'],total=len(items),name=asset.path.name)
+        jobs=list(enumerate(zip(items,qualities)))
+        workers=export_workers(self.asset(items[0]['id']),len(items))
+        if workers>1:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(workers) as pool:outcomes=list(pool.map(one,jobs))
+        else:outcomes=[one(job) for job in jobs]
+        files=[o for o in outcomes if isinstance(o,str)]
+        failed=[o for o in outcomes if isinstance(o,dict)]
+        if failed and not files:raise ValueError(failed[0]['error'])
+        return dict(directory=str(batch),files=files,failed=failed,skipped=sum(o is None for o in outcomes),
                     lut_note='LUT 只包含全局曝光、对比与饱和；分区、自动黑白点、去雾、修补和人像不包含在内。')
+
+    def export_folder(self,folder,count,subfolder):
+        # 没指定子文件夹时沿用老规矩：单张直接放，多张新建 SuiTone-时间。
+        if subfolder is not None:
+            batch=folder/subfolder if subfolder else folder
+            batch.mkdir(exist_ok=True)
+            return batch
+        if count==1:return folder
+        base='SuiTone-'+datetime.now().astimezone().strftime('%Y%m%d-%H%M%S')
+        batch=folder/base; n=2
+        while batch.exists(): batch=folder/(base+'-'+str(n)); n+=1
+        batch.mkdir()
+        return batch
+
+    def export_one(self,asset,item,quality,index,batch,output_format,settings,options,lock,reserved):
+        import export_output
+        import geometry as geometry_module
+        from render import render_full
+        suffix='.png' if output_format=='png' else '.jpg'
+        stem=export_output.stem(settings,asset.path.stem,index)
+        if settings['on_conflict']=='skip' and (batch/(stem+suffix)).exists():return None
+        p=parameters(item.get('params',{}))
+        image,pixels=replay_operations(asset)
+        # 共用全图统计和缓存选区，在原尺寸逐条带计算颜色，避免 8K 照片占满内存。
+        with lock:preview,_=self.quality_analysis(asset.id,quality)
+        if quality['denoise'] or quality['scale']!=1:
+            from enhance import prepare_quality
+            image,pixels=prepare_quality(image,pixels,**quality)
+        image,pixels=export_output.shrink_source(image,pixels,p,settings['long_edge'])
+        rendered=render_full(image,p,preview,pixels=pixels)
+        del image,pixels
+        rendered=geometry_module.apply(rendered,p)
+        rendered=export_output.resize(rendered,settings['long_edge'])
+        rendered=export_output.sharpen(rendered,settings['sharpen'])
+        if options.get('info_bar'):
+            from info_bar import with_bar,meta
+            rendered=with_bar(rendered,meta(str(asset.path)),options.get('place',''))
+        rendered=export_output.watermark(rendered,settings['watermark'])
+        exif=source_exif(asset.path) if settings['metadata'] else None
+        with lock:
+            path=batch/(stem+suffix); n=2
+            while path.exists() or path in reserved: path=batch/(stem+'-'+str(n)+suffix); n+=1
+            reserved.add(path)
+        save_new(rendered,path,quality=settings['quality'],exif=exif)
+        if options.get('lut'):
+            from lut import base_lut,write_cube
+            lut_path=path.with_suffix('.cube')
+            with lut_path.open('x'): pass
+            write_cube(base_lut(p),lut_path)
+        return str(path)
+
+
+def source_exif(path):
+    """拍摄信息跟着导出；方向已经转正，要改掉，否则看图软件会再转一次。"""
+    try:
+        with Image.open(path) as image:
+            exif=image.getexif()
+            if not exif:return None
+            exif[0x0112]=1
+            return exif.tobytes()
+    except (OSError,ValueError,SyntaxError):return None
+
+
+def export_workers(asset,count):
+    """按内存定并行数：每张约占像素数 × EXPORT_BYTES_PER_PIXEL，只用一半物理内存。"""
+    if count<2:return 1
+    width,height=asset_size(asset)
+    need=width*height*EXPORT_BYTES_PER_PIXEL
+    total=os.sysconf('SC_PAGE_SIZE')*os.sysconf('SC_PHYS_PAGES')
+    return max(1,min(EXPORT_MAX_WORKERS,int(total/2/max(need,1)),count))
+
+
+def asset_size(asset):
+    with Image.open(asset.image_path) as image:return image.size
 
 
 def serve(root, token, watch_stdin=True):
