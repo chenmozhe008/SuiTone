@@ -781,6 +781,8 @@ class Engine:
         import geometry as geometry_module
         from render import render_full
         suffix=dict(png='.png',psd='.psd').get(output_format,'.jpg')
+        # 平台靠文件名把修好的图对回原片，.JPG 不能变成 .jpg。
+        if output_format=='jpeg' and not settings['rename'] and asset.path.suffix.lower() in ('.jpg','.jpeg'):suffix=asset.path.suffix
         stem=export_output.stem(settings,asset.path.stem,index)
         if settings['on_conflict']=='skip' and (batch/(stem+suffix)).exists():return None
         p=parameters(item.get('params',{}))

@@ -52,6 +52,7 @@ struct AutoImportSheet: View {
                     Text(settings.folder.isEmpty ? "未选择" : settings.folder).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                     Button("选择…") { chooseFolder() }
                 }
+                row("") { Toggle("包括文件夹里已有的照片", isOn: $settings.includeExisting).toggleStyle(.checkbox) }
                 row("导入时应用") { ImportStylePicker(store: store, selection: $settings.style).labelsHidden().fixedSize() }
                 Divider()
                 Toggle("处理完自动导出", isOn: $settings.autoExport).toggleStyle(.checkbox).font(.body.weight(.medium))

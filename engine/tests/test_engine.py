@@ -657,6 +657,18 @@ class EngineTests(unittest.TestCase):
             raw_file=root/'DSC1.ARW';raw_file.write_bytes(b'x');engine.asset=lambda key:SimpleNamespace(path=raw_file,operations=[dict(box=[0,0,1,1])])
             with self.assertRaises(ValueError):engine.export([dict(id=asset.id,params=self.neutral_params())],destination,dict(format='raw_xmp'))
 
+    def test_export_for_upload_keeps_the_exact_file_name_at_the_first_level(self):
+        with TemporaryDirectory() as folder:
+            root=Path(folder);image=Image.new('RGB',(64,48),(90,90,90))
+            sources=[root/'DSC_0001.JPG',root/'DSC_0002.jpeg']
+            for path in sources:image.save(path,format='JPEG')
+            engine=Engine(root);assets=[engine.import_one(p) for p in sources]
+            engine.analysis=lambda key:(self.context(image),True)
+            destination=root/'upload';destination.mkdir()
+            result=engine.export([dict(id=a.id,params=self.neutral_params()) for a in assets],destination,dict(format='jpeg',subfolder=''))
+            self.assertEqual(sorted(p.name for p in destination.iterdir()),['DSC_0001.JPG','DSC_0002.jpeg'])
+            self.assertEqual(Path(result['directory']),destination.resolve())
+
     def test_cull_groups_only_chain_neighbours(self):
         import cull
         same=[0]*256;other=[1]*128+[0]*128

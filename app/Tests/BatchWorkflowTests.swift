@@ -144,7 +144,7 @@ import Testing
         #expect(WorkspaceStore.readyPaths(current: ["old.jpg": 9], previous: ["old.jpg": 9], seen: seen).isEmpty)
     }
 
-    @Test func folderScanOnlySeesPhotosInTheFirstLevel() throws {
+    @Test func folderScanIncludesSubfoldersButNotUploadedOnes() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("watch-\(UUID().uuidString)")
         let nested = folder.appendingPathComponent("子目录")
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
@@ -152,8 +152,11 @@ import Testing
         try Data([1, 2]).write(to: folder.appendingPathComponent("a.JPG"))
         try Data([1]).write(to: folder.appendingPathComponent("b.txt"))
         try Data([1]).write(to: nested.appendingPathComponent("c.jpg"))
+        let done = folder.appendingPathComponent("已上传")
+        try FileManager.default.createDirectory(at: done, withIntermediateDirectories: true)
+        try Data([1]).write(to: done.appendingPathComponent("d.jpg"))
         let found = WorkspaceStore.folderPhotos(folder.path)
-        #expect(found.count == 1 && found.values.first == 2 && found.keys.first?.hasSuffix("a.JPG") == true)
+        #expect(Set(found.keys.map { ($0 as NSString).lastPathComponent }) == ["a.JPG", "c.jpg"])
     }
 
     private func metrics(focus: Double = 500, blink: [Double] = [], highlight: Double = 0.01, faceFocus: Double? = nil) -> CullMetrics {
