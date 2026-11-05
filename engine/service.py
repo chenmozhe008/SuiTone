@@ -674,7 +674,7 @@ class Engine:
     def export(self, items, destination, options):
         if not items: raise ValueError('没有可导出的照片')
         output_format=options.get('format') or 'jpeg'
-        if output_format not in ['jpeg','png','psd']:raise ValueError('导出格式仅支持 JPEG、PNG 和 PSD')
+        if output_format not in ['jpeg','png','psd','raw_xmp']:raise ValueError('导出格式仅支持 JPEG、PNG、PSD 和 RAW 加 XMP')
         import export_output
         settings=export_output.parse(options)
         qualities=[quality_settings(i.get('quality',dict(denoise=options.get('denoise',False),scale=options.get('scale',1)))) for i in items]
@@ -696,7 +696,7 @@ class Engine:
                     state['done']+=1
                     self.progress=dict(done=state['done'],total=len(items),name=asset.path.name)
         jobs=list(enumerate(zip(items,qualities)))
-        workers=export_workers(self.asset(items[0]['id']),len(items))
+        workers=export_workers(self.asset(items[0]["id"]),len(items)) if output_format!="raw_xmp" else 1
         if workers>1:
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(workers) as pool:outcomes=list(pool.map(one,jobs))
@@ -720,6 +720,23 @@ class Engine:
             context,_=self.analysis(item['id'])
             results.append(dict(id=item['id'],**tuning.match_exposure(source,source_params,context,parameters(item.get('params',{})))))
         return dict(results=results)
+
+    def export_raw_xmp(self,asset,item,index,batch,settings,lock,reserved):
+        """原始 RAW 原样拷一份，旁边写同名 XMP。不重新渲染，所以很快，原文件也不动。"""
+        import export_output,shutil,xmp
+        from image_io import RAW_EXTENSIONS
+        if asset.path.suffix.lower() not in RAW_EXTENSIONS:raise ValueError('不是 RAW 文件，不能用 RAW 加 XMP 导出')
+        if asset.operations:raise ValueError('这张有移除杂物或 AI 改图，XMP 带不走，请用 PSD 导出')
+        stem=export_output.stem(settings,asset.path.stem,index);suffix=asset.path.suffix
+        if settings['on_conflict']=='skip' and (batch/(stem+suffix)).exists():return None
+        with lock:
+            path=batch/(stem+suffix);n=2
+            while path.exists() or path in reserved or path.with_suffix('.xmp').exists():path=batch/(stem+'-'+str(n)+suffix);n+=1
+            reserved.add(path)
+        shutil.copy2(asset.path,path)
+        with path.with_suffix('.xmp').open('x',encoding='utf-8') as handle:
+            handle.write(xmp.sidecar(parameters(item.get('params',{})),path.name))
+        return str(path)
 
     def cull_analyze(self,key):
         """一张照片的筛片指标。用原文件量，和调色无关。人脸小图放进这次会话的临时目录。"""
@@ -760,6 +777,7 @@ class Engine:
 
     def export_one(self,asset,item,quality,index,batch,output_format,settings,options,lock,reserved):
         import export_output
+        if output_format=='raw_xmp':return self.export_raw_xmp(asset,item,index,batch,settings,lock,reserved)
         import geometry as geometry_module
         from render import render_full
         suffix=dict(png='.png',psd='.psd').get(output_format,'.jpg')
@@ -804,15 +822,39 @@ class Engine:
         return str(path)
 
 
+# 拍摄信息只带这些。相机私有数据（MakerNote、内嵌预览）太大，写不进 JPEG。
+EXIF_MAIN=(0x010F,0x0110,0x0132,0x013B,0x8298)
+EXIF_DETAIL=(0x829A,0x829D,0x8822,0x8827,0x8832,0x9003,0x9004,0x9204,0x9207,0x9209,0x920A,0xA405,0xA432,0xA433,0xA434,0xA435)
+EXIF_LIMIT=60000
+
+
 def source_exif(path):
-    """拍摄信息跟着导出；方向已经转正，要改掉，否则看图软件会再转一次。"""
+    """拍摄信息跟着导出。RAW 从相机内嵌 JPEG 里读；方向已经转正，写成 1，否则看图软件会再转一次。"""
+    from image_io import RAW_EXTENSIONS
+    from io import BytesIO
+    path=Path(path)
     try:
-        with Image.open(path) as image:
-            exif=image.getexif()
-            if not exif:return None
-            exif[0x0112]=1
-            return exif.tobytes()
-    except (OSError,ValueError,SyntaxError):return None
+        if path.suffix.lower() in RAW_EXTENSIONS:
+            from raw import embedded_jpeg
+            data=embedded_jpeg(path)
+            if data is None:return None
+            source=BytesIO(data)
+        else:source=path
+        with Image.open(source) as image:
+            original=image.getexif()
+            if not original:return None
+            result=Image.Exif()
+            for tag in EXIF_MAIN:
+                if tag in original:result[tag]=original[tag]
+            detail=original.get_ifd(0x8769)
+            kept={tag:detail[tag] for tag in EXIF_DETAIL if tag in detail}
+            if kept:result[0x8769]=kept
+            gps=original.get_ifd(0x8825)
+            if gps:result[0x8825]=dict(gps)
+            result[0x0112]=1
+            data=result.tobytes()
+            return data if len(data)<=EXIF_LIMIT else None
+    except (OSError,ValueError,SyntaxError,TypeError):return None
 
 
 def export_workers(asset,count):

@@ -80,10 +80,14 @@ def _face_focus(gray, face):
 
 
 def capture_time(path):
+    from service import source_exif
     try:
-        with Image.open(path) as image:
-            exif = image.getexif()
-            text = exif.get_ifd(0x8769).get(0x9003) or exif.get(0x0132)
+        data = source_exif(path)
+        if not data:
+            return None
+        exif = Image.Exif()
+        exif.load(data)
+        text = exif.get_ifd(0x8769).get(0x9003) or exif.get(0x0132)
         return datetime.strptime(str(text).strip(), '%Y:%m:%d %H:%M:%S').timestamp() if text else None
     except (OSError, ValueError, SyntaxError):
         return None

@@ -9,7 +9,7 @@ struct ExportSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     private var options: Binding<ExportOptions> { $store.exportOptions }
-    private var isJPEG: Bool { store.exportOptions.format != "png" }
+    private var isJPEG: Bool { store.exportOptions.format == "jpeg" || store.exportOptions.format == nil }
     private var isUserPreset: Bool { store.exportPresets.contains { $0.id == store.selectedExportPreset } }
 
     var body: some View {
@@ -151,22 +151,27 @@ struct ExportSheet: View {
     }
 
     private var sampleName: String {
-        let suffix = isJPEG ? ".jpg" : store.exportOptions.format == "psd" ? ".psd" : ".png"
+        let suffix = isJPEG ? ".jpg" : store.exportOptions.format == "psd" ? ".psd" : store.exportOptions.format == "raw_xmp" ? "（原扩展名）" : ".png"
         if let rename = store.exportOptions.rename { return "\(rename.text)-\(String(format: "%04d", rename.start))\(suffix)" }
         return ((store.targets.first?.imported.name ?? "") as NSString).deletingPathExtension + suffix
     }
 
     private var fileSettings: some View {
-        section("file", "文件设置", summary: isJPEG ? (store.exportOptions.maxFileKb.map { "JPEG，\($0) KB 以内" } ?? "JPEG，品质 \(store.exportOptions.quality)") : store.exportOptions.format == "psd" ? "PSD 分层" : "PNG") {
+        section("file", "文件设置", summary: isJPEG ? (store.exportOptions.maxFileKb.map { "JPEG，\($0) KB 以内" } ?? "JPEG，品质 \(store.exportOptions.quality)") : store.exportOptions.format == "psd" ? "PSD 分层" : store.exportOptions.format == "raw_xmp" ? "RAW 加 XMP" : "PNG") {
             row("格式") {
                 Picker("格式", selection: Binding(get: { store.exportOptions.format ?? "jpeg" }, set: { store.exportOptions.format = $0 })) {
                     Text("JPEG").tag("jpeg")
                     Text("PNG").tag("png")
                     Text("PSD（分层）").tag("psd")
+                    Text("RAW 加 XMP").tag("raw_xmp")
                 }.labelsHidden().fixedSize()
             }
             if store.exportOptions.format == "psd" {
                 row("图层") { Text("原图、移除杂物、AI 改图、调色结果各一层").foregroundStyle(.secondary) }
+            }
+            if store.exportOptions.format == "raw_xmp" {
+                row("说明") { Text("拷贝原始 RAW，调整写进同名 XMP，Lightroom 打开可继续调").foregroundStyle(.secondary) }
+                row("") { Text("效果是近似的；分区调整不带过去，有移除杂物或 AI 改图的照片请用 PSD").foregroundStyle(.secondary) }
             }
             if isJPEG {
                 row("品质") {

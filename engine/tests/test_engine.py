@@ -604,6 +604,59 @@ class EngineTests(unittest.TestCase):
             self.assertLessEqual(Path(path).stat().st_size,120*1024)
             with Image.open(path) as image:self.assertIn('icc_profile',image.info)
 
+    def test_exif_keeps_shooting_info_but_drops_oversized_private_data(self):
+        from service import source_exif
+        with TemporaryDirectory() as folder:
+            path=Path(folder)/'x.jpg'
+            exif=Image.Exif();exif[0x010F]='Nikon';exif[0x0112]=6
+            detail=exif.get_ifd(0x8769);detail[0x8827]=400;detail[0x927C]=b'x'*30000
+            Image.new('RGB',(32,32)).save(path,exif=exif)
+            result=Image.Exif();result.load(source_exif(path))
+            self.assertEqual((result[0x010F],result[0x0112]),('Nikon',1))
+            self.assertEqual(result.get_ifd(0x8769).get(0x8827),400)
+            self.assertNotIn(0x927C,result.get_ifd(0x8769))
+
+    def test_raw_gain_follows_the_camera_jpeg_so_night_stays_dark(self):
+        import raw
+        scene=np.full((64,64,3),.1,np.float32)
+        night=raw.camera_gain(scene,.12);day=raw.camera_gain(scene,.5)
+        self.assertLess(night,day)
+        self.assertAlmostEqual(float(np.median(raw._tone(scene*night))),.12,places=2)
+        self.assertAlmostEqual(float(np.median(raw._tone(scene*day))),.5,places=2)
+
+    def test_raw_falls_back_to_the_system_decoder(self):
+        import raw,rawpy
+        with TemporaryDirectory() as folder:
+            source=Path(folder)/'x.png';Image.new('RGB',(60,40),(200,100,50)).save(source)
+            with patch('rawpy.imread',side_effect=rawpy.LibRawFileUnsupportedError('no')):
+                rgb=raw.load_raw_array(source,long=30)
+            self.assertEqual(rgb.shape,(20,30,3))
+            self.assertAlmostEqual(float(rgb[0,0,0]),200/255,places=1)
+
+    def test_raw_xmp_export_copies_the_raw_untouched_and_writes_settings(self):
+        import xml.etree.ElementTree as tree
+        with TemporaryDirectory() as folder:
+            root=Path(folder);engine,asset,destination=self.export_fixture(root)
+            raw_file=root/'DSC1.ARW';raw_file.write_bytes(b'rawbytes');engine.asset=lambda key:SimpleNamespace(path=raw_file,operations=[])
+            params=self.neutral_params();params.update(exposure=.5,contrast=.4,highlights=-.3,saturation=1.2,crop=[.1,.1,.5,.5],temperature=.2)
+            result=engine.export([dict(id=asset.id,params=params)],destination,dict(format='raw_xmp',subfolder=''))
+            copy=Path(result['files'][0]);self.assertEqual(copy.read_bytes(),b'rawbytes');self.assertEqual(copy.name,'DSC1.ARW')
+            node=tree.parse(copy.with_suffix('.xmp')).getroot()[0][0]
+            crs='{http://ns.adobe.com/camera-raw-settings/1.0/}'
+            self.assertEqual(node.attrib[crs+'Exposure2012'],'+0.50')
+            self.assertEqual(node.attrib[crs+'Highlights2012'],'-30')
+            self.assertEqual(node.attrib[crs+'Saturation'],'20')
+            self.assertEqual(node.attrib[crs+'CropRight'],'0.600000')
+            self.assertEqual(node.attrib[crs+'RawFileName'],'DSC1.ARW')
+            self.assertIn(crs+'ColorGradeGlobalHue',node.attrib)
+
+    def test_raw_xmp_refuses_non_raw_and_edits_it_cannot_carry(self):
+        with TemporaryDirectory() as folder:
+            root=Path(folder);engine,asset,destination=self.export_fixture(root)
+            with self.assertRaises(ValueError):engine.export([dict(id=asset.id,params=self.neutral_params())],destination,dict(format='raw_xmp'))
+            raw_file=root/'DSC1.ARW';raw_file.write_bytes(b'x');engine.asset=lambda key:SimpleNamespace(path=raw_file,operations=[dict(box=[0,0,1,1])])
+            with self.assertRaises(ValueError):engine.export([dict(id=asset.id,params=self.neutral_params())],destination,dict(format='raw_xmp'))
+
     def test_cull_groups_only_chain_neighbours(self):
         import cull
         same=[0]*256;other=[1]*128+[0]*128

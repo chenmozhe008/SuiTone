@@ -83,7 +83,7 @@ extension WorkspaceStore {
         return found
     }
 
-    nonisolated static let autoImportExtensions: Set<String> = ["jpg", "jpeg", "png", "tif", "tiff", "heic", "heif", "dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2"]
+    nonisolated static let autoImportExtensions: Set<String> = ["jpg", "jpeg", "png", "tif", "tiff", "heic", "heif", "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "raf", "rw2", "rwl", "orf", "pef", "srw", "3fr", "fff", "iiq", "x3f", "erf", "kdc", "dcr", "mrw", "mos", "mef", "raw"]
 
     /// 连续两次大小不变且不为空才算传完；返回可导入的路径，并更新下一轮要比较的大小。
     nonisolated static func readyPaths(current: [String: Int], previous: [String: Int], seen: Set<String>) -> [String] {

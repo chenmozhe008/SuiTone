@@ -1,0 +1,69 @@
+"""写 XMP 旁车文件：RAW 原文件不动，Lightroom、Camera Raw 打开时读取这些设置继续调。
+
+两边算法不同，这里是近似对应，不保证逐像素一致。分区调整、选区、移除杂物和 AI 改图没有对应项，不写入。
+"""
+from math import atan2, degrees, hypot
+from xml.sax.saxutils import quoteattr
+
+TEMPLATE = '''<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="SuiTone">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+{attributes}/>
+ </rdf:RDF>
+</x:xmpmeta>
+'''
+
+
+def _clamp(value, low=-100, high=100):
+    return int(round(max(low, min(high, value))))
+
+
+def _hue(lab_degrees):
+    """Lab 色相角换成 Lightroom 色轮角度的粗略对应：Lab 0° 偏品红红，色轮 0° 是红。"""
+    return int(round((lab_degrees - 30) % 360))
+
+
+def settings(params, file_name=None):
+    p = params
+    # 风格强度按比例作用在效果项上。
+    strength = float(p.get('effect_strength', 1.))
+    values = {
+        'crs:Version': '15.4', 'crs:ProcessVersion': '11.0', 'crs:HasSettings': 'True',
+        'crs:WhiteBalance': 'As Shot',
+        # light 只推中间调，按 16 级 L* ≈ 0.8 档近似并入曝光。
+        'crs:Exposure2012': f"{max(-5, min(5, float(p.get('exposure', 0)) + float(p.get('light', 0)) * .8)):+.2f}",
+        'crs:Contrast2012': _clamp(float(p.get('contrast', 0)) * 50),
+        'crs:Highlights2012': _clamp(float(p.get('highlights', 0)) * 100),
+        'crs:Shadows2012': _clamp(float(p.get('shadows', 0)) * 100),
+        'crs:Whites2012': _clamp(float(p.get('whites', 0)) * 100),
+        'crs:Blacks2012': _clamp(float(p.get('blacks', 0)) * 100),
+        'crs:Saturation': _clamp((float(p.get('saturation', 1)) - 1) * 100),
+        'crs:Vibrance': _clamp(float(p.get('vibrance', 0)) * 100),
+        'crs:Texture': _clamp(float(p.get('texture', 0)) * 100),
+        'crs:Dehaze': _clamp(float(p.get('dehaze_amt', 0)) * 100),
+    }
+    # RAW 的绝对色温取决于相机，这里没法算，冷暖用颜色分级的全局色调表达：色温在黄蓝轴，色调在品红绿轴。
+    warm, magenta = float(p.get('temperature', 0)), float(p.get('tint', 0))
+    amount = hypot(warm, magenta)
+    if amount > .005:
+        values['crs:ColorGradeGlobalHue'] = int(round(degrees(atan2(warm, magenta)) % 360))
+        values['crs:ColorGradeGlobalSat'] = _clamp(amount * 18, 0, 100)
+    for ours, theirs in (('shadow', 'Shadow'), ('highlight', 'Highlight')):
+        chroma = float(p.get(ours + '_chroma', 0)) * strength
+        if chroma > 0:
+            values[f'crs:ColorGrade{theirs}Hue'] = _hue(float(p.get(ours + '_hue', 0)))
+            values[f'crs:ColorGrade{theirs}Sat'] = _clamp(chroma * 3, 0, 100)
+    crop, angle = p.get('crop'), float(p.get('angle') or 0)
+    if crop or angle:
+        x, y, w, h = crop or (0, 0, 1, 1)
+        values.update({'crs:HasCrop': 'True', 'crs:CropLeft': f'{x:.6f}', 'crs:CropTop': f'{y:.6f}',
+                       'crs:CropRight': f'{x + w:.6f}', 'crs:CropBottom': f'{y + h:.6f}', 'crs:CropAngle': f'{angle:.2f}',
+                       'crs:CropConstrainToWarp': 0})
+    if file_name:
+        values['crs:RawFileName'] = file_name
+    return values
+
+
+def sidecar(params, file_name=None):
+    lines = '\n'.join(f'   {key}={quoteattr(str(value))}' for key, value in settings(params, file_name).items())
+    return TEMPLATE.format(attributes=lines)

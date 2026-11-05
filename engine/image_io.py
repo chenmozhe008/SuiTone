@@ -5,7 +5,8 @@ import subprocess
 import tempfile
 from PIL import Image, ImageCms, ImageOps
 
-RAW_EXTENSIONS = {'.dng', '.cr2', '.cr3', '.nef', '.arw', '.raf', '.rw2', '.orf', '.pef'}
+RAW_EXTENSIONS = {'.dng', '.cr2', '.cr3', '.crw', '.nef', '.nrw', '.arw', '.srf', '.sr2', '.raf', '.rw2', '.rwl', '.orf', '.pef',
+                  '.srw', '.3fr', '.fff', '.iiq', '.x3f', '.erf', '.kdc', '.dcr', '.mrw', '.mos', '.mef', '.raw'}
 EXTENSIONS = RAW_EXTENSIONS | {'.jpg', '.jpeg', '.png', '.heic', '.heif', '.tif', '.tiff'}
 SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB')).tobytes()
 

@@ -15,7 +15,13 @@ def meta(path):
                 f=g('kMDItemFocalLength35mm'),fn=g('kMDItemFNumber'),t=g('kMDItemExposureTimeSeconds'),iso=g('kMDItemISOSpeed'),date=g('kMDItemContentCreationDate'))
     result={k:None if v in (None,'(null)','null') else v.strip() for k,v in result.items()}
     try:
-        with Image.open(path) as image:
+        from image_io import RAW_EXTENSIONS
+        source=path
+        if os.path.splitext(path)[1].lower() in RAW_EXTENSIONS:
+            from io import BytesIO
+            from raw import embedded_jpeg
+            source=BytesIO(embedded_jpeg(path) or b'')
+        with Image.open(source) as image:
             exif=image.getexif(); camera=exif.get(272)
             try: detail=exif.get_ifd(34665)
             except (KeyError,TypeError): detail={}
