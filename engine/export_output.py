@@ -1,14 +1,17 @@
 """导出输出：文件命名、长边缩放、输出锐化、水印。颜色在这之前已经定稿，这里只管出片。"""
+from io import BytesIO
 import re
 from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+from image_io import SRGB
 
 MAX_LONG_EDGE = 20000
 SHARPEN = dict(none=0., screen=.35, print=.7)
 POSITIONS = ('top_left', 'top_right', 'bottom_left', 'bottom_right', 'center')
 CONFLICTS = ('rename', 'skip')
+MIN_FILE_KB, LOWEST_QUALITY, SMALLEST_EDGE = 50, 40, 640
 FONTS = ('/System/Library/Fonts/PingFang.ttc', '/System/Library/Fonts/STHeiti Medium.ttc')
 
 
@@ -39,6 +42,9 @@ def parse(options):
         if not _safe_name(rename.get('text', '')):
             raise ValueError('请填写文件名')
         rename = dict(text=_safe_name(rename['text']), start=start)
+    max_kb = options.get('max_file_kb')
+    if max_kb is not None and (not isinstance(max_kb, int) or isinstance(max_kb, bool) or not MIN_FILE_KB <= max_kb <= 200000):
+        raise ValueError(f'文件大小上限应不小于 {MIN_FILE_KB} KB')
     subfolder = options.get('subfolder')
     if subfolder is not None:
         subfolder = _safe_name(subfolder)
@@ -58,7 +64,7 @@ def parse(options):
                 raise ValueError('找不到水印图片')
             watermark = dict(text=text, logo=logo, position=position, opacity=float(opacity), size=float(size))
     return dict(quality=quality, long_edge=long_edge, sharpen=sharpen, on_conflict=conflict, rename=rename,
-                subfolder=subfolder, watermark=watermark, metadata=options.get('metadata', True) is not False)
+                subfolder=subfolder, max_kb=max_kb, watermark=watermark, metadata=options.get('metadata', True) is not False)
 
 
 def stem(settings, source_stem, index):
@@ -87,6 +93,36 @@ def shrink_source(image, pixels, params, long_edge):
     if pixels is not None:
         pixels = cv2.resize(pixels, size, interpolation=cv2.INTER_AREA)
     return image.resize(size, Image.Resampling.LANCZOS), pixels
+
+
+def _jpeg(image, quality, exif):
+    buffer = BytesIO()
+    # 4:4:4 只在高品质时划算；压文件大小时色度抽样省得最多，肉眼也看不出。
+    image.save(buffer, format='JPEG', quality=quality, subsampling=0 if quality >= 85 else 2, optimize=True,
+               icc_profile=SRGB, **({'exif': exif} if exif else {}))
+    return buffer.getvalue()
+
+
+def limited_jpeg(image, limit_kb, quality, exif=None):
+    """压到上限以内：先降品质，品质到底还超就缩小尺寸。返回 (字节, 实际品质, 实际尺寸)。"""
+    limit = limit_kb * 1024
+    while True:
+        data = _jpeg(image, quality, exif)
+        if len(data) <= limit:
+            return data, quality, image.size
+        low, high, best = LOWEST_QUALITY, quality - 1, None
+        while low <= high:
+            middle = (low + high) // 2
+            data = _jpeg(image, middle, exif)
+            if len(data) <= limit:
+                best, low = (data, middle), middle + 1
+            else:
+                high = middle - 1
+        if best:
+            return best[0], best[1], image.size
+        if max(image.size) <= SMALLEST_EDGE:
+            raise ValueError(f'压到最小也超过 {limit_kb} KB，请放宽上限')
+        image = image.resize((max(1, round(image.width * .8)), max(1, round(image.height * .8))), Image.Resampling.LANCZOS)
 
 
 def fit_layer(image, size):

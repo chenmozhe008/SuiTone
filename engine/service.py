@@ -793,6 +793,8 @@ class Engine:
             # 下层是修图前后的每一步，都和成片对齐；最上面是调色后的成片（含水印和信息条时也在这层）。
             layers=[(name,np.asarray(export_output.fit_layer(geometry_module.apply(stage,p),rendered.size))) for name,stage in stages]
             psd.write(path,layers+[('调色结果',np.asarray(rendered.convert('RGB')))])
+        elif settings['max_kb'] and output_format=='jpeg':
+            with path.open('xb') as handle:handle.write(export_output.limited_jpeg(rendered,settings['max_kb'],settings['quality'],exif)[0])
         else:save_new(rendered,path,quality=settings['quality'],exif=exif)
         if options.get('lut'):
             from lut import base_lut,write_cube

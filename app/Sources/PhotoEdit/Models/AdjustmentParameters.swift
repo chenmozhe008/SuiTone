@@ -340,8 +340,10 @@ struct ExportOptions: Codable, Equatable, Sendable {
     var subfolder: String?
     var watermark: ExportWatermark?
     var metadata = true
+    /// JPEG 文件大小上限（KB）。先降品质，还超就缩小尺寸。
+    var maxFileKb: Int?
 
-    enum CodingKeys: String, CodingKey { case format, infoBar, place, lut, denoise, scale, quality, longEdge, sharpen, onConflict, rename, subfolder, watermark, metadata }
+    enum CodingKeys: String, CodingKey { case format, infoBar, place, lut, denoise, scale, quality, longEdge, sharpen, onConflict, rename, subfolder, watermark, metadata, maxFileKb }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(format, forKey: .format)
@@ -356,6 +358,7 @@ struct ExportOptions: Codable, Equatable, Sendable {
         try c.encodeIfPresent(subfolder, forKey: .subfolder)
         try c.encodeIfPresent(watermark, forKey: .watermark)
         try c.encode(metadata, forKey: .metadata)
+        try c.encodeIfPresent(maxFileKb, forKey: .maxFileKb)
     }
 
     init() {}
@@ -376,6 +379,7 @@ struct ExportOptions: Codable, Equatable, Sendable {
         subfolder = try c.decodeIfPresent(String.self, forKey: .subfolder)
         watermark = try c.decodeIfPresent(ExportWatermark.self, forKey: .watermark)
         metadata = try c.decodeIfPresent(Bool.self, forKey: .metadata) ?? true
+        maxFileKb = try c.decodeIfPresent(Int.self, forKey: .maxFileKb)
     }
 }
 

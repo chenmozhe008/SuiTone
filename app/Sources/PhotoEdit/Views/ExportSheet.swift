@@ -157,7 +157,7 @@ struct ExportSheet: View {
     }
 
     private var fileSettings: some View {
-        section("file", "文件设置", summary: isJPEG ? "JPEG，品质 \(store.exportOptions.quality)" : store.exportOptions.format == "psd" ? "PSD 分层" : "PNG") {
+        section("file", "文件设置", summary: isJPEG ? (store.exportOptions.maxFileKb.map { "JPEG，\($0) KB 以内" } ?? "JPEG，品质 \(store.exportOptions.quality)") : store.exportOptions.format == "psd" ? "PSD 分层" : "PNG") {
             row("格式") {
                 Picker("格式", selection: Binding(get: { store.exportOptions.format ?? "jpeg" }, set: { store.exportOptions.format = $0 })) {
                     Text("JPEG").tag("jpeg")
@@ -172,6 +172,14 @@ struct ExportSheet: View {
                 row("品质") {
                     Slider(value: Binding(get: { Double(store.exportOptions.quality) }, set: { store.exportOptions.quality = Int($0) }), in: 40...100, step: 1).frame(width: 200)
                     Text("\(store.exportOptions.quality)").monospacedDigit().frame(width: 32, alignment: .trailing)
+                }
+                row("文件大小") {
+                    Toggle("限制为", isOn: Binding(get: { store.exportOptions.maxFileKb != nil }, set: { store.exportOptions.maxFileKb = $0 ? 1024 : nil })).toggleStyle(.checkbox)
+                    if store.exportOptions.maxFileKb != nil {
+                        TextField("上限", value: Binding(get: { store.exportOptions.maxFileKb ?? 1024 }, set: { store.exportOptions.maxFileKb = min(max($0, 50), 200000) }), format: .number.grouping(.never))
+                            .textFieldStyle(.roundedBorder).frame(width: 80)
+                        Text("KB 以内").foregroundStyle(.secondary)
+                    }
                 }
             }
             row("色彩空间") { Text("sRGB").foregroundStyle(.secondary) }
