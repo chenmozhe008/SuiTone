@@ -211,6 +211,12 @@ final class WorkspaceStore {
     var exportOptions = ExportOptions()
     var showExportOptions = false
     var showSyncOptions = false
+    var showCull = false
+    var showShortcuts = false
+    var cullMetrics: [String: CullMetrics] = [:]
+    var cullGroups: [String: Int] = [:]
+    var cullProgress = 0
+    var cullFailed: Set<String> = []
     var showAutoImport = false
     var importStyle = WorkspaceStore.savedImportStyle()
     var autoImport = WorkspaceStore.savedAutoImport()
@@ -457,6 +463,8 @@ final class WorkspaceStore {
             for index in ((options["markExcluded"] as? String) ?? "").split(separator: ",").compactMap({ Int($0) }) where photos.indices.contains(index) { photos[index].excluded = true }
             if options["gridOnLaunch"] != nil { grid = true }
             if options["openSheet"] as? String == "sync" { showSyncOptions = true }
+            if options["openSheet"] as? String == "cull" { showCull = true }
+            if options["openSheet"] as? String == "shortcuts" { showShortcuts = true }
             if options["openSheet"] as? String == "autoimport" { showAutoImport = true }
             if options["openSheet"] as? String == "export" { showExportOptions = true }
             if let tab = options["openTab"] as? String { inspectorTab = tab }

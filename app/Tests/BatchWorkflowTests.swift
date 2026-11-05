@@ -154,4 +154,58 @@ import Testing
         let found = WorkspaceStore.folderPhotos(folder.path)
         #expect(found.count == 1 && found.values.first == 2 && found.keys.first?.hasSuffix("a.JPG") == true)
     }
+
+    private func metrics(focus: Double = 500, blink: [Double] = [], highlight: Double = 0.01, faceFocus: Double? = nil) -> CullMetrics {
+        CullMetrics(focus: focus, faces: blink.map { CullFace(box: [0, 0, 1, 1], blink: $0, focus: faceFocus, crop: nil) }, eyesChecked: true,
+                    highlight: highlight, shadow: 0, median: 120, time: nil, bits: [])
+    }
+
+    @Test func oneClosedFaceInAGroupPhotoRejectsIt() {
+        let result = CullDecider.decide(ids: ["a", "b"], metrics: ["a": metrics(blink: [0.05, 0.6]), "b": metrics(blink: [0.05, 0.05])], groups: [:], criteria: CullCriteria())
+        #expect(result["a"]?.pick == false && result["a"]?.reasons == [.closedEyes] && result["a"]?.closedFaces.count == 1)
+        #expect(result["b"]?.pick == true)
+    }
+
+    @Test func sensitivityMovesTheBlinkLine() {
+        var strict = CullCriteria(); strict.eyeSensitivity = 1
+        var loose = CullCriteria(); loose.eyeSensitivity = 0
+        let item = ["a": metrics(blink: [0.35])]
+        #expect(CullDecider.decide(ids: ["a"], metrics: item, groups: [:], criteria: strict)["a"]?.pick == false)
+        #expect(CullDecider.decide(ids: ["a"], metrics: item, groups: [:], criteria: loose)["a"]?.pick == true)
+    }
+
+    @Test func blurIsJudgedAgainstTheBatch() {
+        let items = ["a": metrics(focus: 900), "b": metrics(focus: 800), "c": metrics(focus: 700), "d": metrics(focus: 40)]
+        let result = CullDecider.decide(ids: ["a", "b", "c", "d"], metrics: items, groups: [:], criteria: CullCriteria())
+        #expect(result["d"]?.reasons == [.blurry])
+        #expect(result["a"]?.pick == true && result["c"]?.pick == true)
+    }
+
+    @Test func burstKeepsOnlyTheBestAndNeverPicksAFlaggedOne() {
+        let items = ["a": metrics(focus: 300, blink: [0.05], faceFocus: 100), "b": metrics(focus: 900, blink: [0.05], faceFocus: 400), "c": metrics(focus: 950, blink: [0.7], faceFocus: 500)]
+        let result = CullDecider.decide(ids: ["a", "b", "c"], metrics: items, groups: ["a": 0, "b": 0, "c": 0], criteria: CullCriteria())
+        #expect(result["b"]?.pick == true)
+        #expect(result["a"]?.reasons == [.notBest])
+        #expect(result["c"]?.reasons == [.closedEyes])
+    }
+
+    @Test func aBurstWithOnlyBadShotsDoesNotForceAWinner() {
+        let items = ["a": metrics(blink: [0.7]), "b": metrics(blink: [0.8])]
+        let result = CullDecider.decide(ids: ["a", "b"], metrics: items, groups: ["a": 0, "b": 0], criteria: CullCriteria())
+        #expect(result["a"]?.pick == false && result["b"]?.pick == false)
+    }
+
+    @Test func applyingLeavesManualMarksAlone() {
+        let s = store(["a", "b", "c"])
+        s.photos[0].starred = true
+        s.applyCull(["a": false, "b": false, "c": true])
+        #expect(s.photos[0].starred && !s.photos[0].excluded)
+        #expect(s.photos[1].excluded && s.photos[2].starred)
+    }
+
+    @Test func capsLockAdvancesAfterMarking() {
+        let s = store(["a", "b"])
+        s.mark(picked: true, excluded: false, advance: true)
+        #expect(s.currentID == "b" && s.photos[0].starred)
+    }
 }

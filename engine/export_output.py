@@ -79,7 +79,7 @@ def shrink_source(image, pixels, params, long_edge):
     if not long_edge or params.get('angle') or int(params.get('rotation') or 0) % 360:
         return image, pixels
     crop = params.get('crop') or (0, 0, 1, 1)
-    kept = max(image.width * abs(crop[2] - crop[0]), image.height * abs(crop[3] - crop[1]))
+    kept = max(image.width * crop[2], image.height * crop[3])  # crop 是 [左, 上, 宽, 高]
     scale = long_edge / max(kept, 1)
     if scale >= .9:
         return image, pixels
@@ -139,3 +139,22 @@ def watermark(image, settings):
     result = image.copy()
     result.paste(mark.convert('RGB'), (x, y), alpha)
     return result
+
+
+def smart_crop(size, ratio, faces):
+    """取这个比例下最大的框，水平和垂直都尽量让人脸在画面里；没有人脸就居中。返回 0–1 的 [左, 上, 宽, 高]。"""
+    width, height = size
+    if ratio <= 0:
+        raise ValueError('裁切比例无效')
+    crop_w, crop_h = (height * ratio, height) if width / height > ratio else (width, width / ratio)
+    x, y = (width - crop_w) / 2, (height - crop_h) / 2
+    if faces:
+        left = min(f['box'][0] for f in faces) * width
+        right = max(f['box'][2] for f in faces) * width
+        top = min(f['box'][1] for f in faces) * height
+        bottom = max(f['box'][3] for f in faces) * height
+        x = (left + right) / 2 - crop_w / 2
+        # 竖向按三分法把脸放在上部，头顶留空比下巴多会显得飘。
+        y = (top + bottom) / 2 - crop_h * .38
+        x, y = min(max(x, 0), width - crop_w), min(max(y, 0), height - crop_h)
+    return [x / width, y / height, crop_w / width, crop_h / height]

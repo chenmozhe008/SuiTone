@@ -151,18 +151,22 @@ struct ExportSheet: View {
     }
 
     private var sampleName: String {
-        let suffix = isJPEG ? ".jpg" : ".png"
+        let suffix = isJPEG ? ".jpg" : store.exportOptions.format == "psd" ? ".psd" : ".png"
         if let rename = store.exportOptions.rename { return "\(rename.text)-\(String(format: "%04d", rename.start))\(suffix)" }
         return ((store.targets.first?.imported.name ?? "") as NSString).deletingPathExtension + suffix
     }
 
     private var fileSettings: some View {
-        section("file", "文件设置", summary: isJPEG ? "JPEG，品质 \(store.exportOptions.quality)" : "PNG") {
+        section("file", "文件设置", summary: isJPEG ? "JPEG，品质 \(store.exportOptions.quality)" : store.exportOptions.format == "psd" ? "PSD 分层" : "PNG") {
             row("格式") {
                 Picker("格式", selection: Binding(get: { store.exportOptions.format ?? "jpeg" }, set: { store.exportOptions.format = $0 })) {
                     Text("JPEG").tag("jpeg")
                     Text("PNG").tag("png")
+                    Text("PSD（分层）").tag("psd")
                 }.labelsHidden().fixedSize()
+            }
+            if store.exportOptions.format == "psd" {
+                row("图层") { Text("原图和调色结果各一层，可在 Photoshop 继续编辑").foregroundStyle(.secondary) }
             }
             if isJPEG {
                 row("品质") {

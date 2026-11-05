@@ -108,13 +108,15 @@ extension WorkspaceStore {
         return selectedIDs.count > 1 && selectedIDs.contains(currentID) ? selectedIDs : [currentID]
     }
 
-    func mark(picked: Bool, excluded: Bool) {
+    /// advance：Lightroom 的 Caps Lock 习惯，标完自动跳下一张。多选时不跳。
+    func mark(picked: Bool, excluded: Bool, advance: Bool = false) {
         let ids = markedIDs, index = photos.firstIndex { $0.id == currentID } ?? 0
         for i in photos.indices where ids.contains(photos[i].id) {
             photos[i].starred = picked; photos[i].excluded = excluded
         }
         syncAlbum()
         keepCurrentVisible(near: index)
+        if advance, ids.count == 1, currentID == ids.first { stepPhoto(1) }
     }
 
     /// 筛选把当前照片筛掉时，跳到它后面最近的一张，快速筛片时不用再按方向键。

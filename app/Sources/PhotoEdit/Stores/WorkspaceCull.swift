@@ -1,0 +1,178 @@
+import Foundation
+
+/// 引擎量出来的一张照片。判定放在界面这边，用户拖滑块时不用重新分析。
+struct CullFace: Decodable, Equatable {
+    var box: [Double]
+    var blink: Double
+    var focus: Double?
+    var crop: String?
+}
+
+struct CullMetrics: Decodable, Equatable {
+    var focus: Double
+    var faces: [CullFace]
+    var eyesChecked: Bool
+    var highlight: Double
+    var shadow: Double
+    var median: Double
+    var time: Double?
+    var bits: [Int]
+}
+
+enum CullReason: String, Hashable {
+    case closedEyes = "闭眼", blurry = "虚焦", overexposed = "过曝", underexposed = "欠曝", notBest = "连拍里还有更好的"
+}
+
+struct CullVerdict: Equatable {
+    var pick: Bool
+    var reasons: [CullReason]
+    var closedFaces: [CullFace]
+}
+
+/// 用户定的标准。灵敏度 0–1，越大越容易判为有问题。
+struct CullCriteria: Equatable {
+    var closedEyes = true
+    var eyeSensitivity = 0.5
+    var blurry = true
+    var blurSensitivity = 0.5
+    var exposure = true
+    var burst = true
+
+    /// 灵敏度 0.5 时闭眼线是 0.42：实测闭眼 0.44–0.68，睁眼不超过 0.28。
+    var blinkLine: Double { 0.57 - 0.3 * eyeSensitivity }
+    /// 清晰度低于这批中位数的这个比例算虚焦；同一批照片互相比，不用绝对值。
+    var focusShare: Double { 0.04 + 0.32 * blurSensitivity }
+}
+
+enum CullDecider {
+    /// 一张照片的问题。人脸清晰度优先：背景清楚而脸糊了，也算虚焦。
+    static func reasons(_ metrics: CullMetrics, criteria: CullCriteria, medianFocus: Double) -> (reasons: [CullReason], closed: [CullFace]) {
+        var reasons: [CullReason] = []
+        let closed = criteria.closedEyes ? metrics.faces.filter { $0.blink >= criteria.blinkLine } : []
+        if !closed.isEmpty { reasons.append(.closedEyes) }
+        if criteria.blurry, metrics.focus < 12 || (medianFocus > 0 && metrics.focus < medianFocus * criteria.focusShare) {
+            reasons.append(.blurry)
+        }
+        if criteria.exposure {
+            if metrics.highlight > 0.35 { reasons.append(.overexposed) }
+            if metrics.shadow > 0.6 || metrics.median < 12 { reasons.append(.underexposed) }
+        }
+        return (reasons, closed)
+    }
+
+    /// 连拍里挑最好的：睁眼的人多优先，其次清晰度。
+    static func score(_ metrics: CullMetrics, criteria: CullCriteria) -> Double {
+        let open = metrics.faces.filter { $0.blink < criteria.blinkLine }.count
+        let closed = metrics.faces.count - open
+        let sharp = metrics.faces.compactMap(\.focus).min() ?? metrics.focus
+        return Double(open - closed * 3) * 4 + log(max(sharp, 1))
+    }
+
+    static func decide(ids: [String], metrics: [String: CullMetrics], groups: [String: Int], criteria: CullCriteria) -> [String: CullVerdict] {
+        let measured = ids.compactMap { metrics[$0]?.focus }.sorted()
+        let median = measured.isEmpty ? 0 : measured[measured.count / 2]
+        var verdicts: [String: CullVerdict] = [:]
+        for id in ids {
+            guard let item = metrics[id] else { continue }
+            let found = reasons(item, criteria: criteria, medianFocus: median)
+            verdicts[id] = CullVerdict(pick: found.reasons.isEmpty, reasons: found.reasons, closedFaces: found.closed)
+        }
+        guard criteria.burst else { return verdicts }
+        for group in Set(groups.values) {
+            let members = ids.filter { groups[$0] == group && metrics[$0] != nil }
+            guard members.count > 1 else { continue }
+            let best = members.filter { verdicts[$0]?.pick == true }.max {
+                score(metrics[$0]!, criteria: criteria) < score(metrics[$1]!, criteria: criteria)
+            }
+            // 一组全有问题时不替用户硬选一张：都留在拒绝里，让人看。
+            for id in members where id != best && verdicts[id]?.pick == true {
+                verdicts[id]?.pick = false
+                verdicts[id]?.reasons.append(.notBest)
+            }
+        }
+        return verdicts
+    }
+}
+
+extension WorkspaceStore {
+    /// 没量过的照片逐张量，已有结果的不重复。可以中途关掉窗口。
+    func analyzeForCulling() async {
+        let items = photos
+        cullProgress = items.filter { cullMetrics[$0.assetID] != nil }.count
+        for photo in items where cullMetrics[photo.assetID] == nil {
+            if Task.isCancelled { return }
+            do {
+                let result: CullMetrics = try await engine.request("cull-analyze", body: ["id": photo.assetID])
+                cullMetrics[photo.assetID] = result
+            } catch { cullFailed.insert(photo.id) }
+            cullProgress += 1
+        }
+        await refreshCullGroups()
+    }
+
+    private func refreshCullGroups() async {
+        struct Response: Decodable { var groups: [Int?] }
+        struct Item: Encodable { var bits: [Int]; var time: Double? }
+        let measured = photos.compactMap { photo in cullMetrics[photo.assetID].map { (photo.id, $0) } }
+        guard measured.count > 1 else { return }
+        do {
+            let items = try measured.map { try EngineClient.object(Item(bits: $0.1.bits, time: $0.1.time)) }
+            let response: Response = try await engine.request("cull-groups", body: ["items": items])
+            var groups: [String: Int] = [:]
+            for (entry, group) in zip(measured, response.groups) { if let group { groups[entry.0] = group } }
+            cullGroups = groups
+        } catch { self.error = error.localizedDescription }
+    }
+
+    /// 用户确认后才写标记；手动标过的照片不动，什么都不删除。
+    func applyCull(_ decisions: [String: Bool]) {
+        for i in photos.indices where !photos[i].starred && !photos[i].excluded {
+            guard let pick = decisions[photos[i].id] else { continue }
+            photos[i].starred = pick; photos[i].excluded = !pick
+        }
+        syncAlbum()
+        let picked = decisions.values.filter { $0 }.count
+        status = "已标记：留用 \(picked) 张，排除 \(decisions.count - picked) 张"
+    }
+
+    // MARK: 批量比例裁切
+
+    /// 每张取这个比例下最大的框，有人脸时把人脸框进去。有旋转或拉直的照片跳过，留给用户手调。
+    func applySmartCrop(ratio: Double) {
+        finishEditing()
+        let items = targets.filter { Int($0.parameters.rotation) % 360 == 0 && abs($0.parameters.angle) < 0.01 }
+        let skipped = targets.count - items.count
+        guard !items.isEmpty, !controlsBlocked else { return }
+        batchWorking = true; status = "正在批量裁切"
+        batchTask = Task {
+            defer { batchWorking = false; batchTask = nil }
+            struct Item: Decodable { var id: String; var crop: [Double] }
+            struct Response: Decodable { var results: [Item] }
+            do {
+                let response: Response = try await engine.request("smart-crops", body: ["items": items.map(\.assetID), "ratio": ratio])
+                let before = capture(items), ids = Set(items.map(\.id))
+                for result in response.results {
+                    for i in photos.indices where ids.contains(photos[i].id) && photos[i].assetID == result.id {
+                        photos[i].parameters.crop = result.crop
+                        photos[i].previewPath = nil
+                    }
+                }
+                cropDraft = nil; cropEditing = false; cropAspect = "free"
+                recordChange("批量裁切", before: before)
+                status = "已裁切 \(items.count) 张" + (skipped > 0 ? "，\(skipped) 张有旋转或拉直，已跳过" : "")
+                schedulePreview(); refreshGrid()
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    // MARK: 在 Photoshop 中编辑
+
+    func editInPhotoshop() {
+        guard let photo = current, !controlsBlocked else { return }
+        var options = ExportOptions(); options.format = "psd"; options.subfolder = "Photoshop"
+        Task {
+            guard let path = await performExport(items: [photo], options: options).first else { return }
+            openInPhotoshop(path)
+        }
+    }
+}

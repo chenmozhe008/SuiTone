@@ -366,6 +366,13 @@ struct CropPanel: View {
                             }.buttonStyle(.plain)
                         }
                     }
+                    if store.targets.count > 1 {
+                        let ratio = aspects.first { $0.0 == store.cropAspect }?.2
+                        Button { if let ratio { store.applySmartCrop(ratio: ratio) } } label: {
+                            Text("裁切所选 \(store.targets.count) 张").frame(maxWidth: .infinity)
+                        }.disabled(ratio == nil || store.controlsBlocked)
+                            .help("每张取这个比例下最大的框，有人脸时把人脸框进去")
+                    }
                     Text("拖动四角或四边调整范围；也可在照片上拖出新框。")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }

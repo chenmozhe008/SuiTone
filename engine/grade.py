@@ -24,7 +24,7 @@ MD=str(ASSETS/'segformer')
 _M=np.array([[0.4124,0.3576,0.1805],[0.2126,0.7152,0.0722],[0.0193,0.1192,0.9505]]); _Mi=np.linalg.inv(_M); _WP=np.array([0.95047,1.0,1.08883])
 def _pow(c,p):
     # cv2.pow 比 numpy 快约 7 倍；浮点误差 3e-7，远小于 8 位输出的一级（4e-3）。
-    return cv2.pow(np.asarray(c,np.float32),p).astype(np.float64)
+    return cv2.pow(np.asarray(c,np.float32),p)
 def _lin(c): return np.where(c<=0.04045,c/12.92,_pow(np.maximum(c+0.055,0)/1.055,2.4))
 def _gam(c): c=np.clip(c,0,1); return np.where(c<=0.0031308,c*12.92,1.055*_pow(c,1/2.4)-0.055)
 def _expose(a,ev,highlights):
@@ -37,11 +37,11 @@ def _expose(a,ev,highlights):
         linear=linear*np.where(peak>knee,shoulder/np.maximum(peak,1e-12),1.)
     return _gam(linear)
 def rgb2lab(a):
-    x=_lin(a)@_M.T/_WP; f=np.where(x>0.008856,np.cbrt(x),7.787*x+16/116)
+    x=_lin(a)@_M.T.astype(a.dtype)/_WP.astype(a.dtype); f=np.where(x>0.008856,np.cbrt(x),7.787*x+16/116)
     return np.stack([116*f[...,1]-16,500*(f[...,0]-f[...,1]),200*(f[...,1]-f[...,2])],-1)
 def lab2rgb(l):
     fy=(l[...,0]+16)/116; fx=fy+l[...,1]/500; fz=fy-l[...,2]/200; f=np.stack([fx,fy,fz],-1); cube=f*f*f
-    return _gam(np.where(cube>0.008856,cube,(f-16/116)/7.787)*_WP@_Mi.T)
+    return _gam(np.where(cube>0.008856,cube,(f-16/116)/7.787)*_WP.astype(l.dtype)@_Mi.T.astype(l.dtype))
 def ss(x,a,b): t=np.clip((x-a)/(b-a),0,1); return t*t*(3-2*t)
 def _protect_contrast_highlights(original, adjusted):
     """平滑压缩对比增强造成的亮部增量，避免把原有细节推成一片白。"""

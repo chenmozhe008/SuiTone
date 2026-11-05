@@ -95,7 +95,8 @@ extension WorkspaceStore {
         Task { await performExport(items: items, options: exportOptions) }
     }
 
-    func performExport(items: [PhotoRecord], options: ExportOptions) async {
+    @discardableResult
+    func performExport(items: [PhotoRecord], options: ExportOptions) async -> [String] {
         let destination = URL(fileURLWithPath: exportFolder)
         busy = true; status = "正在导出…"
         defer { busy = false }
@@ -118,7 +119,19 @@ extension WorkspaceStore {
             if let failed = result.failed, !failed.isEmpty {
                 self.error = "有 \(failed.count) 张没有导出成功：" + failed.prefix(3).map(\.name).joined(separator: "、")
             }
-        } catch { self.error = error.localizedDescription }
+            return result.files
+        } catch { self.error = error.localizedDescription; return [] }
+    }
+
+    func openInPhotoshop(_ path: String) {
+        let url = URL(fileURLWithPath: path)
+        let photoshop = ["com.adobe.Photoshop", "com.adobe.Photoshop.Beta"].compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
+        if let photoshop {
+            NSWorkspace.shared.open([url], withApplicationAt: photoshop, configuration: NSWorkspace.OpenConfiguration())
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+            status = "没有找到 Photoshop，已在访达中显示 PSD"
+        }
     }
 
     nonisolated static func exportSummary(_ result: ExportResponse) -> String {

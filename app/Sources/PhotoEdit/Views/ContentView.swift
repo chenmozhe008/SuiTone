@@ -60,6 +60,8 @@ struct ContentView: View {
             Button("好") { store.error = nil }
         } message: { Text(store.error ?? "") }
         .sheet(isPresented: $store.showSyncOptions) { SyncSheet(store: store).preferredColorScheme(.dark) }
+        .sheet(isPresented: $store.showCull) { CullSheet(store: store).preferredColorScheme(.dark) }
+        .sheet(isPresented: $store.showShortcuts) { ShortcutsSheet().preferredColorScheme(.dark) }
         .sheet(isPresented: $store.showAutoImport) { AutoImportSheet(store: store).preferredColorScheme(.dark) }
         .sheet(isPresented: $store.showExportOptions) { ExportSheet(store: store).preferredColorScheme(.dark) }
         .sheet(isPresented: Binding(get: { store.settingsTab != nil }, set: { if !$0 { store.settingsTab = nil } })) {

@@ -49,12 +49,13 @@ struct PhotoEditApp: App {
             }
             CommandGroup(replacing: .newItem) {
                 Button("新建图集…") { store.startFreshWorkspace() }.keyboardShortcut("n")
-                Button("导入照片…") { store.chooseImport() }.keyboardShortcut("o")
+                Button("导入照片…") { store.chooseImport() }.keyboardShortcut("i", modifiers: [.command, .shift])
                 Button("自动导入设置…") { store.showAutoImport = true }
-                Button("添加参考图…") { store.chooseImport(reference: true) }.keyboardShortcut("r", modifiers: [.command,.shift])
+                Button("添加参考图…") { store.chooseImport(reference: true) }.keyboardShortcut("r", modifiers: [.command,.option,.shift])
                 Divider()
                 Button("打开调整记录…") { store.openProject() }.disabled(store.busy)
                 Button("保存调整记录…") { store.saveProject() }.keyboardShortcut("s").disabled(store.photos.isEmpty)
+                Button("在 Photoshop 中编辑") { store.editInPhotoshop() }.keyboardShortcut("e").disabled(store.current == nil || store.controlsBlocked)
                 Button("导出照片…") { store.showExportOptions = true }.keyboardShortcut("e",modifiers:[.command,.shift]).disabled(store.targets.isEmpty || store.controlsBlocked)
             }
             CommandGroup(replacing: .undoRedo) {
@@ -68,14 +69,21 @@ struct PhotoEditApp: App {
             CommandGroup(after: .toolbar) {
                 Button("完成当前操作") { _ = store.escapeCurrent() }.keyboardShortcut(.cancelAction)
             }
+            CommandGroup(replacing: .help) {
+                Button("快捷键") { store.showShortcuts = true }.keyboardShortcut("/")
+            }
             CommandMenu("照片") {
                 Button("显示／隐藏原图") { store.toggleOriginal() }.keyboardShortcut("\\",modifiers:[])
                 Button("保存快照") { store.snapshot() }.keyboardShortcut("k").disabled(store.current == nil)
-                Button("移除杂物") { store.inspectorTab = "repair" }.keyboardShortcut("r").disabled(store.current == nil || store.controlsBlocked)
-                Button("选择全部照片") { store.selectedIDs = Set(store.photos.map(\.id)) }.keyboardShortcut("a")
+                Button("选择全部照片") { store.selectedIDs = Set(store.visiblePhotos.map(\.id)) }.keyboardShortcut("a")
+                Button("取消全选") { if let id = store.currentID { store.selectedIDs = [id] } }.keyboardShortcut("d")
+                Button("筛片建议…") { store.showCull = true }.disabled(store.photos.count < 2 || store.controlsBlocked)
+                Divider()
+                Button("自动调整") { store.autoAdjust("light"); store.autoAdjust("color") }.keyboardShortcut("u").disabled(store.current == nil || store.controlsBlocked)
+                Button("复原原图") { store.resetToOriginal() }.keyboardShortcut("r", modifiers: [.command, .shift]).disabled(store.targets.isEmpty || store.controlsBlocked)
                 Divider()
                 Button("同步设置…") { store.showSyncOptions = true }.keyboardShortcut("s", modifiers: [.command, .shift]).disabled(store.targets.count < 2 || store.controlsBlocked)
-                Button("匹配曝光") { store.matchExposure() }.disabled(store.targets.count < 2 || store.controlsBlocked)
+                Button("匹配曝光") { store.matchExposure() }.keyboardShortcut("m", modifiers: [.command, .option, .shift]).disabled(store.targets.count < 2 || store.controlsBlocked)
                 Button("拷贝设置") { store.copySettings() }.keyboardShortcut("c", modifiers: [.command, .shift]).disabled(store.current == nil || store.controlsBlocked)
                 Button("粘贴设置") { store.pasteSettings() }.keyboardShortcut("v", modifiers: [.command, .shift]).disabled(store.copiedSettings == nil || store.targets.isEmpty || store.controlsBlocked)
                 Divider()
