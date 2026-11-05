@@ -35,7 +35,7 @@ def render_full(image,params,preview,pixels=None,band=384):
         core_bottom=min(height,core_top+band)
         top,bottom=max(0,core_top-margin),min(height,core_bottom+margin)
         tile=image.crop((0,top,width,bottom))
-        rgb=np.asarray(tile,np.float64)/255 if pixels is None else pixels[top:bottom].astype(np.float64)
+        rgb=np.asarray(tile,np.float32)/255 if pixels is None else pixels[top:bottom].astype(np.float32)
         context=SimpleNamespace(image=tile,rgb=rgb,global_fields=True,
                                 level_points=preview.level_points,water_active=active_water,sky_active=active_sky)
         for name in ['water','sky','land','person','skin']:

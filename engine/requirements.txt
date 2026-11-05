@@ -3,3 +3,7 @@ pillow
 onnxruntime
 rawpy
 opencv-python-headless
+matplotlib
+certifi
+flatbuffers
+absl-py

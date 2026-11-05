@@ -15,6 +15,8 @@ struct FilmstripView: View {
                 Text("当前 1 张").foregroundStyle(.secondary)
             }
             Spacer(minLength: 12)
+            Button("筛片建议…") { store.showCull = true }.disabled(store.controlsBlocked || store.photos.count < 2)
+                .help("查闭眼、虚焦和连拍，你确认后再标记")
             PhotoFilterBar(store: store)
         }.font(.callout).padding(.horizontal, 18).padding(.top, 10)
         ScrollViewReader { proxy in

@@ -550,6 +550,49 @@ class EngineTests(unittest.TestCase):
         self.assertLess(float(mask[150,120]),.3)
         self.assertGreater(float(mask[150,200]),.7)
 
+    def test_smart_crop_keeps_the_face_and_the_ratio(self):
+        import export_output
+        crop=export_output.smart_crop((3000,2000),4/5,[dict(box=[.75,.2,.85,.4])])
+        self.assertAlmostEqual(crop[2]*3000/(crop[3]*2000),4/5,places=4)
+        self.assertLessEqual(crop[0],.75);self.assertGreaterEqual(crop[0]+crop[2],.85)
+        self.assertLessEqual(crop[0]+crop[2],1.0001)
+        self.assertEqual(export_output.smart_crop((3000,2000),3/2,[]),[0.,0.,1.,1.])
+        with self.assertRaises(ValueError):export_output.smart_crop((10,10),0,[])
+
+    def test_psd_export_has_two_named_layers_and_a_readable_composite(self):
+        with TemporaryDirectory() as folder:
+            engine,asset,destination=self.export_fixture(Path(folder))
+            params=self.neutral_params();params['saturation']=.2
+            path=engine.export([dict(id=asset.id,params=params)],destination,dict(format='psd',long_edge=300))['files'][0]
+            self.assertTrue(path.endswith('.psd'))
+            data=Path(path).read_bytes()
+            self.assertEqual(data[:4],b'8BPS')
+            self.assertIn('调色结果'.encode('utf-16-be'),data)
+            self.assertIn('原图（未调色）'.encode('utf-16-be'),data)
+            with Image.open(path) as image:self.assertEqual(image.size,(300,200))
+
+    def test_cull_groups_only_chain_neighbours(self):
+        import cull
+        same=[0]*256;other=[1]*128+[0]*128
+        items=[dict(bits=same,time=None),dict(bits=same,time=None),dict(bits=other,time=None),dict(bits=same,time=None),dict(bits=same,time=None)]
+        self.assertEqual(cull.groups(items),[0,0,None,1,1])
+        near=[dict(bits=same,time=100.),dict(bits=[1]*50+[0]*206,time=103.)]
+        far=[dict(bits=same,time=100.),dict(bits=[1]*50+[0]*206,time=500.)]
+        self.assertEqual(cull.groups(near),[0,0])
+        self.assertEqual(cull.groups(far),[None,None])
+
+    def test_cull_analyze_finds_a_blurrier_photo_and_works_without_the_model(self):
+        import cull
+        from unittest.mock import patch
+        from PIL import ImageFilter
+        image=Image.effect_noise((800,600),60).convert('RGB')
+        with patch('cull._landmarker',return_value=None):
+            sharp=cull.analyze(image);soft=cull.analyze(image.filter(ImageFilter.GaussianBlur(6)))
+        self.assertFalse(sharp['eyes_checked'])
+        self.assertEqual(sharp['faces'],[])
+        self.assertLess(soft['focus'],sharp['focus']*.1)
+        self.assertEqual(len(sharp['bits']),256)
+
     def export_fixture(self,root,size=(600,400)):
         image=Image.effect_noise(size,40).convert('RGB')
         source=root/'photo.jpg';image.save(source,exif=Image.Exif())

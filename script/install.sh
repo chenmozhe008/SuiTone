@@ -109,6 +109,8 @@ info "安装依赖（numpy、onnxruntime、opencv 等，首次约几分钟）"
 if ! "${VENV}/bin/python" -m pip install --quiet -r "${SRC}/engine/requirements.txt"; then
   die "依赖安装失败。国内网络可先设置代理：export https_proxy=http://127.0.0.1:7897 后重试。"
 fi
+# mediapipe 默认会带上第二份 OpenCV，和上面的 headless 版冲突，所以单独装、不带依赖。
+"${VENV}/bin/python" -m pip install --quiet --no-deps mediapipe || info "闭眼检测组件安装失败，其他功能不受影响"
 
 # ── 4. 模型 ─────────────────────────────────────────────────
 if [[ "${INSTALL_MODELS}" == "1" ]]; then
@@ -138,6 +140,8 @@ if [[ "${INSTALL_MODELS}" == "1" ]]; then
         "${ASSET_ROOT}/lama/lama_fp32.onnx" 190000000 "去杂物模型（LaMa）"
   fetch "https://huggingface.co/Xenova/swin2SR-classical-sr-x2-64/resolve/main/onnx/model.onnx" \
         "${ASSET_ROOT}/sr/swin2SR-classical-sr-x2-64.onnx" 50000000 "2 倍放大模型"
+  fetch "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task" \
+        "${ASSET_ROOT}/face/face_landmarker.task" 3000000 "人脸与闭眼模型"
   fetch "https://huggingface.co/Xenova/swin2SR-realworld-sr-x4-64-bsrgan-psnr/resolve/main/onnx/model.onnx" \
         "${ASSET_ROOT}/sr/swin2SR-realworld-sr-x4-64-bsrgan-psnr.onnx" 50000000 "4 倍放大模型"
   if [[ ! -f "${ASSET_ROOT}/segformer/model.onnx" ]]; then

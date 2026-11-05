@@ -28,6 +28,8 @@ python3 -m venv ~/.cache/photo-edit/venv
 | `inpaint.py` | 去杂物（LaMa，滑窗按接近原分辨率修补）；选区可为方框、画笔轨迹、套索、点选物体 | `remove(img, classes, box, keep, strokes, radius, polygon, point)` |
 | `match.py` | 参考图分区反推；按参考与照片的差异自动定强度并给说明 | `match()`、`suggested_strength()` |
 | `tuning.py` | AI 只说目标（指标、区域、方向、轻中强），在代理图上二分算参数，量真实结果；高光、暗部、区域外、假边界护栏；复看用的前后差值 | `apply_goals()`、`solve_goal()`、`compare()` |
+| `cull.py` | 筛片指标：眨眼、清晰度、曝光、连拍分组 | `analyze`, `groups` |
+| `psd.py` | 写分层 PSD | `write` |
 | `export_output.py` | 导出输出：命名、缩放、锐化、水印；校验导出选项 | `parse`, `resize`, `sharpen`, `watermark` |
 | `assistant.py`、`api_providers.py` | AI 对话：本机 Codex／Claude Code 或各家 API（OpenAI 兼容层），输出受限的参数操作清单并校验 | `AssistantBridge`、`invoke()`、`list_models()` |
 | `service.py` | App 用的本机 HTTP 服务（随机凭证），含预览缓存、`/region-at` 点选区域 | `serve()` |

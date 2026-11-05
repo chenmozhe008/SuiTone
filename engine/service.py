@@ -662,7 +662,7 @@ class Engine:
     def export(self, items, destination, options):
         if not items: raise ValueError('没有可导出的照片')
         output_format=options.get('format') or 'jpeg'
-        if output_format not in ['jpeg','png']:raise ValueError('导出格式仅支持 JPEG 和 PNG')
+        if output_format not in ['jpeg','png','psd']:raise ValueError('导出格式仅支持 JPEG、PNG 和 PSD')
         import export_output
         settings=export_output.parse(options)
         qualities=[quality_settings(i.get('quality',dict(denoise=options.get('denoise',False),scale=options.get('scale',1)))) for i in items]
@@ -709,6 +709,30 @@ class Engine:
             results.append(dict(id=item['id'],**tuning.match_exposure(source,source_params,context,parameters(item.get('params',{})))))
         return dict(results=results)
 
+    def cull_analyze(self,key):
+        """一张照片的筛片指标。用原文件量，和调色无关。人脸小图放进这次会话的临时目录。"""
+        import cull
+        asset=self.asset(key)
+        with Image.open(asset.image_path) as image:
+            return cull.analyze(image,source=asset.path,crops=self.folder)
+
+    def cull_groups(self,items):
+        import cull
+        return dict(groups=cull.groups(items))
+
+    def smart_crops(self,items,ratio):
+        """批量比例裁切：每张按自己的人脸定位。"""
+        import cull,export_output
+        results=[]
+        for key in items:
+            asset=self.asset(key)
+            with Image.open(asset.image_path) as image:
+                size=image.size
+                rgb=np.asarray(image.convert('RGB'))
+            faces,_=cull._faces(rgb)
+            results.append(dict(id=key,crop=export_output.smart_crop(size,float(ratio),faces),faces=len(faces)))
+        return dict(results=results)
+
     def export_folder(self,folder,count,subfolder):
         # 没指定子文件夹时沿用老规矩：单张直接放，多张新建 SuiTone-时间。
         if subfolder is not None:
@@ -726,7 +750,7 @@ class Engine:
         import export_output
         import geometry as geometry_module
         from render import render_full
-        suffix='.png' if output_format=='png' else '.jpg'
+        suffix=dict(png='.png',psd='.psd').get(output_format,'.jpg')
         stem=export_output.stem(settings,asset.path.stem,index)
         if settings['on_conflict']=='skip' and (batch/(stem+suffix)).exists():return None
         p=parameters(item.get('params',{}))
@@ -738,9 +762,12 @@ class Engine:
             image,pixels=prepare_quality(image,pixels,**quality)
         image,pixels=export_output.shrink_source(image,pixels,p,settings['long_edge'])
         rendered=render_full(image,p,preview,pixels=pixels)
+        base=image if output_format=='psd' else None
         del image,pixels
         rendered=geometry_module.apply(rendered,p)
         rendered=export_output.resize(rendered,settings['long_edge'])
+        if base is not None:
+            base=export_output.resize(geometry_module.apply(base.convert('RGB'),p),settings['long_edge'])
         rendered=export_output.sharpen(rendered,settings['sharpen'])
         if options.get('info_bar'):
             from info_bar import with_bar,meta
@@ -751,7 +778,10 @@ class Engine:
             path=batch/(stem+suffix); n=2
             while path.exists() or path in reserved: path=batch/(stem+'-'+str(n)+suffix); n+=1
             reserved.add(path)
-        save_new(rendered,path,quality=settings['quality'],exif=exif)
+        if output_format=='psd':
+            import psd
+            psd.write(path,[('原图（未调色）',np.asarray(base)),('调色结果',np.asarray(rendered.convert('RGB')))])
+        else:save_new(rendered,path,quality=settings['quality'],exif=exif)
         if options.get('lut'):
             from lut import base_lut,write_cube
             lut_path=path.with_suffix('.cube')
@@ -841,6 +871,9 @@ def serve(root, token, watch_stdin=True):
                 with engine.lock:
                     if self.path=='/scan':result=engine.scan_paths(data['paths'])
                     elif self.path=='/import': result=engine.import_paths(data['paths'])
+                    elif self.path=='/cull-analyze': result=engine.cull_analyze(data['id'])
+                    elif self.path=='/cull-groups': result=engine.cull_groups(data['items'])
+                    elif self.path=='/smart-crops': result=engine.smart_crops(data['items'],data['ratio'])
                     elif self.path=='/match-exposure': result=engine.match_exposure(data['reference'],data['items'])
                     elif self.path=='/analyze': result=engine.analyze(data['id'])
                     elif self.path=='/bake-geometry': result=engine.bake_geometry(data['id'],data.get('params',{}))

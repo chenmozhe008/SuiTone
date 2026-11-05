@@ -104,4 +104,24 @@ import Testing
         #expect(store.photos[0].lookName == "原图")
         #expect(store.photos[1].parameters.contrast == 0.3)
     }
+
+    @Test func cullAnalysisAndSmartCropRunAgainstTheEngine() async throws {
+        let folder = try fixtureFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = folder.appendingPathComponent("a.png"), second = folder.appendingPathComponent("b.png")
+        try photo(first, gray: 0.5); try photo(second, gray: 0.5)
+        let store = makeStore(folder)
+        store.importURLs([first, second])
+        await waitUntil { store.photos.count == 2 && !store.importing }
+        await store.analyzeForCulling()
+        #expect(store.cullMetrics.count == 2 && store.cullFailed.isEmpty)
+        #expect(store.cullProgress == 2)
+        store.currentID = store.photos[0].id
+        store.selectedIDs = Set(store.photos.map(\.id))
+        store.applySmartCrop(ratio: 1)
+        await waitUntil { !store.batchWorking && store.photos[1].parameters.crop != nil }
+        #expect(store.error == nil)
+        let crop = try #require(store.photos[1].parameters.crop)
+        #expect(abs(crop[2] * Double(store.photos[1].imported.width) - crop[3] * Double(store.photos[1].imported.height)) < 1)
+    }
 }
