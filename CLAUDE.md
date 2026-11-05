@@ -30,6 +30,7 @@ photo-edit/
 
 ## 运行
 
+- 发布包用共用的固定自签名（`tools/mac-app-workflow/release-sign.sh`）；一键更新只认这张证书（`UpdateChecker.releaseRequirement`），换证书要同步改，否则更新全部失败。0.4.37 及更早的版本更新校验有 bug，只能手动下载一次新版
 - 每次向用户交付有功能或界面变化的新版时，更新根目录 `VERSION` 和 `CHANGELOG.md`；构建脚本从这两处生成应用版本和关于页记录。开发版与已公开发行的版本须明确区分，不能伪造历史发布。
 
 - Python：`~/.cache/photo-edit/venv/bin/python`；模型在 `~/.cache/photo-edit/`（不入 git，下载地址见 engine/README.md）。
