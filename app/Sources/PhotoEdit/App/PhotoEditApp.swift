@@ -73,6 +73,10 @@ struct PhotoEditApp: App {
                 Button("移除杂物") { store.inspectorTab = "repair" }.keyboardShortcut("r").disabled(store.current == nil || store.controlsBlocked)
                 Button("选择全部照片") { store.selectedIDs = Set(store.photos.map(\.id)) }.keyboardShortcut("a")
                 Divider()
+                Button("同步设置…") { store.showSyncOptions = true }.keyboardShortcut("s", modifiers: [.command, .shift]).disabled(store.targets.count < 2 || store.controlsBlocked)
+                Button("拷贝设置") { store.copySettings() }.keyboardShortcut("c", modifiers: [.command, .shift]).disabled(store.current == nil || store.controlsBlocked)
+                Button("粘贴设置") { store.pasteSettings() }.keyboardShortcut("v", modifiers: [.command, .shift]).disabled(store.copiedSettings == nil || store.targets.isEmpty || store.controlsBlocked)
+                Divider()
                 Button(store.showLibrary ? "隐藏图集栏" : "显示图集栏") { store.showLibrary.toggle() }
                     .keyboardShortcut("l", modifiers: [.command, .option])
             }

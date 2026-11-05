@@ -1,0 +1,100 @@
+import AppKit
+import Foundation
+import Testing
+@testable import PhotoEdit
+
+/// 标记、筛选和分组同步。
+@MainActor @Suite struct BatchWorkflowTests {
+    private func store(_ names: [String]) -> WorkspaceStore {
+        let store = WorkspaceStore(engine: EngineClient(root: URL(fileURLWithPath: NSTemporaryDirectory())))
+        store.libraryDirectory = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("batch-\(UUID().uuidString)")
+        store.photos = names.map { name in
+            let path = "/tmp/" + name
+            return PhotoRecord(imported: ImportedPhoto(id: name, path: path, name: name + ".jpg", thumbnail: path, original: path, width: 10, height: 10, similarTo: nil), assetID: name)
+        }
+        store.currentID = store.photos.first?.id
+        store.selectedIDs = Set(store.photos.prefix(1).map(\.id))
+        return store
+    }
+
+    @Test func marksMoveBetweenFiltersAndClear() {
+        let s = store(["a", "b", "c"])
+        s.mark(picked: true, excluded: false)
+        #expect(s.photoCount(.picked) == 1 && s.photoCount(.unmarked) == 2)
+        s.mark(picked: false, excluded: true)
+        #expect(s.photoCount(.picked) == 0 && s.photoCount(.excluded) == 1)
+        s.mark(picked: false, excluded: false)
+        #expect(s.photoCount(.unmarked) == 3)
+    }
+
+    @Test func markingUnderAFilterAdvancesToTheNextMatch() {
+        let s = store(["a", "b", "c"])
+        s.setPhotoFilter(.unmarked)
+        s.mark(picked: true, excluded: false)
+        #expect(s.currentID == "b")
+        #expect(s.visiblePhotos.map(\.id) == ["b", "c"])
+    }
+
+    @Test func excludedSelectionCanBeRestoredAsABatch() {
+        let s = store(["a", "b", "c"])
+        s.selectedIDs = ["a", "b"]
+        s.mark(picked: false, excluded: true)
+        #expect(s.photoCount(.excluded) == 2)
+        s.mark(picked: false, excluded: false)
+        #expect(s.photoCount(.excluded) == 0)
+    }
+
+    @Test func stepPhotoOnlyWalksVisiblePhotos() {
+        let s = store(["a", "b", "c"])
+        s.photos[1].excluded = true
+        s.setPhotoFilter(.unmarked)
+        s.stepPhoto(1)
+        #expect(s.currentID == "c")
+    }
+
+    @Test func syncCopiesOnlyChosenGroupsAndKeepsOwnCrop() {
+        let s = store(["a", "b"])
+        s.photos[0].parameters.contrast = 0.4
+        s.photos[0].parameters.temperature = 0.3
+        s.photos[0].parameters.crop = [0, 0, 1, 0.5]
+        s.photos[1].parameters.crop = [0, 0, 0.5, 1]
+        s.photos[0].lookName = "人像胶片"
+        s.photos[1].lookName = "原图"
+        s.selectedIDs = ["a", "b"]
+        s.synchronize([.light])
+        #expect(s.photos[1].parameters.contrast == 0.4)
+        #expect(s.photos[1].parameters.temperature == 0)
+        #expect(s.photos[1].parameters.crop == [0, 0, 0.5, 1])
+        #expect(s.photos[1].lookName == "原图")
+    }
+
+    @Test func wholeLookSyncCarriesTheLookName() {
+        let s = store(["a", "b"])
+        s.photos[0].lookName = "人像胶片"
+        s.selectedIDs = ["a", "b"]
+        s.synchronize([.light, .color, .look])
+        #expect(s.photos[1].lookName == "人像胶片")
+    }
+
+    @Test func regionSyncKeepsTheTargetsOwnManualSelection() {
+        let s = store(["a", "b"])
+        var own = LocalAdjustment(); own.exposure = 0.5
+        var sky = LocalAdjustment(); sky.temperature = 0.2
+        s.photos[1].parameters.local["selected"] = own
+        s.photos[0].parameters.local["sky"] = sky
+        s.selectedIDs = ["a", "b"]
+        s.synchronize([.regions])
+        #expect(s.photos[1].parameters.local["sky"]?.temperature == 0.2)
+        #expect(s.photos[1].parameters.local["selected"]?.exposure == 0.5)
+    }
+
+    @Test func pasteAppliesCopiedSettingsToTheCurrentPhoto() {
+        let s = store(["a", "b"])
+        s.syncGroups = [.color]
+        s.photos[0].parameters.temperature = 0.3
+        s.copySettings()
+        s.selectedIDs = ["b"]; s.currentID = "b"
+        s.pasteSettings()
+        #expect(s.photos[1].parameters.temperature == 0.3)
+    }
+}

@@ -256,21 +256,6 @@ extension WorkspaceStore {
         recordReferenceChange(scope == "all" ? "匹配改为整张照片" : "匹配改为只调\(RegionNames.title(scope))", before: before)
     }
 
-    func synchronize(keepDehaze: Bool = true) {
-        finishEditing()
-        guard let source = current else { return }
-        let items = targets.filter { $0.id != source.id }, before = capture(items)
-        for i in photos.indices where items.contains(where: { $0.id == photos[i].id }) {
-            let localDehaze = photos[i].parameters.dehazeAmt, localAuto = photos[i].parameters.autoDehaze
-            photos[i].parameters = source.parameters
-            if keepDehaze { photos[i].parameters.dehazeAmt = localDehaze; photos[i].parameters.autoDehaze = localAuto }
-            photos[i].lookName = source.lookName; photos[i].notes = source.notes; photos[i].previewPath = nil
-        }
-        recordChange("同步当前调整", before: before)
-        status = "已同步 \(items.count) 张 · 各自的去雾强度保留"
-        refreshGrid()
-    }
-
     func refreshGrid() {
         let ids = included.map(\.id)
         Task {
