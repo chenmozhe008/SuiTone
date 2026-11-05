@@ -131,36 +131,48 @@ import Testing
         #expect(abs(crop[2] * Double(store.photos[1].imported.width) - crop[3] * Double(store.photos[1].imported.height)) < 1)
     }
 
-    /// 真的跑一遍浏览器下载：本地网页上点下载链接，照片要自动进图集。
-    @Test func webImportDownloadsFromAPageIntoTheAlbum() async throws {
+    /// 真的跑一遍浏览器：登录后的页内跳转要能看出来；连点多个下载链接一张都不能丢（拍立享批量下载就是这样）。
+    @Test func webImportTracksPageChangesAndKeepsEveryRapidDownload() async throws {
         let folder = try fixtureFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let site = folder.appendingPathComponent("site")
+        let site = folder.appendingPathComponent("site/login")
         try FileManager.default.createDirectory(at: site, withIntermediateDirectories: true)
-        try photo(site.appendingPathComponent("live.png"), gray: 0.5)
-        try #"<a id="d" href="live.png" download>下载</a>"#.write(to: site.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        let root = folder.appendingPathComponent("site")
+        for (index, name) in ["a", "b", "c", "d"].enumerated() { try photo(root.appendingPathComponent(name + ".png"), gray: 0.3 + Double(index) * 0.1) }
+        try """
+        <title>登录</title><script>
+        function grab(n){let a=document.createElement('a');a.href='/'+n+'.png';document.body.appendChild(a);a.click();a.remove()}
+        </script>
+        """.write(to: site.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
         let port = Int.random(in: 42000...48000)
         let server = Process()
         server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        server.arguments = ["-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", site.path]
+        server.arguments = ["-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", root.path]
         server.standardOutput = FileHandle.nullDevice; server.standardError = FileHandle.nullDevice
         try server.run()
         defer { server.terminate() }
         try await Task.sleep(for: .seconds(1))
         let store = makeStore(folder)
         let controller = WebImportController(root: folder.appendingPathComponent("downloads")) { store.importDownloaded($0) }
-        controller.address = "http://127.0.0.1:\(port)/index.html"
+        controller.address = "http://127.0.0.1:\(port)/login/"
         controller.open()
         var ready = false
         for _ in 0..<75 where !ready {
             try await Task.sleep(for: .milliseconds(200))
-            ready = (try? await controller.webView.evaluateJavaScript("document.getElementById('d') != null")) as? Bool ?? false
+            ready = (try? await controller.webView.evaluateJavaScript("typeof grab == 'function'")) as? Bool ?? false
         }
         #expect(ready)
-        _ = try await controller.webView.evaluateJavaScript("document.getElementById('d').click(); 1")
-        await waitUntil { store.photos.count == 1 }
-        #expect(store.photos.first?.imported.name == "live.png")
-        #expect(controller.finished == 1 && controller.skipped == 0)
+        #expect(WebImportController.looksLikeLogin(controller.address))
+        // 单页应用的登录成功：地址和标题变了，页面不刷新。
+        _ = try await controller.webView.evaluateJavaScript("history.replaceState({},'','/workpanel');document.title='工作面板';1")
+        await waitUntil(5) { controller.pageTitle == "工作面板" && controller.address.hasSuffix("/workpanel") }
+        #expect(controller.pageTitle == "工作面板")
+        #expect(!WebImportController.looksLikeLogin(controller.address))
+        _ = try await controller.webView.evaluateJavaScript("['a','b','c','d'].forEach(grab);1")
+        await waitUntil { store.photos.count == 4 }
+        #expect(Set(store.photos.map(\.imported.name)) == ["a.png", "b.png", "c.png", "d.png"])
+        #expect(controller.finished == 4 && controller.skipped == 0)
+        #expect(controller.webView.url?.path == "/workpanel")
         UserDefaults.standard.removeObject(forKey: WebImportController.lastAddressKey)
     }
 }

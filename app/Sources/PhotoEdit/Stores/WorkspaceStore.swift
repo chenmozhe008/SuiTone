@@ -225,6 +225,7 @@ final class WorkspaceStore {
     var autoImportWaiting: [String: Int] = [:]
     var autoImportCount = 0
     var webImportQueue: Task<Void, Never>?
+    var webImportController: WebImportController?
     var exportFolder = WorkspaceStore.savedExportFolder()
     var exportPresets = WorkspaceStore.savedExportPresets()
     var selectedExportPreset = ExportPreset.builtins[0].id

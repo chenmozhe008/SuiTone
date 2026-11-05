@@ -276,4 +276,10 @@ import Testing
         #expect(WebImportController.photos(from: inner.appendingPathComponent("one.JPG")).count == 1)
         #expect(WebImportController.photos(from: inner.appendingPathComponent("note.txt")).isEmpty)
     }
+
+    @Test func loginAddressesAreRecognisedByPathOnly() {
+        #expect(WebImportController.looksLikeLogin("https://work.pailixiang.com/login?fromurl=%2Fworkpanel"))
+        #expect(!WebImportController.looksLikeLogin("https://work.pailixiang.com/workpanel"))
+        #expect(!WebImportController.looksLikeLogin("https://work.pailixiang.com/abm/photo/1?from=login"))
+    }
 }
