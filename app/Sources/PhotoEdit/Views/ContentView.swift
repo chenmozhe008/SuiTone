@@ -60,6 +60,7 @@ struct ContentView: View {
             Button("好") { store.error = nil }
         } message: { Text(store.error ?? "") }
         .sheet(isPresented: $store.showSyncOptions) { SyncSheet(store: store).preferredColorScheme(.dark) }
+        .sheet(isPresented: $store.showAutoImport) { AutoImportSheet(store: store).preferredColorScheme(.dark) }
         .sheet(isPresented: $store.showExportOptions) { ExportSheet(store: store).preferredColorScheme(.dark) }
         .sheet(isPresented: Binding(get: { store.settingsTab != nil }, set: { if !$0 { store.settingsTab = nil } })) {
             SettingsSheet(store: store)
@@ -270,6 +271,10 @@ private struct WorkspaceStatus: View {
                 Button("停止") { store.stopBatch() }.font(.caption).buttonStyle(.link)
             }
             Spacer()
+            if store.autoImport.enabled {
+                Text("自动导入：\((store.autoImport.folder as NSString).lastPathComponent)，已处理 \(store.autoImportCount) 张").font(.caption).lineLimit(1)
+                Button("停止") { store.updateAutoImport({ var s = store.autoImport; s.enabled = false; return s }()) }.font(.caption).buttonStyle(.link)
+            }
             if let path = store.lastExport {
                 Button("显示导出") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path) }
                     .font(.caption).buttonStyle(.link)

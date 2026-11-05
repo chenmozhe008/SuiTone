@@ -22,6 +22,8 @@ LOCAL_FIELDS_BY_METRIC = dict(brightness='exposure', warmth='temperature', satur
 SEARCH = dict(light=(-1, 1), temperature=(-1, 1), tint=(-1, 1), saturation=(0, 2), contrast=(0, 2), dehaze_amt=(0, 1))
 LOCAL_SEARCH = (-1, 1)
 MAX_GOALS = 8
+NEUTRAL_CHROMA, NEUTRAL_SHARE = 12., .02
+MATCH_TOLERANCE, MATCH_COLOR_LIMIT = .5, .5
 TONE_WARM_HUE, TONE_COOL_HUE = 70., -110.
 TONE_HIGHLIGHT, TONE_SHADOW = 16., 8.
 STEPS = 7
@@ -344,3 +346,61 @@ def compare(before_analysis, before_params, after_analysis, after_params):
         values['delta_e'] = float(np.sqrt(((b - a)[inside] ** 2).sum(-1)).mean())
         result[name] = {key: round(float(value), 3) for key, value in values.items()}
     return result
+
+
+def _neutral_cast(lab):
+    """近中性像素的偏色；没有足够的中性像素时返回 None，这时颜色不可比。"""
+    neutral = (np.hypot(lab[..., 1], lab[..., 2]) < NEUTRAL_CHROMA) & (lab[..., 0] > 20) & (lab[..., 0] < 92)
+    if neutral.mean() < NEUTRAL_SHARE:
+        return None
+    return float(lab[..., 1][neutral].mean()), float(lab[..., 2][neutral].mean())
+
+
+def _match_value(small, params, key, low, high, base, error_of):
+    """二分到 error_of(渲染结果) 过零；碰到高光或暗部护栏就留在安全一侧。"""
+    from smart import apply_operations
+
+    def trial(value):
+        return render_lab(small, apply_operations(params, [dict(parameter=key, mode='set', value=value)], small)[0])
+
+    start = float(params[key])
+    if abs(error_of(base)) < MATCH_TOLERANCE:
+        return start
+    # 这几个参数都是加大数值、指标变大：差值为负往上找，为正往下找。
+    up = error_of(base) < 0
+    near, far = start, high if up else low
+    best = start
+    for _ in range(STEPS):
+        middle = (near + far) / 2
+        lab = trial(middle)
+        error = error_of(lab)
+        if _guard(base, lab, None) is not None or (error > 0) == up:
+            far = middle
+            continue
+        near = best = middle
+        if abs(error) < MATCH_TOLERANCE:
+            break
+    return best
+
+
+def match_exposure(reference, reference_params, analysis, params):
+    """让这张的明暗和白平衡接近参考照片，只动亮度、色温和色调。中性像素不够时不动颜色。"""
+    from smart import apply_operations
+    ref_lab = render_lab(proxy(reference), reference_params)
+    small = proxy(analysis)
+    result = deepcopy(params)
+    goal_l = float(np.median(ref_lab[..., 0]))
+    base = render_lab(small, result)
+    light = _match_value(small, result, 'light', -1., 1., base, lambda lab: float(np.median(lab[..., 0])) - goal_l)
+    result = apply_operations(result, [dict(parameter='light', mode='set', value=light)], small)[0]
+    goal = _neutral_cast(ref_lab)
+    if goal is not None:
+        for position, key in ((0, 'tint'), (1, 'temperature')):
+            base = render_lab(small, result)
+            if _neutral_cast(base) is None:
+                break
+            start = float(result[key])
+            value = _match_value(small, result, key, max(-1., start - MATCH_COLOR_LIMIT), min(1., start + MATCH_COLOR_LIMIT), base,
+                                 lambda lab, position=position: (_neutral_cast(lab) or goal)[position] - goal[position])
+            result = apply_operations(result, [dict(parameter=key, mode='set', value=value)], small)[0]
+    return dict(light=float(result['light']), temperature=float(result['temperature']), tint=float(result['tint']))

@@ -1,0 +1,107 @@
+import AppKit
+import Foundation
+import Testing
+@testable import PhotoEdit
+
+/// 走真实引擎：匹配曝光、按预设导出、自动导入一条龙。
+@MainActor @Suite struct BatchEngineIntegrationTests {
+    private var engineRoot: URL {
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    }
+
+    private func photo(_ url: URL, gray: CGFloat) throws {
+        let size = NSSize(width: 64, height: 48)
+        let image = NSImage(size: size)
+        image.lockFocus()
+        NSColor(calibratedWhite: gray, alpha: 1).setFill(); NSRect(origin: .zero, size: size).fill()
+        NSColor(calibratedWhite: gray * 0.6, alpha: 1).setFill(); NSRect(x: 0, y: 0, width: 64, height: 16).fill()
+        image.unlockFocus()
+        let data = NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: .png, properties: [:])!
+        try data.write(to: url)
+    }
+
+    private func makeStore(_ folder: URL) -> WorkspaceStore {
+        let store = WorkspaceStore(engine: EngineClient(root: engineRoot))
+        store.libraryDirectory = folder.appendingPathComponent("catalog")
+        store.exportFolder = folder.appendingPathComponent("out").path
+        return store
+    }
+
+    private func waitUntil(_ seconds: Double = 60, _ condition: @MainActor () -> Bool) async {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline, !condition() { try? await Task.sleep(for: .milliseconds(200)) }
+    }
+
+    private func fixtureFolder() throws -> URL {
+        let folder = engineRoot.appendingPathComponent("tmp/batch-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("out"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("watch"), withIntermediateDirectories: true)
+        return folder
+    }
+
+    @Test func matchExposureThenExportWithPresetOptions() async throws {
+        let folder = try fixtureFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let bright = folder.appendingPathComponent("bright.png"), dark = folder.appendingPathComponent("dark.png")
+        try photo(bright, gray: 0.7); try photo(dark, gray: 0.25)
+        let store = makeStore(folder)
+        store.importURLs([bright, dark])
+        await waitUntil { store.photos.count == 2 && !store.importing }
+        store.currentID = store.photos[0].id
+        store.selectedIDs = Set(store.photos.map(\.id))
+        store.matchExposure()
+        await waitUntil { !store.batchWorking && store.photos[1].parameters.light != 0 }
+        #expect(store.error == nil)
+        #expect(store.photos[1].parameters.light > 0.1)
+        #expect(store.canUndo)
+
+        var options = ExportOptions()
+        options.format = "jpeg"; options.longEdge = 32; options.quality = 80
+        options.rename = ExportRename(text: "成片", start: 1); options.subfolder = "批次"
+        await store.performExport(items: store.photos, options: options)
+        #expect(store.error == nil)
+        let exported = try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("out/批次").path).sorted()
+        #expect(exported == ["成片-0001.jpg", "成片-0002.jpg"])
+        let data = try Data(contentsOf: folder.appendingPathComponent("out/批次/成片-0001.jpg"))
+        #expect(NSBitmapImageRep(data: data)?.pixelsWide == 32)
+    }
+
+    @Test func autoImportPicksUpOnlyNewFinishedFilesAndExportsThem() async throws {
+        let folder = try fixtureFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let watch = folder.appendingPathComponent("watch")
+        try photo(watch.appendingPathComponent("existing.png"), gray: 0.5)
+        let store = makeStore(folder)
+        var settings = AutoImportSettings()
+        settings.enabled = true; settings.folder = watch.path; settings.autoExport = true; settings.exportPreset = "compressed-jpeg"
+        store.updateAutoImport(settings)
+        defer { store.stopAutoImport() }
+        try await Task.sleep(for: .seconds(1))
+        try photo(watch.appendingPathComponent("new.png"), gray: 0.4)
+        await waitUntil { store.autoImportCount == 1 && !store.busy && store.lastExport != nil }
+        #expect(store.photos.map(\.imported.name) == ["new.png"])
+        let out = FileManager.default.enumerator(atPath: folder.appendingPathComponent("out").path)?.compactMap { $0 as? String } ?? []
+        #expect(out.contains { $0.hasSuffix("new.jpg") })
+        store.stopAutoImport()
+        #expect(!store.autoImport.enabled && store.autoImportTask == nil)
+    }
+
+    @Test func importAppliesTheChosenStyleToNewPhotosOnly() async throws {
+        let folder = try fixtureFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = folder.appendingPathComponent("first.png"), second = folder.appendingPathComponent("second.png")
+        try photo(first, gray: 0.5); try photo(second, gray: 0.6)
+        let store = makeStore(folder)
+        store.importURLs([first])
+        await waitUntil { store.photos.count == 1 && !store.importing }
+        var parameters = AdjustmentParameters(); parameters.contrast = 0.3
+        let style = MyStyle(name: "测试风格", parameters: parameters)
+        store.myStyles = [style]
+        defer { store.myStyles = [] }
+        store.importURLs([second], style: .mine(style.id))
+        await waitUntil { store.photos.count == 2 && store.photos[1].lookName == "测试风格" && !store.batchWorking }
+        #expect(store.error == nil)
+        #expect(store.photos[0].lookName == "原图")
+        #expect(store.photos[1].parameters.contrast == 0.3)
+    }
+}

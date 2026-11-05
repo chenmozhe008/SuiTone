@@ -50,6 +50,7 @@ struct PhotoEditApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("新建图集…") { store.startFreshWorkspace() }.keyboardShortcut("n")
                 Button("导入照片…") { store.chooseImport() }.keyboardShortcut("o")
+                Button("自动导入设置…") { store.showAutoImport = true }
                 Button("添加参考图…") { store.chooseImport(reference: true) }.keyboardShortcut("r", modifiers: [.command,.shift])
                 Divider()
                 Button("打开调整记录…") { store.openProject() }.disabled(store.busy)
@@ -74,6 +75,7 @@ struct PhotoEditApp: App {
                 Button("选择全部照片") { store.selectedIDs = Set(store.photos.map(\.id)) }.keyboardShortcut("a")
                 Divider()
                 Button("同步设置…") { store.showSyncOptions = true }.keyboardShortcut("s", modifiers: [.command, .shift]).disabled(store.targets.count < 2 || store.controlsBlocked)
+                Button("匹配曝光") { store.matchExposure() }.disabled(store.targets.count < 2 || store.controlsBlocked)
                 Button("拷贝设置") { store.copySettings() }.keyboardShortcut("c", modifiers: [.command, .shift]).disabled(store.current == nil || store.controlsBlocked)
                 Button("粘贴设置") { store.pasteSettings() }.keyboardShortcut("v", modifiers: [.command, .shift]).disabled(store.copiedSettings == nil || store.targets.isEmpty || store.controlsBlocked)
                 Divider()
