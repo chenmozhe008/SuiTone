@@ -86,8 +86,8 @@ info "模型：$(du -sh "${RES}/models" | cut -f1)"
   -c "Add :CFBundleDocumentTypes:0:LSItemContentTypes:0 string public.image" \
   "${BUNDLE}/Contents/Info.plist"
 
-bold "签名（ad-hoc）"
-codesign --force --deep --sign - --identifier "io.github.chenmozhe008.suitone" "${BUNDLE}" 2>&1 | tail -1
+bold "签名（共用的固定证书，钥匙串授权更新后还在）"
+"$HOME/Coding/tools/mac-app-workflow/release-sign.sh" "${BUNDLE}" "io.github.chenmozhe008.suitone" --deep 2>&1 | tail -1
 codesign --verify --strict "${BUNDLE}" || die "签名校验失败。"
 
 # ── 4. 打包 zip ─────────────────────────────────────────────

@@ -257,7 +257,7 @@ private struct WorkspaceStatus: View {
                 Text("正在安装").font(.callout)
             case .idle:
                 if let release = updates.available {
-                    Button { updates.offerAvailable() } label: {
+                    Button { updates.startUpdate(hasOpenWork: !store.photos.isEmpty) } label: {
                         Label("新版本 \(release.version)", systemImage: "arrow.down.circle.fill")
                             .font(.callout.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 5)
                             .background(Color.cyan.opacity(0.15), in: RoundedRectangle(cornerRadius: 7))
