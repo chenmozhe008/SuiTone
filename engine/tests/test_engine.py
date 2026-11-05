@@ -586,6 +586,24 @@ class EngineTests(unittest.TestCase):
             self.assertEqual({pixels.shape for _,pixels in captured},{captured[-1][1].shape})
             self.assertGreater(captured[1][1][...,0].mean(),150)
 
+    def test_export_stays_under_a_file_size_limit(self):
+        import export_output
+        image=Image.effect_noise((3000,2000),80).convert('RGB')
+        data,quality,size=export_output.limited_jpeg(image,300,94)
+        self.assertLessEqual(len(data),300*1024)
+        self.assertLess(size[0],3000)
+        smooth=Image.linear_gradient('L').resize((1000,800)).convert('RGB')
+        data,quality,size=export_output.limited_jpeg(smooth,400,94)
+        self.assertEqual((quality,size),(94,(1000,800)))
+        with self.assertRaises(ValueError):export_output.parse(dict(max_file_kb=10))
+
+    def test_export_file_size_option_reaches_the_file(self):
+        with TemporaryDirectory() as folder:
+            engine,asset,destination=self.export_fixture(Path(folder),size=(1600,1200))
+            path=engine.export([dict(id=asset.id,params=self.neutral_params())],destination,dict(format='jpeg',max_file_kb=120))['files'][0]
+            self.assertLessEqual(Path(path).stat().st_size,120*1024)
+            with Image.open(path) as image:self.assertIn('icc_profile',image.info)
+
     def test_cull_groups_only_chain_neighbours(self):
         import cull
         same=[0]*256;other=[1]*128+[0]*128

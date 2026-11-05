@@ -110,8 +110,9 @@ import Testing
     }
 
     @Test func exportOptionsReachTheEngineInItsKeys() throws {
-        var options = ExportOptions(); options.longEdge = 1000; options.onConflict = "skip"
+        var options = ExportOptions(); options.longEdge = 1000; options.onConflict = "skip"; options.maxFileKb = 500
         let object = try EngineClient.object(options)
+        #expect(object["max_file_kb"] as? Int == 500)
         #expect(object["long_edge"] as? Int == 1000)
         #expect(object["on_conflict"] as? String == "skip")
     }
