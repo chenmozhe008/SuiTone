@@ -2,10 +2,18 @@ import AppKit
 import SwiftUI
 import WebKit
 
+/// 网页登录存在哪。测试里换成内存，不碰真实钥匙串。
+struct LoginVault {
+    var load: () -> String?
+    var save: (String?) -> Void
+    static let keychain = LoginVault(load: { Keychain.read(account) }, save: { Keychain.save($0 ?? "", for: account) })
+    private static let account = "web-import.cookies"
+}
+
 /// 从网页导入：在内置浏览器里登录任意照片平台，点平台自己的下载，文件自动进当前图集。
 /// 只接收下载的文件，不读取网页内容，也不替用户操作平台。
 @MainActor
-final class WebImportController: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class WebImportController: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKHTTPCookieStoreObserver {
     static let lastAddressKey = "webImportAddress"
     static let defaultAddress = "https://work.pailixiang.com/workpanel"
 
@@ -22,11 +30,22 @@ final class WebImportController: NSObject, ObservableObject, WKNavigationDelegat
     private let root: URL
     private let received: ([String]) -> Void
 
-    init(root: URL = WebImportController.defaultRoot, received: @escaping ([String]) -> Void) {
+    private let vault: LoginVault
+    private let store: WKWebsiteDataStore
+    private var restored = false
+    private var saveTask: Task<Void, Never>?
+
+    init(root: URL = WebImportController.defaultRoot, store: WKWebsiteDataStore = .default(), vault: LoginVault = .keychain,
+         received: @escaping ([String]) -> Void) {
         self.root = root
         self.received = received
-        webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        self.vault = vault
+        self.store = store
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = store
+        webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
+        store.httpCookieStore.add(self)
         // 不带 Safari 标识时有些平台会当成不支持的浏览器。
         webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
         webView.navigationDelegate = self
@@ -61,7 +80,60 @@ final class WebImportController: NSObject, ObservableObject, WKNavigationDelegat
         guard let url = URL(string: text), url.scheme == "https" || url.scheme == "http" else { return }
         address = text
         UserDefaults.standard.set(text, forKey: Self.lastAddressKey)
-        webView.load(URLRequest(url: url))
+        Task {
+            await restoreLogin()
+            webView.load(URLRequest(url: url))
+        }
+    }
+
+    // MARK: 登录保留
+
+    /// 很多平台（包括拍立享）的登录凭证是会话 Cookie，App 一退就没了。这里连同它一起存进钥匙串，下次启动放回去。
+    private func restoreLogin() async {
+        guard !restored else { return }
+        restored = true
+        for cookie in Self.decodeCookies(vault.load()) { await store.httpCookieStore.setCookie(cookie) }
+    }
+
+    nonisolated func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+        Task { @MainActor [weak self] in self?.scheduleSave() }
+    }
+
+    private func scheduleSave() {
+        guard restored else { return }
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled, let self else { return }
+            self.vault.save(Self.encodeCookies(await self.store.httpCookieStore.allCookies()))
+        }
+    }
+
+    /// 退出当前账号，让别人登录：网页数据和存下的登录一起清掉。
+    func logOut() async {
+        saveTask?.cancel()
+        vault.save(nil)
+        await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        address = Self.defaultAddress
+        restored = true
+        open()
+    }
+
+    nonisolated static func encodeCookies(_ cookies: [HTTPCookie]) -> String? {
+        let items = cookies.compactMap { cookie -> [String: Any]? in
+            guard let properties = cookie.properties else { return nil }
+            return Dictionary(uniqueKeysWithValues: properties.map { ($0.key.rawValue, $0.value) })
+        }
+        guard !items.isEmpty, let data = try? PropertyListSerialization.data(fromPropertyList: items, format: .binary, options: 0) else { return nil }
+        return data.base64EncodedString()
+    }
+
+    nonisolated static func decodeCookies(_ text: String?) -> [HTTPCookie] {
+        guard let text, let data = Data(base64Encoded: text),
+              let items = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [[String: Any]] else { return [] }
+        return items.compactMap { item in
+            HTTPCookie(properties: Dictionary(uniqueKeysWithValues: item.map { (HTTPCookiePropertyKey($0.key), $0.value) }))
+        }
     }
 
     // MARK: 文件
@@ -185,6 +257,7 @@ struct WebImportSheet: View {
                 Button { controller.webView.reload() } label: { Image(systemName: "arrow.clockwise") }.help("刷新")
                 TextField("照片平台的网址", text: $controller.address).textFieldStyle(.roundedBorder).onSubmit { controller.open() }
                 Button("打开") { controller.open() }
+                Button("退出登录") { Task { await controller.logOut() } }.help("退出当前账号，换别的账号登录")
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
                     .help("关掉窗口后下载继续，登录也保留")
             }.padding(12)
