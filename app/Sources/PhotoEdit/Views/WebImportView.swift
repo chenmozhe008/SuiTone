@@ -129,8 +129,11 @@ final class WebImportController: NSObject, ObservableObject, WKNavigationDelegat
         saveTask?.cancel()
         vault.save(nil)
         await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-        address = Self.defaultAddress
         restored = true
+        // 回到这个平台的首页，由它自己转到登录页。
+        if let current = URL(string: address), let scheme = current.scheme, let host = current.host {
+            address = scheme + "://" + host + (current.port.map { ":\($0)" } ?? "") + "/"
+        }
         open()
     }
 

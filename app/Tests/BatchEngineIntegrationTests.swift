@@ -219,7 +219,8 @@ import Testing
         #expect(try await cookie(second).contains("plx_usr_001=token123"))
         await second.logOut()
         #expect(box.text == nil)
-        #expect(try await cookie(second) == "")
+        #expect(second.address == url)
+        #expect(try await !cookie(second).contains("plx_usr_001"))
         UserDefaults.standard.removeObject(forKey: WebImportController.lastAddressKey)
     }
 
