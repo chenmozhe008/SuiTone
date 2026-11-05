@@ -92,6 +92,11 @@ struct PhotoEditApp: App {
                     .keyboardShortcut("l", modifiers: [.command, .option])
             }
         }
+        // 单独的窗口：可以拉大、全屏，也不挡住修图。
+        Window("从网页导入", id: "web-import") {
+            WebImportSheet(controller: store.webImport).preferredColorScheme(.dark)
+        }
+        .defaultSize(width: 1560, height: 980)
         Window("关于随心 AI 修图", id: "about") {
             AboutView().environmentObject(updates).preferredColorScheme(.dark)
         }

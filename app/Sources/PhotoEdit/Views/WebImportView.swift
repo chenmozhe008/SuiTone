@@ -24,6 +24,7 @@ final class WebImportController: NSObject, ObservableObject, WKNavigationDelegat
     @Published var skipped = 0
     @Published var pageTitle = ""
     @Published var loading = false
+    @Published var savedText: URL?
     private var observers: [NSKeyValueObservation] = []
     private(set) var folder: URL?
     private var destinations: [ObjectIdentifier: URL] = [:]
@@ -84,6 +85,20 @@ final class WebImportController: NSObject, ObservableObject, WKNavigationDelegat
             await restoreLogin()
             webView.load(URLRequest(url: url))
         }
+    }
+
+    /// 只读：把当前页面文字存成文件，方便对照平台的说明。
+    func savePageText() async {
+        guard let text = try? await webView.evaluateJavaScript("document.body.innerText") as? String else { return }
+        let folder = root.appendingPathComponent("页面文字")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = (pageTitle.isEmpty ? "页面" : pageTitle).replacingOccurrences(of: "/", with: "_") + ".txt"
+        let target = Self.uniqueDestination(in: folder, suggested: name)
+        do {
+            try (address + "\n\n" + text).write(to: target, atomically: true, encoding: .utf8)
+            savedText = target
+            NSWorkspace.shared.activateFileViewerSelecting([target])
+        } catch { skipped += 1 }
     }
 
     // MARK: 登录保留
@@ -269,12 +284,14 @@ struct WebImportSheet: View {
                 Text(pageText).font(.callout.weight(.medium)).lineLimit(1)
                 if !statusText.isEmpty { Text(statusText).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
                 Spacer()
+                Button("存页面文字") { Task { await controller.savePageText() } }
+                    .help("把当前页面的全部文字存成文本文件，只读取，不操作网页")
                 if let folder = controller.folder {
                     Button("显示文件") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
                 }
             }.padding(.horizontal, 14).frame(height: 40)
         }
-        .frame(width: 1180, height: 780)
+        .frame(minWidth: 1000, minHeight: 640)
         .onAppear { if controller.webView.url == nil { controller.open() } }
     }
 
