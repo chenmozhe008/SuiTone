@@ -153,7 +153,7 @@ extension WorkspaceStore {
         status = "正在匹配曝光"
         batchTask = Task {
             defer { batchWorking = false; batchTask = nil }
-            struct Item: Decodable { var id: String; var light: Double; var temperature: Double; var tint: Double }
+            struct Item: Decodable { var id: String; var exposure: Double; var temperature: Double; var tint: Double }
             struct Response: Decodable { var results: [Item] }
             do {
                 let body: [String: Any] = [
@@ -164,7 +164,7 @@ extension WorkspaceStore {
                 let before = capture(items)
                 for result in response.results {
                     for i in photos.indices where photos[i].assetID == result.id && items.contains(where: { $0.id == photos[i].id }) {
-                        photos[i].parameters.light = result.light
+                        photos[i].parameters.exposure = result.exposure
                         photos[i].parameters.temperature = result.temperature
                         photos[i].parameters.tint = result.tint
                         photos[i].previewPath = nil
@@ -182,25 +182,28 @@ extension WorkspaceStore {
     static let styleFileExtension = "suistyle"
 
     func exportStyleFile() {
-        guard let parameters = currentStyleParameters() else { return }
         let panel = NSSavePanel(); panel.nameFieldStringValue = (current?.lookName ?? "我的风格") + "." + Self.styleFileExtension
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let style = MyStyle(name: url.deletingPathExtension().lastPathComponent, parameters: parameters)
-            try JSONEncoder().encode(style).write(to: url, options: .atomic)
-            status = "已存储风格文件"
-        } catch { self.error = error.localizedDescription }
+        do { try saveStyleFile(to: url); status = "已存储风格文件" } catch { self.error = error.localizedDescription }
+    }
+
+    func saveStyleFile(to url: URL) throws {
+        guard let parameters = currentStyleParameters() else { return }
+        let style = MyStyle(name: url.deletingPathExtension().lastPathComponent, parameters: parameters)
+        try JSONEncoder().encode(style).write(to: url, options: .atomic)
     }
 
     func importStyleFile() {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: Self.styleFileExtension) ?? .json, .json]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            var style = try JSONDecoder().decode(MyStyle.self, from: Data(contentsOf: url))
-            style.id = UUID()
-            myStyles.append(style)
-            styleFamily = "mine"
-            status = "已载入风格：\(style.name)"
-        } catch { self.error = "这个文件不是风格文件" }
+        do { try loadStyleFile(from: url) } catch { self.error = "这个文件不是风格文件" }
+    }
+
+    func loadStyleFile(from url: URL) throws {
+        var style = try JSONDecoder().decode(MyStyle.self, from: Data(contentsOf: url))
+        style.id = UUID()
+        myStyles.append(style)
+        styleFamily = "mine"
+        status = "已载入风格：\(style.name)"
     }
 }

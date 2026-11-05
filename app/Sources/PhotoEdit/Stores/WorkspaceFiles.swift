@@ -182,25 +182,28 @@ extension WorkspaceStore {
     func importExportPreset() {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.init(filenameExtension: ExportPreset.fileExtension) ?? .json, .json]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            var preset = try JSONDecoder().decode(ExportPreset.self, from: Data(contentsOf: url))
-            preset.id = UUID().uuidString
-            // 别人机器上的水印图路径在这里不存在，留着只会导出时报错。
-            if let logo = preset.options.watermark?.logo, !FileManager.default.fileExists(atPath: logo) { preset.options.watermark?.logo = nil }
-            exportPresets.append(preset); selectExportPreset(preset)
-            persistExportPresets()
-        } catch { self.error = "这个文件不是导出预设" }
+        do { try loadExportPreset(from: url) } catch { self.error = "这个文件不是导出预设" }
+    }
+
+    func loadExportPreset(from url: URL) throws {
+        var preset = try JSONDecoder().decode(ExportPreset.self, from: Data(contentsOf: url))
+        preset.id = UUID().uuidString
+        // 别人机器上的水印图路径在这里不存在，留着只会导出时报错。
+        if let logo = preset.options.watermark?.logo, !FileManager.default.fileExists(atPath: logo) { preset.options.watermark?.logo = nil }
+        exportPresets.append(preset); selectExportPreset(preset)
+        persistExportPresets()
     }
 
     func exportExportPreset() {
         let source = (ExportPreset.builtins + exportPresets).first { $0.id == selectedExportPreset }
-        let preset = ExportPreset(name: source?.name ?? "导出预设", options: exportOptions)
-        let panel = NSSavePanel(); panel.nameFieldStringValue = preset.name + "." + ExportPreset.fileExtension
+        let panel = NSSavePanel(); panel.nameFieldStringValue = (source?.name ?? "导出预设") + "." + ExportPreset.fileExtension
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
-            try encoder.encode(preset).write(to: url, options: .atomic)
-        } catch { self.error = error.localizedDescription }
+        do { try saveExportPreset(named: source?.name ?? "导出预设", to: url) } catch { self.error = error.localizedDescription }
+    }
+
+    func saveExportPreset(named name: String, to url: URL) throws {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
+        try encoder.encode(ExportPreset(name: name, options: exportOptions)).write(to: url, options: .atomic)
     }
 
     func saveProject() {

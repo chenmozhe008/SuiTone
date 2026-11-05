@@ -208,4 +208,44 @@ import Testing
         s.mark(picked: true, excluded: false, advance: true)
         #expect(s.currentID == "b" && s.photos[0].starred)
     }
+
+    @Test func presetFileTravelsToAnotherMachineWithoutTheLocalLogoPath() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("p-\(UUID().uuidString).suiexport")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let a = store(["a"])
+        a.exportOptions.longEdge = 1200; a.exportOptions.rename = ExportRename(text: "片", start: 3)
+        a.exportOptions.watermark = ExportWatermark(text: "随心", logo: "/不存在/logo.png")
+        try a.saveExportPreset(named: "小图", to: file)
+        let b = store(["a"]); b.exportPresets = []
+        try b.loadExportPreset(from: file)
+        #expect(b.exportPresets.first?.name == "小图")
+        #expect(b.exportOptions.longEdge == 1200 && b.exportOptions.rename?.start == 3)
+        #expect(b.exportOptions.watermark?.text == "随心" && b.exportOptions.watermark?.logo == nil)
+        #expect(b.selectedExportPreset == b.exportPresets.first?.id)
+        b.exportPresets = []; b.selectedExportPreset = ExportPreset.builtins[0].id
+        UserDefaults.standard.removeObject(forKey: WorkspaceStore.exportPresetsKey)
+    }
+
+    @Test func aBrokenPresetOrStyleFileIsRejected() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("bad-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("不是预设".utf8).write(to: file)
+        let s = store(["a"]); s.exportPresets = []
+        #expect(throws: (any Error).self) { try s.loadExportPreset(from: file) }
+        #expect(throws: (any Error).self) { try s.loadStyleFile(from: file) }
+        #expect(s.exportPresets.isEmpty)
+    }
+
+    @Test func styleFileCarriesLookButNotThisPhotosCropOrSelection() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("s-\(UUID().uuidString).suistyle")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let a = store(["a"])
+        a.photos[0].parameters.contrast = 0.4; a.photos[0].parameters.crop = [0, 0, 0.5, 0.5]
+        a.photos[0].parameters.local["selection-1"] = LocalAdjustment()
+        try a.saveStyleFile(to: file)
+        let decoded = try JSONDecoder().decode(MyStyle.self, from: Data(contentsOf: file))
+        #expect(decoded.parameters.contrast == 0.4 && decoded.parameters.crop == nil)
+        #expect(decoded.parameters.local["selection-1"] == nil)
+        #expect(decoded.name == file.deletingPathExtension().lastPathComponent)
+    }
 }

@@ -166,7 +166,7 @@ struct ExportSheet: View {
                 }.labelsHidden().fixedSize()
             }
             if store.exportOptions.format == "psd" {
-                row("图层") { Text("原图和调色结果各一层，可在 Photoshop 继续编辑").foregroundStyle(.secondary) }
+                row("图层") { Text("原图、移除杂物、AI 改图、调色结果各一层").foregroundStyle(.secondary) }
             }
             if isJPEG {
                 row("品质") {

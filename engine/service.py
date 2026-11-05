@@ -259,23 +259,35 @@ def antialiased_outline(inside,width,fill=None):
     return np.uint8(np.clip(comp*255+.5,0,255))
 
 
-def replay_operations(asset):
-    """按原尺寸重放这张照片的编辑操作：移除杂物在原图上重做；换成生成图时直接改用存下的生成图（RAW 浮点像素随之丢弃）。"""
+def replay_operations(asset,stages=None):
+    """按原尺寸重放这张照片的编辑操作：移除杂物在原图上重做；换成生成图时直接改用存下的生成图（RAW 浮点像素随之丢弃）。
+
+    传 stages 时把每一步的结果按 (名字, 图) 记下来，导出分层 PSD 用。
+    """
     image,pixels=load_pixels(asset.path)
+    if stages is not None:stages.append(['原图',image.convert('RGB')])
+    removed=generated_count=0
     for op in asset.operations:
         if op.get('geometry'):
             import geometry as geometry_module
             image = geometry_module.apply(image, op['geometry'])
             pixels = None
+            if stages is not None:
+                for stage in stages:stage[1]=geometry_module.apply(stage[1],op['geometry'])
             continue
         if op.get('generated'):
             path=Path(op['generated'])
             if not path.is_file():raise ValueError('找不到 AI 生成版本，可能已被移走：'+str(path))
             with Image.open(path) as generated:image=generated.convert('RGB')
-            pixels=None;continue
+            pixels=None
+            generated_count+=1
+            if stages is not None:stages.append(['AI 改图 %d'%generated_count,image])
+            continue
         from inpaint import remove
         image,mask=remove(image,**op)
         if pixels is not None: pixels=np.where((np.asarray(mask)>0)[...,None],np.asarray(image,np.float32)/255,pixels)
+        removed+=1
+        if stages is not None:stages.append(['移除杂物 %d'%removed,image])
     return image,pixels
 
 
@@ -754,7 +766,8 @@ class Engine:
         stem=export_output.stem(settings,asset.path.stem,index)
         if settings['on_conflict']=='skip' and (batch/(stem+suffix)).exists():return None
         p=parameters(item.get('params',{}))
-        image,pixels=replay_operations(asset)
+        stages=[] if output_format=='psd' else None
+        image,pixels=replay_operations(asset,stages)
         # 共用全图统计和缓存选区，在原尺寸逐条带计算颜色，避免 8K 照片占满内存。
         with lock:preview,_=self.quality_analysis(asset.id,quality)
         if quality['denoise'] or quality['scale']!=1:
@@ -762,12 +775,9 @@ class Engine:
             image,pixels=prepare_quality(image,pixels,**quality)
         image,pixels=export_output.shrink_source(image,pixels,p,settings['long_edge'])
         rendered=render_full(image,p,preview,pixels=pixels)
-        base=image if output_format=='psd' else None
         del image,pixels
         rendered=geometry_module.apply(rendered,p)
         rendered=export_output.resize(rendered,settings['long_edge'])
-        if base is not None:
-            base=export_output.resize(geometry_module.apply(base.convert('RGB'),p),settings['long_edge'])
         rendered=export_output.sharpen(rendered,settings['sharpen'])
         if options.get('info_bar'):
             from info_bar import with_bar,meta
@@ -780,7 +790,9 @@ class Engine:
             reserved.add(path)
         if output_format=='psd':
             import psd
-            psd.write(path,[('原图（未调色）',np.asarray(base)),('调色结果',np.asarray(rendered.convert('RGB')))])
+            # 下层是修图前后的每一步，都和成片对齐；最上面是调色后的成片（含水印和信息条时也在这层）。
+            layers=[(name,np.asarray(export_output.fit_layer(geometry_module.apply(stage,p),rendered.size))) for name,stage in stages]
+            psd.write(path,layers+[('调色结果',np.asarray(rendered.convert('RGB')))])
         else:save_new(rendered,path,quality=settings['quality'],exif=exif)
         if options.get('lut'):
             from lut import base_lut,write_cube

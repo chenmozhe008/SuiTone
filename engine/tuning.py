@@ -24,6 +24,7 @@ LOCAL_SEARCH = (-1, 1)
 MAX_GOALS = 8
 NEUTRAL_CHROMA, NEUTRAL_SHARE = 12., .02
 MATCH_TOLERANCE, MATCH_COLOR_LIMIT = .5, .5
+MATCH_EV = (-2., 2.)
 TONE_WARM_HUE, TONE_COOL_HUE = 70., -110.
 TONE_HIGHLIGHT, TONE_SHADOW = 16., 8.
 STEPS = 7
@@ -384,15 +385,16 @@ def _match_value(small, params, key, low, high, base, error_of):
 
 
 def match_exposure(reference, reference_params, analysis, params):
-    """让这张的明暗和白平衡接近参考照片，只动亮度、色温和色调。中性像素不够时不动颜色。"""
+    """让这张的明暗和白平衡接近参考照片，只动曝光、色温和色调。中性像素不够时不动颜色。"""
     from smart import apply_operations
     ref_lab = render_lab(proxy(reference), reference_params)
     small = proxy(analysis)
     result = deepcopy(params)
     goal_l = float(np.median(ref_lab[..., 0]))
     base = render_lab(small, result)
-    light = _match_value(small, result, 'light', -1., 1., base, lambda lab: float(np.median(lab[..., 0])) - goal_l)
-    result = apply_operations(result, [dict(parameter='light', mode='set', value=light)], small)[0]
+    # 曝光差是整体的，高光也要跟着走，所以用曝光，不用只推中间调的 light。
+    exposure = _match_value(small, result, 'exposure', MATCH_EV[0], MATCH_EV[1], base, lambda lab: float(np.median(lab[..., 0])) - goal_l)
+    result = apply_operations(result, [dict(parameter='exposure', mode='set', value=exposure)], small)[0]
     goal = _neutral_cast(ref_lab)
     if goal is not None:
         for position, key in ((0, 'tint'), (1, 'temperature')):
@@ -403,4 +405,4 @@ def match_exposure(reference, reference_params, analysis, params):
             value = _match_value(small, result, key, max(-1., start - MATCH_COLOR_LIMIT), min(1., start + MATCH_COLOR_LIMIT), base,
                                  lambda lab, position=position: (_neutral_cast(lab) or goal)[position] - goal[position])
             result = apply_operations(result, [dict(parameter=key, mode='set', value=value)], small)[0]
-    return dict(light=float(result['light']), temperature=float(result['temperature']), tint=float(result['tint']))
+    return dict(exposure=float(result['exposure']), temperature=float(result['temperature']), tint=float(result['tint']))
