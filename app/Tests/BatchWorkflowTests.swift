@@ -249,4 +249,31 @@ import Testing
         #expect(decoded.parameters.local["selection-1"] == nil)
         #expect(decoded.name == file.deletingPathExtension().lastPathComponent)
     }
+
+    @Test func webImportNeverOverwritesAndStripsPaths() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("web-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(WebImportController.uniqueDestination(in: folder, suggested: "../../evil.jpg").lastPathComponent == "evil.jpg")
+        try Data([1]).write(to: folder.appendingPathComponent("a.jpg"))
+        #expect(WebImportController.uniqueDestination(in: folder, suggested: "a.jpg").lastPathComponent == "a-2.jpg")
+    }
+
+    @Test func webImportTakesPhotosAndUnpacksZipsButIgnoresOtherFiles() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("web-\(UUID().uuidString)")
+        let inner = folder.appendingPathComponent("album")
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data([1]).write(to: inner.appendingPathComponent("one.JPG"))
+        try Data([1]).write(to: inner.appendingPathComponent("two.cr3"))
+        try Data([1]).write(to: inner.appendingPathComponent("note.txt"))
+        let zip = folder.appendingPathComponent("album.zip")
+        let pack = Process(); pack.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        pack.arguments = ["-c", "-k", inner.path, zip.path]
+        try pack.run(); pack.waitUntilExit()
+        let names = WebImportController.photos(from: zip).map { ($0 as NSString).lastPathComponent }
+        #expect(names.sorted() == ["one.JPG", "two.cr3"])
+        #expect(WebImportController.photos(from: inner.appendingPathComponent("one.JPG")).count == 1)
+        #expect(WebImportController.photos(from: inner.appendingPathComponent("note.txt")).isEmpty)
+    }
 }
