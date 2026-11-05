@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     @Bindable var store: WorkspaceStore
+    @Environment(\.openWindow) private var openWindow
     var body: some View {
         VStack(spacing: 0) {
             WorkspaceHeader(store: store)
@@ -60,7 +61,9 @@ struct ContentView: View {
             Button("好") { store.error = nil }
         } message: { Text(store.error ?? "") }
         .sheet(isPresented: $store.showSyncOptions) { SyncSheet(store: store).preferredColorScheme(.dark) }
-        .sheet(isPresented: $store.showWebImport) { WebImportSheet(controller: store.webImport).preferredColorScheme(.dark) }
+        .onChange(of: store.showWebImport) { _, show in
+            if show { openWindow(id: "web-import"); store.showWebImport = false }
+        }
         .sheet(isPresented: $store.showCull) { CullSheet(store: store).preferredColorScheme(.dark) }
         .sheet(isPresented: $store.showShortcuts) { ShortcutsSheet().preferredColorScheme(.dark) }
         .sheet(isPresented: $store.showAutoImport) { AutoImportSheet(store: store).preferredColorScheme(.dark) }
