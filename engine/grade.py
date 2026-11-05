@@ -248,7 +248,11 @@ def local_mask(analysis,name,feather,W,manual_masks=None):
                 mask=Image.new('L',image.size,0);draw=ImageDraw.Draw(mask)
                 l,t,r,b=selection['box'];draw.rectangle((int(l*image.width),int(t*image.height),int(r*image.width),int(b*image.height)),fill=255)
                 m=np.asarray(mask,dtype=np.float32)/255
-        cache[key]=np.clip(blur(m,max(2,feather*W/25)),0,1) if feather>.02 else m
+        m=np.clip(blur(m,max(2,feather*W/25)),0,1) if feather>.02 else m
+        # 人物的分割边界粗，羽化后会漫出轮廓发虚；贴回照片真实边缘。其他区域本来就要宽过渡。
+        if selection is None and name=='person':
+            m=np.clip(_guided(analysis.lab[...,0].astype(np.float32)/100,m.astype(np.float32),max(W//120,4),eps=2e-4),0,1)
+        cache[key]=m
     return cache[key]
 
 

@@ -9,6 +9,8 @@ struct FilmstripView: View {
                 Text("已选 \(store.targets.count) 张").fontWeight(.semibold)
                 Button("同步…") { store.showSyncOptions = true }.disabled(store.controlsBlocked)
                     .help("选择要带给其余所选照片的设置（⇧⌘S）")
+                Button("匹配曝光") { store.matchExposure() }.disabled(store.controlsBlocked)
+                    .help("让所选照片的明暗和白平衡接近当前这张")
             } else {
                 Text("当前 1 张").foregroundStyle(.secondary)
             }

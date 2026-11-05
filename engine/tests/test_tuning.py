@@ -65,6 +65,25 @@ class TuningTests(unittest.TestCase):
         params, _ = tuning.solve_goal(styled, goal('warmth', 'strong'), bright)
         self.assertEqual((params['highlight_chroma'], params['highlight_hue']), (5., 20.))
 
+    def test_match_exposure_moves_a_darker_photo_toward_the_reference(self):
+        dark = np.asarray(self.analysis.image, np.float32) * .55
+        image = Image.fromarray(dark.astype(np.uint8))
+        probabilities = np.zeros((150, 128, 128), np.float32)
+        probabilities[2, :64] = 1; probabilities[13, 64:] = 1
+        labels = {i: 'other%d' % i for i in range(150)}; labels[2] = 'sky'; labels[13] = 'earth'
+        target = Analysis(image, probability_result=(probabilities, labels))
+        result = tuning.match_exposure(self.analysis, neutral(), target, neutral())
+        self.assertGreater(result['light'], .1)
+        params = dict(neutral(), **result)
+        reference = np.median(self.rendered(neutral())[..., 0])
+        before = np.median(tuning.render_lab(tuning.proxy(target), neutral())[..., 0])
+        after = np.median(tuning.render_lab(tuning.proxy(target), params)[..., 0])
+        self.assertLess(abs(after - reference), abs(before - reference))
+
+    def test_match_exposure_leaves_an_identical_photo_alone(self):
+        result = tuning.match_exposure(self.analysis, neutral(), self.analysis, neutral())
+        self.assertEqual(result, dict(light=0., temperature=0., tint=0.))
+
     def test_warmth_changes_only_the_named_region(self):
         params, report = tuning.solve_goal(neutral(), goal('warmth', 'slight', region='sky'), self.analysis)
         self.assertTrue(report['reached'], report)

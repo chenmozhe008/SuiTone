@@ -539,6 +539,17 @@ class EngineTests(unittest.TestCase):
         from smart import neutral
         return neutral()
 
+    def test_person_mask_stays_on_the_subject_edge(self):
+        from grade import local_mask
+        image=Image.new('RGB',(400,300),(220,160,60))
+        image.paste((20,20,30),(150,0,250,300))
+        context=self.context(image)
+        person=np.zeros((300,400),np.float32);person[:,140:260]=1
+        context.person=person
+        mask=local_mask(context,'person',.5,400)
+        self.assertLess(float(mask[150,120]),.3)
+        self.assertGreater(float(mask[150,200]),.7)
+
     def export_fixture(self,root,size=(600,400)):
         image=Image.effect_noise(size,40).convert('RGB')
         source=root/'photo.jpg';image.save(source,exif=Image.Exif())

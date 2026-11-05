@@ -113,14 +113,20 @@ extension WorkspaceStore {
         schedulePreview(); refreshGrid(); loadStyleTiles(); loadAnalysis()
     }
 
-    func saveMyStyle() {
+    /// 当前照片的调整里能带给别的照片的部分。
+    func currentStyleParameters() -> AdjustmentParameters? {
         finishEditing()
-        guard let photo = current else { return }
+        guard let photo = current else { return nil }
         var params = photo.parameters
         params.rotation = 0; params.angle = 0; params.rotationExpanded = false; params.flip = ""; params.crop = nil
         params.regions = [:]  // 参考图反推的区域目标色属于原照片，不随风格带走
         params.manualMasks = [:]
         params.local = params.local.filter { !$0.key.hasPrefix("selection-") }
+        return params
+    }
+
+    func saveMyStyle() {
+        guard let params = currentStyleParameters() else { return }
         let name = "我的风格 \(myStyles.count + 1)"
         myStyles.append(MyStyle(name: name, parameters: params))
         status = "已存为\(name)"

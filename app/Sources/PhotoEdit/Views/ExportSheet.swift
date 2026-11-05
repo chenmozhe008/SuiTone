@@ -42,6 +42,9 @@ struct ExportSheet: View {
             }.padding(.horizontal, 22).padding(.vertical, 14)
         }
         .frame(width: 860, height: 660)
+        // 打开窗口时焦点不落在输入框里，否则占位文字上一直有光标。
+        .focusable(false)
+        .onAppear { DispatchQueue.main.async { NSApp.keyWindow?.makeFirstResponder(nil) } }
         .alert("存为预设", isPresented: $naming) {
             TextField("预设名称", text: $newPresetName)
             Button("存储") { store.addExportPreset(named: newPresetName); newPresetName = "" }
@@ -102,7 +105,7 @@ struct ExportSheet: View {
     // MARK: 分组
 
     private var location: some View {
-        section("location", "导出位置", summary: FileManager.default.displayName(atPath: store.exportFolder)) {
+        section("location", "导出位置", summary: Self.folderTitle(store.exportFolder)) {
             row("文件夹") {
                 Text(store.exportFolder).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 Button("选择…") { store.chooseExportFolder() }
@@ -118,6 +121,10 @@ struct ExportSheet: View {
                 }.labelsHidden().fixedSize()
             }
         }
+    }
+
+    private static func folderTitle(_ path: String) -> String {
+        path == FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first?.path ? "桌面" : (path as NSString).lastPathComponent
     }
 
     private var fileNaming: some View {

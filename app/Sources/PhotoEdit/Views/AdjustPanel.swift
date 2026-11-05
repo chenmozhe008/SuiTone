@@ -119,7 +119,12 @@ struct AdjustPanel: View {
                     }
                 }
             }
-            Button("存为我的风格", systemImage: "plus") { store.saveMyStyle() }
+            HStack(spacing: 6) {
+                Button("存为我的风格", systemImage: "plus") { store.saveMyStyle() }
+                Spacer(minLength: 0)
+                Button("载入文件…") { store.importStyleFile() }.help("载入同事发来的风格文件")
+                Button("存成文件…") { store.exportStyleFile() }.disabled(store.current == nil).help("把当前调整存成文件，发给同事")
+            }
         }
     }
 

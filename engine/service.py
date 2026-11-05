@@ -695,6 +695,20 @@ class Engine:
         return dict(directory=str(batch),files=files,failed=failed,skipped=sum(o is None for o in outcomes),
                     lut_note='LUT 只包含全局曝光、对比与饱和；分区、自动黑白点、去雾、修补和人像不包含在内。')
 
+    def match_exposure(self,reference,items):
+        import tuning
+        source,_=self.analysis(reference['id'])
+        source_params=parameters(reference.get('params',{}))
+        tuning.proxy(source)
+        results=[]
+        self.progress=dict(done=0,total=len(items),name='匹配曝光')
+        for done,item in enumerate(items):
+            asset=self.asset(item['id'])
+            self.progress=dict(done=done,total=len(items),name=asset.path.name)
+            context,_=self.analysis(item['id'])
+            results.append(dict(id=item['id'],**tuning.match_exposure(source,source_params,context,parameters(item.get('params',{})))))
+        return dict(results=results)
+
     def export_folder(self,folder,count,subfolder):
         # 没指定子文件夹时沿用老规矩：单张直接放，多张新建 SuiTone-时间。
         if subfolder is not None:
@@ -827,6 +841,7 @@ def serve(root, token, watch_stdin=True):
                 with engine.lock:
                     if self.path=='/scan':result=engine.scan_paths(data['paths'])
                     elif self.path=='/import': result=engine.import_paths(data['paths'])
+                    elif self.path=='/match-exposure': result=engine.match_exposure(data['reference'],data['items'])
                     elif self.path=='/analyze': result=engine.analyze(data['id'])
                     elif self.path=='/bake-geometry': result=engine.bake_geometry(data['id'],data.get('params',{}))
                     elif self.path=='/preview': result=engine.preview(data['id'],data.get('params',{}),data.get('quality'))

@@ -211,6 +211,12 @@ final class WorkspaceStore {
     var exportOptions = ExportOptions()
     var showExportOptions = false
     var showSyncOptions = false
+    var showAutoImport = false
+    var importStyle = WorkspaceStore.savedImportStyle()
+    var autoImport = WorkspaceStore.savedAutoImport()
+    var autoImportTask: Task<Void, Never>?
+    var autoImportWaiting: [String: Int] = [:]
+    var autoImportCount = 0
     var exportFolder = WorkspaceStore.savedExportFolder()
     var exportPresets = WorkspaceStore.savedExportPresets()
     var selectedExportPreset = ExportPreset.builtins[0].id
@@ -451,6 +457,7 @@ final class WorkspaceStore {
             for index in ((options["markExcluded"] as? String) ?? "").split(separator: ",").compactMap({ Int($0) }) where photos.indices.contains(index) { photos[index].excluded = true }
             if options["gridOnLaunch"] != nil { grid = true }
             if options["openSheet"] as? String == "sync" { showSyncOptions = true }
+            if options["openSheet"] as? String == "autoimport" { showAutoImport = true }
             if options["openSheet"] as? String == "export" { showExportOptions = true }
             if let tab = options["openTab"] as? String { inspectorTab = tab }
             // 验收截图用：直接进「从 AI 改图画选区」的状态。`-aiSelection 1`

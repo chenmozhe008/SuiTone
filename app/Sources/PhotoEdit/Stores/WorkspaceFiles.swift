@@ -1,3 +1,4 @@
+import SwiftUI
 import AppKit
 
 extension WorkspaceStore {
@@ -5,10 +6,15 @@ extension WorkspaceStore {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = !reference; panel.canChooseFiles = true; panel.allowsMultipleSelection = true
         panel.message = reference ? "选择参考图，匹配色彩与影调" : "选择照片或文件夹"
-        if panel.runModal() == .OK { importURLs(panel.urls, reference: reference) }
+        if !reference {
+            let accessory = NSHostingView(rootView: ImportPanelAccessory(store: self))
+            accessory.frame.size = accessory.fittingSize
+            panel.accessoryView = accessory; panel.isAccessoryViewDisclosed = true
+        }
+        if panel.runModal() == .OK { importURLs(panel.urls, reference: reference, style: reference ? .none : importStyle) }
     }
 
-    func importURLs(_ urls: [URL], reference: Bool = false) {
+    func importURLs(_ urls: [URL], reference: Bool = false, style: ImportStyle = .none) {
         guard !controlsBlocked else { return }
         // 空工作区里导入＝开一个新图集；已经有照片时再导入，照片并进当前图集。
         let startsNewAlbum = photos.isEmpty
@@ -63,6 +69,8 @@ extension WorkspaceStore {
                     }
                     refreshGrid(); loadStyleTiles()
                     if analysis == nil { loadAnalysis() }
+                    importing = false
+                    await runStyle(style, on: addedIDs)
                 }
             } catch { self.error = error.localizedDescription }
         }
@@ -83,31 +91,34 @@ extension WorkspaceStore {
     func export() {
         let items = targets
         guard !items.isEmpty else { return }
+        showExportOptions = false
+        Task { await performExport(items: items, options: exportOptions) }
+    }
+
+    func performExport(items: [PhotoRecord], options: ExportOptions) async {
         let destination = URL(fileURLWithPath: exportFolder)
-        busy = true; showExportOptions = false; status = "正在全尺寸导出…"
-        Task {
-            defer { busy = false }
-            let progressTask = Task {
-                while !Task.isCancelled {
-                    if let (done,total,name) = try? await engine.progress(), total > 0 {
-                        status = "导出 \(min(done + 1,total))/\(total) · \(name)"
-                    }
-                    try? await Task.sleep(for: .seconds(1))
+        busy = true; status = "正在导出…"
+        defer { busy = false }
+        let progressTask = Task {
+            while !Task.isCancelled {
+                if let (done,total,name) = try? await engine.progress(), total > 0 {
+                    status = "导出 \(min(done + 1,total))/\(total) · \(name)"
                 }
+                try? await Task.sleep(for: .seconds(1))
             }
-            defer { progressTask.cancel() }
-            do {
-                var options = exportOptions; options.lut = false
-                let body: [String: Any] = ["items": try items.map { ["id": $0.assetID, "params": try EngineClient.object($0.parameters), "quality": try EngineClient.object($0.quality)] },
-                                           "destination": destination.path, "options": try EngineClient.object(options)]
-                let result: ExportResponse = try await engine.request("export", body: body)
-                lastExport = result.directory
-                status = Self.exportSummary(result)
-                if let failed = result.failed, !failed.isEmpty {
-                    self.error = "有 \(failed.count) 张没有导出成功：" + failed.prefix(3).map(\.name).joined(separator: "、")
-                }
-            } catch { self.error = error.localizedDescription }
         }
+        defer { progressTask.cancel() }
+        do {
+            var options = options; options.lut = false
+            let body: [String: Any] = ["items": try items.map { ["id": $0.assetID, "params": try EngineClient.object($0.parameters), "quality": try EngineClient.object($0.quality)] },
+                                       "destination": destination.path, "options": try EngineClient.object(options)]
+            let result: ExportResponse = try await engine.request("export", body: body)
+            lastExport = result.directory
+            status = Self.exportSummary(result)
+            if let failed = result.failed, !failed.isEmpty {
+                self.error = "有 \(failed.count) 张没有导出成功：" + failed.prefix(3).map(\.name).joined(separator: "、")
+            }
+        } catch { self.error = error.localizedDescription }
     }
 
     nonisolated static func exportSummary(_ result: ExportResponse) -> String {

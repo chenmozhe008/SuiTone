@@ -134,4 +134,24 @@ import Testing
         let result = ExportResponse(directory: "/tmp", files: ["a"], lutNote: "", failed: [ExportFailure(name: "b", error: "x")], skipped: 2)
         #expect(WorkspaceStore.exportSummary(result) == "已导出 1 张，跳过已有 2 张，失败 1 张")
     }
+
+    @Test func autoImportWaitsUntilAFileStopsGrowing() {
+        let seen: Set<String> = ["old.jpg"]
+        #expect(WorkspaceStore.readyPaths(current: ["old.jpg": 9, "a.jpg": 10], previous: ["old.jpg": 9, "a.jpg": 5], seen: seen).isEmpty)
+        #expect(WorkspaceStore.readyPaths(current: ["a.jpg": 10], previous: ["a.jpg": 10], seen: seen) == ["a.jpg"])
+        #expect(WorkspaceStore.readyPaths(current: ["a.jpg": 0], previous: ["a.jpg": 0], seen: seen).isEmpty)
+        #expect(WorkspaceStore.readyPaths(current: ["old.jpg": 9], previous: ["old.jpg": 9], seen: seen).isEmpty)
+    }
+
+    @Test func folderScanOnlySeesPhotosInTheFirstLevel() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("watch-\(UUID().uuidString)")
+        let nested = folder.appendingPathComponent("子目录")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data([1, 2]).write(to: folder.appendingPathComponent("a.JPG"))
+        try Data([1]).write(to: folder.appendingPathComponent("b.txt"))
+        try Data([1]).write(to: nested.appendingPathComponent("c.jpg"))
+        let found = WorkspaceStore.folderPhotos(folder.path)
+        #expect(found.count == 1 && found.values.first == 2 && found.keys.first?.hasSuffix("a.JPG") == true)
+    }
 }

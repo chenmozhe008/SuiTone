@@ -1,0 +1,206 @@
+import AppKit
+import Foundation
+import UniformTypeIdentifiers
+
+/// 导入时套用的风格：内置风格、我的风格，或者不套用。
+enum ImportStyle: Hashable, Codable {
+    case none
+    case builtin(String)
+    case mine(UUID)
+}
+
+/// 自动导入设置。监听文件夹只看第一层，开启时已经在里面的照片不算新照片。
+struct AutoImportSettings: Codable, Equatable {
+    var enabled = false
+    var folder = ""
+    var style = ImportStyle.none
+    var autoExport = false
+    var exportPreset = ExportPreset.builtins[0].id
+}
+
+extension WorkspaceStore {
+    static let autoImportKey = "autoImport"
+    static let importStyleKey = "importStyle"
+
+    static func savedAutoImport() -> AutoImportSettings {
+        guard let data = UserDefaults.standard.data(forKey: autoImportKey),
+              var settings = try? JSONDecoder().decode(AutoImportSettings.self, from: data) else { return AutoImportSettings() }
+        // 重开 App 不自动继续监听：相机没连着时，用户不一定记得它还开着。
+        settings.enabled = false
+        return settings
+    }
+
+    static func savedImportStyle() -> ImportStyle {
+        guard let data = UserDefaults.standard.data(forKey: importStyleKey),
+              let style = try? JSONDecoder().decode(ImportStyle.self, from: data) else { return .none }
+        return style
+    }
+
+    func setImportStyle(_ style: ImportStyle) {
+        importStyle = style
+        UserDefaults.standard.set(try? JSONEncoder().encode(style), forKey: Self.importStyleKey)
+    }
+
+    /// 导入后把选中的风格套到新照片上；风格已被删除时什么也不做。
+    func runStyle(_ style: ImportStyle, on ids: [String]) async {
+        let items = photos.filter { ids.contains($0.id) }
+        guard !items.isEmpty else { return }
+        switch style {
+        case .none: return
+        case .builtin(let id):
+            runPhotoOperation(.style(id), items: items, label: "应用\(styles.first { $0.id == id }?.title ?? "风格")")
+        case .mine(let id):
+            guard let mine = myStyles.first(where: { $0.id == id }) else { return }
+            runPhotoOperation(.personalStyle(mine.parameters, name: mine.name), items: items, label: "应用" + mine.name)
+        }
+        await batchTask?.value
+    }
+
+    func updateAutoImport(_ settings: AutoImportSettings) {
+        let wasOn = autoImport.enabled
+        autoImport = settings
+        UserDefaults.standard.set(try? JSONEncoder().encode(settings), forKey: Self.autoImportKey)
+        if settings.enabled && (!wasOn || autoImportTask == nil) { startAutoImport() }
+        if !settings.enabled { stopAutoImport() }
+    }
+
+    func stopAutoImport() {
+        autoImportTask?.cancel(); autoImportTask = nil
+        autoImport.enabled = false
+        autoImportWaiting = [:]
+    }
+
+    /// 文件夹第一层里的照片。相机传到一半的文件也会被列出来，由 `readyPaths` 把关。
+    nonisolated static func folderPhotos(_ folder: String) -> [String: Int] {
+        let url = URL(fileURLWithPath: folder)
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
+        let items = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
+        var found: [String: Int] = [:]
+        for item in items where autoImportExtensions.contains(item.pathExtension.lowercased()) {
+            guard let values = try? item.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+            found[item.path] = values.fileSize ?? 0
+        }
+        return found
+    }
+
+    nonisolated static let autoImportExtensions: Set<String> = ["jpg", "jpeg", "png", "tif", "tiff", "heic", "heif", "dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2"]
+
+    /// 连续两次大小不变且不为空才算传完；返回可导入的路径，并更新下一轮要比较的大小。
+    nonisolated static func readyPaths(current: [String: Int], previous: [String: Int], seen: Set<String>) -> [String] {
+        current.filter { !seen.contains($0.key) && $0.value > 0 && previous[$0.key] == $0.value }.keys.sorted()
+    }
+
+    private func startAutoImport() {
+        autoImportTask?.cancel()
+        let folder = autoImport.folder
+        var seen = Set(Self.folderPhotos(folder).keys)
+        autoImportCount = 0
+        status = "正在监听 \((folder as NSString).lastPathComponent)"
+        autoImportTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, !Task.isCancelled else { return }
+                let current = Self.folderPhotos(folder)
+                let ready = Self.readyPaths(current: current, previous: self.autoImportWaiting, seen: seen)
+                self.autoImportWaiting = current
+                // 用户正在操作时先攒着，空下来再处理；不抢正在进行的调整。
+                guard !ready.isEmpty, !self.controlsBlocked else { continue }
+                seen.formUnion(ready)
+                await self.processAutoImport(ready)
+            }
+        }
+    }
+
+    private func processAutoImport(_ paths: [String]) async {
+        let ids = await importQuietly(paths)
+        guard !ids.isEmpty else { return }
+        autoImportCount += ids.count
+        await runStyle(autoImport.style, on: ids)
+        if autoImport.autoExport, let preset = (ExportPreset.builtins + exportPresets).first(where: { $0.id == autoImport.exportPreset }) {
+            await performExport(items: photos.filter { ids.contains($0.id) }, options: preset.options)
+        }
+    }
+
+    /// 监听到的新照片悄悄进当前图集：不切照片、不开整批预览，不打断正在调的那张。
+    private func importQuietly(_ paths: [String]) async -> [String] {
+        var added: [String] = []
+        let startsNew = photos.isEmpty
+        for path in paths {
+            do {
+                let result: ImportResponse = try await engine.request("import", body: ["paths": [path]])
+                for item in result.photos where !photos.contains(where: { $0.id == item.id }) {
+                    var record = PhotoRecord(imported: item, assetID: item.id)
+                    record.ready = true; photos.append(record)
+                    added.append(item.id)
+                }
+            } catch { status = "没能导入 \((path as NSString).lastPathComponent)" }
+        }
+        guard !added.isEmpty else { return [] }
+        if startsNew, let first = added.first { activate(first); selectedIDs = [first] }
+        adoptImportedPhotos(intoNewAlbum: startsNew, title: (autoImport.folder as NSString).lastPathComponent, source: autoImport.folder)
+        refreshGrid()
+        return added
+    }
+
+    // MARK: 匹配曝光
+
+    func matchExposure() {
+        finishEditing()
+        guard let source = current, !controlsBlocked else { return }
+        let items = targets.filter { $0.id != source.id }
+        guard !items.isEmpty else { return }
+        batchWorking = true; progressDone = 0; progressTotal = items.count
+        status = "正在匹配曝光"
+        batchTask = Task {
+            defer { batchWorking = false; batchTask = nil }
+            struct Item: Decodable { var id: String; var light: Double; var temperature: Double; var tint: Double }
+            struct Response: Decodable { var results: [Item] }
+            do {
+                let body: [String: Any] = [
+                    "reference": ["id": source.assetID, "params": try EngineClient.object(source.parameters)],
+                    "items": try items.map { ["id": $0.assetID, "params": try EngineClient.object($0.parameters)] },
+                ]
+                let response: Response = try await engine.request("match-exposure", body: body)
+                let before = capture(items)
+                for result in response.results {
+                    for i in photos.indices where photos[i].assetID == result.id && items.contains(where: { $0.id == photos[i].id }) {
+                        photos[i].parameters.light = result.light
+                        photos[i].parameters.temperature = result.temperature
+                        photos[i].parameters.tint = result.tint
+                        photos[i].previewPath = nil
+                    }
+                }
+                recordChange("匹配曝光", before: before)
+                status = "已匹配曝光：\(items.count) 张"
+                refreshGrid()
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    // MARK: 风格文件
+
+    static let styleFileExtension = "suistyle"
+
+    func exportStyleFile() {
+        guard let parameters = currentStyleParameters() else { return }
+        let panel = NSSavePanel(); panel.nameFieldStringValue = (current?.lookName ?? "我的风格") + "." + Self.styleFileExtension
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let style = MyStyle(name: url.deletingPathExtension().lastPathComponent, parameters: parameters)
+            try JSONEncoder().encode(style).write(to: url, options: .atomic)
+            status = "已存储风格文件"
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func importStyleFile() {
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: Self.styleFileExtension) ?? .json, .json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            var style = try JSONDecoder().decode(MyStyle.self, from: Data(contentsOf: url))
+            style.id = UUID()
+            myStyles.append(style)
+            styleFamily = "mine"
+            status = "已载入风格：\(style.name)"
+        } catch { self.error = "这个文件不是风格文件" }
+    }
+}
