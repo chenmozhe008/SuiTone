@@ -1,0 +1,182 @@
+import SwiftUI
+import WebKit
+
+/// 从网页导入：在内置浏览器里登录任意照片平台，点平台自己的下载，文件自动进当前图集。
+/// 只接收下载的文件，不读取网页内容，也不替用户操作平台。
+@MainActor
+final class WebImportController: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+    static let lastAddressKey = "webImportAddress"
+    static let defaultAddress = "https://work.pailixiang.com/workpanel"
+
+    let webView: WKWebView
+    @Published var address = UserDefaults.standard.string(forKey: lastAddressKey) ?? defaultAddress
+    @Published var downloading = 0
+    @Published var finished = 0
+    @Published var skipped = 0
+    private(set) var folder: URL?
+    private var destinations: [ObjectIdentifier: URL] = [:]
+    private let root: URL
+    private let received: ([String]) -> Void
+
+    init(root: URL = WebImportController.defaultRoot, received: @escaping ([String]) -> Void) {
+        self.root = root
+        self.received = received
+        webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        super.init()
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+    }
+
+    nonisolated static var defaultRoot: URL {
+        FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0].appendingPathComponent("随心 AI 修图导入")
+    }
+
+    func open() {
+        var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.contains("://") { text = "https://" + text }
+        guard let url = URL(string: text), url.scheme == "https" || url.scheme == "http" else { return }
+        address = text
+        UserDefaults.standard.set(text, forKey: Self.lastAddressKey)
+        webView.load(URLRequest(url: url))
+    }
+
+    // MARK: 文件
+
+    /// 同名不覆盖，后面加序号。
+    nonisolated static func uniqueDestination(in folder: URL, suggested: String) -> URL {
+        let safe = (suggested as NSString).lastPathComponent
+        let name = safe.isEmpty || safe == "/" ? "photo.jpg" : safe
+        let stem = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+        var candidate = folder.appendingPathComponent(name), index = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = folder.appendingPathComponent(ext.isEmpty ? "\(stem)-\(index)" : "\(stem)-\(index).\(ext)")
+            index += 1
+        }
+        return candidate
+    }
+
+    /// 下载到的是照片就直接用，是 zip 就解到同名文件夹再找照片。其他文件不进图集。
+    nonisolated static func photos(from file: URL) -> [String] {
+        let ext = file.pathExtension.lowercased()
+        if WorkspaceStore.autoImportExtensions.contains(ext) { return [file.path] }
+        guard ext == "zip" else { return [] }
+        let target = uniqueDestination(in: file.deletingLastPathComponent(), suggested: file.deletingPathExtension().lastPathComponent)
+        let unzip = Process()
+        unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        unzip.arguments = ["-x", "-k", file.path, target.path]
+        guard (try? unzip.run()) != nil else { return [] }
+        unzip.waitUntilExit()
+        guard unzip.terminationStatus == 0, let items = FileManager.default.enumerator(at: target, includingPropertiesForKeys: nil) else { return [] }
+        return items.compactMap { $0 as? URL }
+            .filter { WorkspaceStore.autoImportExtensions.contains($0.pathExtension.lowercased()) && !$0.path.contains("__MACOSX") }
+            .map(\.path).sorted()
+    }
+
+    private func sessionFolder() throws -> URL {
+        if let folder { return folder }
+        let formatter = DateFormatter(); formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let created = root.appendingPathComponent(formatter.string(from: Date()))
+        try FileManager.default.createDirectory(at: created, withIntermediateDirectories: true)
+        folder = created
+        return created
+    }
+
+    // MARK: 浏览器
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        action.shouldPerformDownload ? .download : .allow
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        let attachment = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") == true
+        return attachment || !response.canShowMIMEType ? .download : .allow
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { start(download) }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { start(download) }
+
+    private func start(_ download: WKDownload) {
+        download.delegate = self
+        downloading += 1
+    }
+
+    /// 平台在新窗口打开的页面（包括下载链接）留在同一个窗口。
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if action.targetFrame == nil { webView.load(action.request) }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let url = webView.url?.absoluteString { address = url }
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
+        guard let folder = try? sessionFolder() else { downloading -= 1; return nil }
+        let destination = Self.uniqueDestination(in: folder, suggested: suggestedFilename)
+        destinations[ObjectIdentifier(download)] = destination
+        return destination
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        downloading -= 1
+        guard let file = destinations.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        Task {
+            let paths = await Task.detached { Self.photos(from: file) }.value
+            if paths.isEmpty { skipped += 1 } else { finished += paths.count; received(paths) }
+        }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        downloading -= 1
+        destinations.removeValue(forKey: ObjectIdentifier(download))
+        skipped += 1
+    }
+}
+
+private struct WebViewHost: NSViewRepresentable {
+    let webView: WKWebView
+    func makeNSView(context: Context) -> WKWebView { webView }
+    func updateNSView(_ nsView: WKWebView, context: Context) {}
+}
+
+struct WebImportSheet: View {
+    @StateObject private var controller: WebImportController
+    @Environment(\.dismiss) private var dismiss
+
+    init(store: WorkspaceStore) {
+        _controller = StateObject(wrappedValue: WebImportController { [weak store] paths in store?.importDownloaded(paths) })
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button { controller.webView.goBack() } label: { Image(systemName: "chevron.left") }.help("后退")
+                Button { controller.webView.reload() } label: { Image(systemName: "arrow.clockwise") }.help("刷新")
+                TextField("照片平台的网址", text: $controller.address).textFieldStyle(.roundedBorder).onSubmit { controller.open() }
+                Button("打开") { controller.open() }
+                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+            }.padding(12)
+            Divider()
+            WebViewHost(webView: controller.webView)
+            Divider()
+            HStack(spacing: 10) {
+                if controller.downloading > 0 { ProgressView().controlSize(.small) }
+                Text(statusText).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+                if let folder = controller.folder {
+                    Button("显示文件") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+                }
+            }.padding(.horizontal, 14).frame(height: 40)
+        }
+        .frame(width: 1180, height: 780)
+        .onAppear { controller.open() }
+    }
+
+    private var statusText: String {
+        var parts: [String] = []
+        if controller.downloading > 0 { parts.append("正在下载 \(controller.downloading) 个") }
+        if controller.finished > 0 { parts.append("已加入图集 \(controller.finished) 张") }
+        if controller.skipped > 0 { parts.append("\(controller.skipped) 个文件不是照片或下载失败") }
+        return parts.isEmpty ? "登录平台后，点平台自己的下载，照片会自动加入当前图集" : parts.joined(separator: "，")
+    }
+}

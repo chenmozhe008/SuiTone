@@ -211,6 +211,7 @@ final class WorkspaceStore {
     var exportOptions = ExportOptions()
     var showExportOptions = false
     var showSyncOptions = false
+    var showWebImport = false
     var showCull = false
     var showShortcuts = false
     var cullMetrics: [String: CullMetrics] = [:]
@@ -223,6 +224,7 @@ final class WorkspaceStore {
     var autoImportTask: Task<Void, Never>?
     var autoImportWaiting: [String: Int] = [:]
     var autoImportCount = 0
+    var webImportQueue: Task<Void, Never>?
     var exportFolder = WorkspaceStore.savedExportFolder()
     var exportPresets = WorkspaceStore.savedExportPresets()
     var selectedExportPreset = ExportPreset.builtins[0].id
@@ -463,6 +465,7 @@ final class WorkspaceStore {
             for index in ((options["markExcluded"] as? String) ?? "").split(separator: ",").compactMap({ Int($0) }) where photos.indices.contains(index) { photos[index].excluded = true }
             if options["gridOnLaunch"] != nil { grid = true }
             if options["openSheet"] as? String == "sync" { showSyncOptions = true }
+            if options["openSheet"] as? String == "webimport" { showWebImport = true }
             if options["openSheet"] as? String == "cull" { showCull = true }
             if options["openSheet"] as? String == "shortcuts" { showShortcuts = true }
             if options["openSheet"] as? String == "autoimport" { showAutoImport = true }

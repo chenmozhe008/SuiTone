@@ -112,7 +112,7 @@ extension WorkspaceStore {
     }
 
     private func processAutoImport(_ paths: [String]) async {
-        let ids = await importQuietly(paths)
+        let ids = await importQuietly(paths, title: (autoImport.folder as NSString).lastPathComponent, source: autoImport.folder)
         guard !ids.isEmpty else { return }
         autoImportCount += ids.count
         await runStyle(autoImport.style, on: ids)
@@ -122,7 +122,7 @@ extension WorkspaceStore {
     }
 
     /// 监听到的新照片悄悄进当前图集：不切照片、不开整批预览，不打断正在调的那张。
-    private func importQuietly(_ paths: [String]) async -> [String] {
+    private func importQuietly(_ paths: [String], title: String, source: String) async -> [String] {
         var added: [String] = []
         let startsNew = photos.isEmpty
         for path in paths {
@@ -137,9 +137,21 @@ extension WorkspaceStore {
         }
         guard !added.isEmpty else { return [] }
         if startsNew, let first = added.first { activate(first); selectedIDs = [first] }
-        adoptImportedPhotos(intoNewAlbum: startsNew, title: (autoImport.folder as NSString).lastPathComponent, source: autoImport.folder)
+        adoptImportedPhotos(intoNewAlbum: startsNew, title: title, source: source)
         refreshGrid()
         return added
+    }
+
+    /// 从网页下载到的照片排队进当前图集；用户正在操作时等一等，不打断。
+    func importDownloaded(_ paths: [String]) {
+        let previous = webImportQueue
+        webImportQueue = Task { [weak self] in
+            await previous?.value
+            guard let self else { return }
+            while self.controlsBlocked { try? await Task.sleep(for: .milliseconds(300)) }
+            let source = (paths.first.map { ($0 as NSString).deletingLastPathComponent }) ?? ""
+            _ = await self.importQuietly(paths, title: "网页导入", source: source)
+        }
     }
 
     // MARK: 匹配曝光

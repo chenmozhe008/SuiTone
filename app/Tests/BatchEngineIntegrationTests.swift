@@ -130,4 +130,37 @@ import Testing
         let crop = try #require(store.photos[1].parameters.crop)
         #expect(abs(crop[2] * Double(store.photos[1].imported.width) - crop[3] * Double(store.photos[1].imported.height)) < 1)
     }
+
+    /// 真的跑一遍浏览器下载：本地网页上点下载链接，照片要自动进图集。
+    @Test func webImportDownloadsFromAPageIntoTheAlbum() async throws {
+        let folder = try fixtureFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let site = folder.appendingPathComponent("site")
+        try FileManager.default.createDirectory(at: site, withIntermediateDirectories: true)
+        try photo(site.appendingPathComponent("live.png"), gray: 0.5)
+        try #"<a id="d" href="live.png" download>下载</a>"#.write(to: site.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        let port = Int.random(in: 42000...48000)
+        let server = Process()
+        server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        server.arguments = ["-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", site.path]
+        server.standardOutput = FileHandle.nullDevice; server.standardError = FileHandle.nullDevice
+        try server.run()
+        defer { server.terminate() }
+        try await Task.sleep(for: .seconds(1))
+        let store = makeStore(folder)
+        let controller = WebImportController(root: folder.appendingPathComponent("downloads")) { store.importDownloaded($0) }
+        controller.address = "http://127.0.0.1:\(port)/index.html"
+        controller.open()
+        var ready = false
+        for _ in 0..<75 where !ready {
+            try await Task.sleep(for: .milliseconds(200))
+            ready = (try? await controller.webView.evaluateJavaScript("document.getElementById('d') != null")) as? Bool ?? false
+        }
+        #expect(ready)
+        _ = try await controller.webView.evaluateJavaScript("document.getElementById('d').click(); 1")
+        await waitUntil { store.photos.count == 1 }
+        #expect(store.photos.first?.imported.name == "live.png")
+        #expect(controller.finished == 1 && controller.skipped == 0)
+        UserDefaults.standard.removeObject(forKey: WebImportController.lastAddressKey)
+    }
 }
