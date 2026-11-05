@@ -8,7 +8,7 @@
 
 ## 近期补充（2026-11-05）
 
-- **修图能力的全部待办和进度在 `docs/RETOUCH_ROADMAP.md` 顶部。**
+- **修图能力的全部待办和进度在 `docs/RETOUCH_ROADMAP.md` 顶部。当前优先做完软件功能，修图学习暂缓。**
 - **批量工作流（0.4.43，用户拍板学 Lightroom，不做场景模式）**：都做成通用功能，长在现有界面上：胶片条筛选和 P/X/U、`SyncSheet`、`ExportSheet`、`ImportViews`、`WorkspaceBatch`、`WorkspaceAutoImport`。标记沿用 `starred`（界面叫留用）和 `excluded`。多选时调整本来就作用于所选，所以没有「自动同步」开关。
 - **导出性能的结论**：渲染改用 float32 后，24MP 单路约 7.6 秒/张，两路约 4 秒/张（实测，测试集有重复照片，分析结果有缓存，真实批次可能略慢）；输出和 float64 相比每个像素最多差 1 级。限制长边时先缩再调色，长边 2048 约 2.5 秒/张。
 - **未验收**：导入面板下方的风格选择器（系统面板无法用启动参数打开）没截过图；PSD 没在真 Photoshop 里开过。PSD 现在每步修图一层：原图、移除杂物 N、AI 改图 N、调色结果。筛片设计见 `docs/CULLING_DESIGN.md`。mediapipe 必须 `--no-deps` 安装。
