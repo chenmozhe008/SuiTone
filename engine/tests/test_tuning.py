@@ -73,7 +73,7 @@ class TuningTests(unittest.TestCase):
         labels = {i: 'other%d' % i for i in range(150)}; labels[2] = 'sky'; labels[13] = 'earth'
         target = Analysis(image, probability_result=(probabilities, labels))
         result = tuning.match_exposure(self.analysis, neutral(), target, neutral())
-        self.assertGreater(result['light'], .1)
+        self.assertGreater(result['exposure'], .1)
         params = dict(neutral(), **result)
         reference = np.median(self.rendered(neutral())[..., 0])
         before = np.median(tuning.render_lab(tuning.proxy(target), neutral())[..., 0])
@@ -82,7 +82,7 @@ class TuningTests(unittest.TestCase):
 
     def test_match_exposure_leaves_an_identical_photo_alone(self):
         result = tuning.match_exposure(self.analysis, neutral(), self.analysis, neutral())
-        self.assertEqual(result, dict(light=0., temperature=0., tint=0.))
+        self.assertEqual(result, dict(exposure=0., temperature=0., tint=0.))
 
     def test_warmth_changes_only_the_named_region(self):
         params, report = tuning.solve_goal(neutral(), goal('warmth', 'slight', region='sky'), self.analysis)

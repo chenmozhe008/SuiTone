@@ -3,7 +3,7 @@ import re
 from pathlib import Path
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 MAX_LONG_EDGE = 20000
 SHARPEN = dict(none=0., screen=.35, print=.7)
@@ -87,6 +87,11 @@ def shrink_source(image, pixels, params, long_edge):
     if pixels is not None:
         pixels = cv2.resize(pixels, size, interpolation=cv2.INTER_AREA)
     return image.resize(size, Image.Resampling.LANCZOS), pixels
+
+
+def fit_layer(image, size):
+    """把修图过程中的一步对齐到成片尺寸。比例不同（AI 生成图换了比例）时居中裁，不拉变形。"""
+    return image if image.size == size else ImageOps.fit(image, size, Image.Resampling.LANCZOS)
 
 
 def sharpen(image, mode):

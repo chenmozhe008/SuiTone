@@ -50,9 +50,9 @@ import Testing
         store.currentID = store.photos[0].id
         store.selectedIDs = Set(store.photos.map(\.id))
         store.matchExposure()
-        await waitUntil { !store.batchWorking && store.photos[1].parameters.light != 0 }
+        await waitUntil { !store.batchWorking && store.photos[1].parameters.exposure != 0 }
         #expect(store.error == nil)
-        #expect(store.photos[1].parameters.light > 0.1)
+        #expect(store.photos[1].parameters.exposure > 0.1)
         #expect(store.canUndo)
 
         var options = ExportOptions()
@@ -73,13 +73,19 @@ import Testing
         try photo(watch.appendingPathComponent("existing.png"), gray: 0.5)
         let store = makeStore(folder)
         var settings = AutoImportSettings()
-        settings.enabled = true; settings.folder = watch.path; settings.autoExport = true; settings.exportPreset = "compressed-jpeg"
+        var parameters = AdjustmentParameters(); parameters.contrast = 0.3
+        let style = MyStyle(name: "监听风格", parameters: parameters)
+        store.myStyles = [style]
+        defer { store.myStyles = [] }
+        settings.enabled = true; settings.folder = watch.path; settings.style = .mine(style.id)
+        settings.autoExport = true; settings.exportPreset = "compressed-jpeg"
         store.updateAutoImport(settings)
         defer { store.stopAutoImport() }
         try await Task.sleep(for: .seconds(1))
         try photo(watch.appendingPathComponent("new.png"), gray: 0.4)
         await waitUntil { store.autoImportCount == 1 && !store.busy && store.lastExport != nil }
         #expect(store.photos.map(\.imported.name) == ["new.png"])
+        #expect(store.photos.first?.lookName == "监听风格" && store.photos.first?.parameters.contrast == 0.3)
         let out = FileManager.default.enumerator(atPath: folder.appendingPathComponent("out").path)?.compactMap { $0 as? String } ?? []
         #expect(out.contains { $0.hasSuffix("new.jpg") })
         store.stopAutoImport()

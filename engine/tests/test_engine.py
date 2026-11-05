@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import sys
 import unittest
+from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
@@ -568,8 +569,22 @@ class EngineTests(unittest.TestCase):
             data=Path(path).read_bytes()
             self.assertEqual(data[:4],b'8BPS')
             self.assertIn('调色结果'.encode('utf-16-be'),data)
-            self.assertIn('原图（未调色）'.encode('utf-16-be'),data)
+            self.assertIn('原图'.encode('utf-16-be'),data)
             with Image.open(path) as image:self.assertEqual(image.size,(300,200))
+
+    def test_psd_keeps_each_edit_as_its_own_aligned_layer(self):
+        import psd as psd_module
+        with TemporaryDirectory() as folder:
+            root=Path(folder);engine,asset,destination=self.export_fixture(root)
+            generated=root/'ai.png';Image.new('RGB',(300,300),(200,30,30)).save(generated)
+            asset.operations=[dict(box=[0.,0.,1.,1.],generated=str(generated))]
+            params=self.neutral_params();params['crop']=[0,0,.5,1]
+            captured=[]
+            with patch('psd.write',side_effect=lambda path,layers:captured.extend(layers)):
+                engine.export([dict(id=asset.id,params=params)],destination,dict(format='psd'))
+            self.assertEqual([name for name,_ in captured],['原图','AI 改图 1','调色结果'])
+            self.assertEqual({pixels.shape for _,pixels in captured},{captured[-1][1].shape})
+            self.assertGreater(captured[1][1][...,0].mean(),150)
 
     def test_cull_groups_only_chain_neighbours(self):
         import cull
@@ -663,10 +678,10 @@ class EngineTests(unittest.TestCase):
             engine,asset,destination=self.export_fixture(Path(folder))
             from unittest.mock import patch
             real=__import__('service').replay_operations;calls=[]
-            def flaky(item):
+            def flaky(item,stages=None):
                 calls.append(1)
                 if len(calls)==1:raise OSError('读不到文件')
-                return real(item)
+                return real(item,stages)
             with patch('service.replay_operations',side_effect=flaky),patch('service.EXPORT_MAX_WORKERS',1):
                 result=engine.export([dict(id=asset.id,params=self.neutral_params())]*2,destination,dict(format='jpeg'))
             self.assertEqual((len(result['files']),len(result['failed'])),(1,1))

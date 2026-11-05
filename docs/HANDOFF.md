@@ -11,7 +11,7 @@
 - **修图能力的全部待办和进度在 `docs/RETOUCH_ROADMAP.md` 顶部。**
 - **批量工作流（0.4.43，用户拍板学 Lightroom，不做场景模式）**：都做成通用功能，长在现有界面上：胶片条筛选和 P/X/U、`SyncSheet`、`ExportSheet`、`ImportViews`、`WorkspaceBatch`、`WorkspaceAutoImport`。标记沿用 `starred`（界面叫留用）和 `excluded`。多选时调整本来就作用于所选，所以没有「自动同步」开关。
 - **导出性能的结论**：渲染改用 float32 后，24MP 单路约 7.6 秒/张，两路约 4 秒/张（实测，测试集有重复照片，分析结果有缓存，真实批次可能略慢）；输出和 float64 相比每个像素最多差 1 级。限制长边时先缩再调色，长边 2048 约 2.5 秒/张。
-- **未验收**：导入面板下方的风格选择器（系统面板无法用启动参数打开）没截过图；PSD 没在真 Photoshop 里开过。筛片设计见 `docs/CULLING_DESIGN.md`。mediapipe 必须 `--no-deps` 安装。
+- **未验收**：导入面板下方的风格选择器（系统面板无法用启动参数打开）没截过图；PSD 没在真 Photoshop 里开过。PSD 现在每步修图一层：原图、移除杂物 N、AI 改图 N、调色结果。筛片设计见 `docs/CULLING_DESIGN.md`。mediapipe 必须 `--no-deps` 安装。
 
 ## 近期补充（2026-11-01）
 
@@ -105,7 +105,7 @@
 
 - SDK 27 缺 SwiftUI 宏插件、也没有 XCTest：`script/swift_env.sh` 改用 26.5 SDK，测试已改写成 Swift Testing。**跑测试只用 `./script/test.sh`**，不要直接 `swift test`。编辑器里 SourceKit 报的 “StateMacro not found / Cannot find type” 是误报，以实际编译为准。
 - `build_and_run.sh` 用 Apple Development 证书签名（钥匙串靠固定签名认 App）；`--build-only` 不关正在用的 App。用户可能开着 App，**重启前先确认**。
-- 验收截图不抢鼠标：`open -n -g dist/SuiTone.app --args -libraryDirectory tmp/ui-library -assistantProvider codex -importOnLaunch "a.jpg|b.jpg" -selectCount 2 -openTab adjust -localRegion sky -windowSize 1050x720`（`-assistantProvider codex` 避免读钥匙串在用户屏幕上弹窗），（**必须带 `-libraryDirectory`，否则测试照片会写进用户真实图集**；`-openSheet sync|export`、`-gridOnLaunch`、`-markPicked 0,1` 可直接打开对应界面）等约 20 秒导入完成后用 `script/window_id.swift`（文件头有编译和用法）取窗口号，`screencapture -l` 截图，再 `kill` 掉这个测试进程。测试样片、截图放项目 `tmp/`，用完移到废纸篓。
+- 验收截图不抢鼠标：`open -n -g dist/SuiTone.app --args -libraryDirectory tmp/ui-library -assistantProvider codex -importOnLaunch "a.jpg|b.jpg" -selectCount 2 -openTab adjust -localRegion sky -windowSize 1050x720`（`-assistantProvider codex` 避免读钥匙串在用户屏幕上弹窗），（**必须带 `-libraryDirectory`，否则测试照片会写进用户真实图集**；`-openSheet sync|export`、`-gridOnLaunch`、`-markPicked 0,1` 可直接打开对应界面）**绝不用全屏截图或系统级按键做验收**，只能按窗口号截测试实例，用户可能正在用别的软件。等约 20 秒导入完成后用 `script/window_id.swift`（文件头有编译和用法）取窗口号，`screencapture -l` 截图，再 `kill` 掉这个测试进程。测试样片、截图放项目 `tmp/`，用完移到废纸篓。
 - 命令行 `cli.py grade` 的默认参数还是湖水案例那套（水色目标、天空色相默认开启），看真实效果要传 `"enabled":{"water":false,"sky":false,"land":false}`，App 里用的是 `smart.neutral()`。
 
 ### 和用户协作（这个项目里用户反复提过的）
