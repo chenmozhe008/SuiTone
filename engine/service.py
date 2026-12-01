@@ -28,16 +28,20 @@ EXPORT_BYTES_PER_PIXEL=60
 
 DEFAULTS = dict(water=[54., -17., -7.], water_var=.6, dehaze_amt=1., sky_hue=-100.,
                 autumn=.25, black_white=.5, contrast=1., exposure=0., saturation=1.,
-                skin_protect=True, smooth=0., bright=0., match_strength=1., enabled={}, regions={},auto_dehaze=True,
+                skin_protect=True, smooth=0., bright=0., face_light=0., skin_deyellow=0., skin_rosy=0.,
+                match_strength=1., enabled={}, regions={},auto_dehaze=True,
                 temperature=0.,tint=0.,highlights=0.,shadows=0.,effect_strength=1.,
                 shadow_hue=-160.,shadow_chroma=0.,highlight_hue=65.,highlight_chroma=0.,fade=0.,
+                midtone_hue=0.,midtone_chroma=0.,color_balance=0.,clarity=0.,hsl={},
                 whites=0.,blacks=0.,light=0.,vibrance=0.,texture=0.,local={},manual_masks={},
                 rotation=0, angle=0., flip='', crop=None, rotation_expanded=False)
 LIMITS = dict(water_var=(0, 2), dehaze_amt=(0, 1), sky_hue=(-180, 180), autumn=(0, 1),
-              black_white=(0, 1), contrast=(0, 2), exposure=(-3, 3), saturation=(0, 2),
-              smooth=(0, 1), bright=(0, 1), match_strength=(0, 1),temperature=(-1,1),tint=(-1,1),
+              black_white=(0, 1), contrast=(-1, 4), exposure=(-3, 3), saturation=(0, 2),
+              smooth=(0, 1), bright=(0, 1), face_light=(-1, 1), skin_deyellow=(0, 1), skin_rosy=(-1, 1),
+              match_strength=(0, 1),temperature=(-2.5,2.5),tint=(-2.5,2.5),
               highlights=(-1,1),shadows=(-1,1),effect_strength=(0,1),
               shadow_hue=(-180,180),shadow_chroma=(0,30),highlight_hue=(-180,180),highlight_chroma=(0,30),fade=(0,1),
+              midtone_hue=(-180,180),midtone_chroma=(0,30),color_balance=(-1,1),clarity=(-1,1),
               whites=(-1,1),blacks=(-1,1),light=(-1,1),vibrance=(-1,1),texture=(0,1),
               rotation=(0,270),angle=(-180,180))
 
@@ -128,7 +132,14 @@ def parameters(raw):
             raise ValueError('影调曲线必须单调递增')
         number(region.get('reference_luma_mean'),0,100)
         number(region.get('strength',1),0,1)
-    from grade import LOCAL_FIELDS
+    from grade import LOCAL_FIELDS, HSL_BANDS, HSL_FIELDS
+    if not isinstance(p['hsl'], dict) or set(p['hsl']) - set(HSL_BANDS):
+        raise ValueError('八色混色参数格式不正确')
+    for band, values in p['hsl'].items():
+        if not isinstance(values, dict) or set(values) - set(HSL_FIELDS):
+            raise ValueError('八色混色通道格式不正确')
+        for key, value in values.items():
+            number(value, -1, 1)
     if not isinstance(p['manual_masks'],dict) or len(p['manual_masks'])>32:
         raise ValueError('手动选区格式无效')
     for key, selection in p['manual_masks'].items():
@@ -139,7 +150,7 @@ def parameters(raw):
         repair_input(selection.get('box'))
         shape_input(selection.get('strokes'),selection.get('radius'),selection.get('polygon'),selection.get('point'))
         parts_input(selection.get('parts'))
-    if not isinstance(p['local'], dict) or set(p['local'])-({'water','sky','land','person'}|set(p['manual_masks'])):
+    if not isinstance(p['local'], dict) or set(p['local'])-({'water','sky','land','person','subject','background'}|set(p['manual_masks'])):
         raise ValueError('未知局部区域')
     for name, values in p['local'].items():
         if not isinstance(values, dict) or set(values)-set(LOCAL_FIELDS):raise ValueError('局部参数格式不正确')

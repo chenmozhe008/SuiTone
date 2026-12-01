@@ -38,13 +38,18 @@ def render_full(image,params,preview,pixels=None,band=384):
         rgb=np.asarray(tile,np.float32)/255 if pixels is None else pixels[top:bottom].astype(np.float32)
         context=SimpleNamespace(image=tile,rgb=rgb,global_fields=True,
                                 level_points=preview.level_points,water_active=active_water,sky_active=active_sky)
-        for name in ['water','sky','land','person','skin']:
-            setattr(context,name,rows(getattr(preview,name),width,height,top,bottom))
+        for name in ['water','sky','land','person','skin','subject','background']:
+            if hasattr(preview,name):
+                setattr(context,name,rows(getattr(preview,name),width,height,top,bottom))
         context.sky_blurred=rows(preview.sky_blurred,width,height,top,bottom)
         context.region=lambda name:getattr(context,name)
-        context.lab=rgb2lab(rgb) if params.get('skin_protect') or params.get('smooth') or params.get('bright') or params.get('effect_strength',1)<1 else None
+        context.lab=rgb2lab(rgb) if (params.get('skin_protect') or params.get('smooth') or params.get('bright')
+                                     or params.get('face_light') or params.get('skin_deyellow') or params.get('skin_rosy')
+                                     or params.get('effect_strength',1)<1) else None
         if enabled.get('contrast',True) and enabled.get('light',True):
             context.contrast_blur=rows(preview.contrast_blur,width,height,top,bottom)
+        if params.get('clarity') and enabled.get('light',True) and hasattr(preview,'clarity_blur'):
+            context.clarity_blur=rows(preview.clarity_blur,width,height,top,bottom)
         if active_water and enabled.get('water',True): context.water_mean=preview.water_mean
         context.dehazed=None
         if params.get('dehaze_amt',1) and enabled.get('dehaze',True) and enabled.get('light',True):

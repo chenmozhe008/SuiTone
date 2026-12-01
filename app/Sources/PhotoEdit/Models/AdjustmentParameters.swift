@@ -56,16 +56,24 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
     var shadowChroma = 0.0
     var highlightHue = 65.0
     var highlightChroma = 0.0
+    var midtoneHue = 0.0
+    var midtoneChroma = 0.0
+    var colorBalance = 0.0
+    var clarity = 0.0
     var fade = 0.0
     var skinProtect = true
     var smooth = 0.0
     var bright = 0.0
+    var faceLight = 0.0
+    var skinDeyellow = 0.0
+    var skinRosy = 0.0
     var matchStrength = 1.0
     var whites = 0.0
     var blacks = 0.0
     var light = 0.0
     var vibrance = 0.0
     var texture = 0.0
+    var hsl: [String: [String: Double]] = [:]
     var enabled: [String: Bool] = ["water":false,"sky":false,"land":false]
     var regions: [String: RegionAdjustment] = [:]
     var local: [String: LocalAdjustment] = [:]
@@ -84,8 +92,8 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
     init() {}
     enum CodingKeys:String,CodingKey {
         case water,waterVar,dehazeAmt,autoDehaze,skyHue,autumn,blackWhite,contrast,exposure,saturation
-        case temperature,tint,highlights,shadows,effectStrength,skinProtect,smooth,bright,matchStrength,enabled,regions
-        case shadowHue,shadowChroma,highlightHue,highlightChroma,fade
+        case temperature,tint,highlights,shadows,effectStrength,skinProtect,smooth,bright,faceLight,skinDeyellow,skinRosy,matchStrength,enabled,regions
+        case shadowHue,shadowChroma,highlightHue,highlightChroma,midtoneHue,midtoneChroma,colorBalance,clarity,fade,hsl
         case whites,blacks,light,vibrance,texture,local,manualMasks
         case rotation,angle,flip,crop,rotationExpanded
     }
@@ -114,15 +122,23 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
         shadowChroma=try c.decodeIfPresent(Double.self,forKey:.shadowChroma) ?? shadowChroma
         highlightHue=try c.decodeIfPresent(Double.self,forKey:.highlightHue) ?? highlightHue
         highlightChroma=try c.decodeIfPresent(Double.self,forKey:.highlightChroma) ?? highlightChroma
+        midtoneHue=try c.decodeIfPresent(Double.self,forKey:.midtoneHue) ?? 0
+        midtoneChroma=try c.decodeIfPresent(Double.self,forKey:.midtoneChroma) ?? 0
+        colorBalance=try c.decodeIfPresent(Double.self,forKey:.colorBalance) ?? 0
+        clarity=try c.decodeIfPresent(Double.self,forKey:.clarity) ?? 0
         fade=try c.decodeIfPresent(Double.self,forKey:.fade) ?? fade
         smooth=try c.decodeIfPresent(Double.self,forKey:.smooth) ?? smooth
         bright=try c.decodeIfPresent(Double.self,forKey:.bright) ?? bright
+        faceLight=try c.decodeIfPresent(Double.self,forKey:.faceLight) ?? 0
+        skinDeyellow=try c.decodeIfPresent(Double.self,forKey:.skinDeyellow) ?? 0
+        skinRosy=try c.decodeIfPresent(Double.self,forKey:.skinRosy) ?? 0
         matchStrength=try c.decodeIfPresent(Double.self,forKey:.matchStrength) ?? matchStrength
         whites=try c.decodeIfPresent(Double.self,forKey:.whites) ?? 0
         blacks=try c.decodeIfPresent(Double.self,forKey:.blacks) ?? 0
         light=try c.decodeIfPresent(Double.self,forKey:.light) ?? 0
         vibrance=try c.decodeIfPresent(Double.self,forKey:.vibrance) ?? 0
         texture=try c.decodeIfPresent(Double.self,forKey:.texture) ?? 0
+        hsl=try c.decodeIfPresent([String:[String:Double]].self,forKey:.hsl) ?? [:]
         local=try c.decodeIfPresent([String:LocalAdjustment].self,forKey:.local) ?? [:]
         manualMasks=try c.decodeIfPresent([String:RemovalOperation].self,forKey:.manualMasks) ?? [:]
         rotation=try c.decodeIfPresent(Double.self,forKey:.rotation) ?? 0

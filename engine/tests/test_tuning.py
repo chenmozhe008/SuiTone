@@ -52,12 +52,16 @@ class TuningTests(unittest.TestCase):
                 moved = np.median(self.rendered(params)[..., 0]) - np.median(base[..., 0])
                 self.assertAlmostEqual(moved / (sign * target), 1, delta=.25)
 
-    def test_warmth_on_a_bright_photo_continues_with_tones_after_temperature_limit(self):
+    def test_warmth_on_a_bright_photo_reaches_strong_and_continues_with_tones_after_limit(self):
         bright = scene(bright=True)
         params, report = tuning.solve_goal(neutral(), goal('warmth', 'strong'), bright)
-        self.assertEqual(params['temperature'], 1)
-        self.assertGreater(params['highlight_chroma'], 0)
+        self.assertGreater(params['temperature'], 1.0)
         self.assertGreater(report['achieved'], 5)
+        # 从高位起步拉满放宽后的上限(2.5)仍不够时，继续用高光/阴影染色补足
+        high_start = dict(neutral(), temperature=1.5)
+        params2, report2 = tuning.solve_goal(high_start, goal('warmth', 'strong'), bright)
+        self.assertEqual(params2['temperature'], 2.5)
+        self.assertGreater(params2['highlight_chroma'], 0)
 
     def test_warmth_keeps_the_split_toning_a_style_already_uses(self):
         bright = scene(bright=True)

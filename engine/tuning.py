@@ -7,19 +7,18 @@ from grade import grade_array, rgb2lab, local_mask
 
 PROXY_EDGE = 480
 METRICS = ('brightness', 'warmth', 'tint', 'saturation', 'contrast', 'clarity')
-GOAL_REGIONS = ('all', 'water', 'sky', 'land', 'person', 'selected')
+GOAL_REGIONS = ('all', 'water', 'sky', 'land', 'person', 'subject', 'background', 'selected')
 LEVELS = ('slight', 'moderate', 'strong')
 DIRECTIONS = ('up', 'down')
 # 三档目标：brightness/warmth/tint 是 Lab 变化量，saturation 是色度倍数减一，contrast/clarity 是反差变化比例。
-# 整张色温、色调的引擎上限大约只有 b* ±5、a* ±3.5（4 张公开样片实测），局部色温可到 b* ±12。
-# 2026-11-05 用户评分：亮度 +3、暖 +4 看不出来（案例 10、14），13、19 也偏弱，所以整体上调。整张色温到不了强档时如实说明。
-TARGETS = dict(brightness=(5., 8., 12.), warmth=(4., 6.5, 9.), tint=(2., 3., 3.5),
-               saturation=(.15, .25, .40), contrast=(.04, .07, .10), clarity=(.05, .08, .10))
+# 2026-12 引擎已放宽色温/色调（±2.5）与对比（-1..4）上限，强档暖/冷/反差可直接到位。
+TARGETS = dict(brightness=(5., 8., 12.), warmth=(4., 6.5, 9.), tint=(2., 3., 4.5),
+               saturation=(.15, .25, .40), contrast=(.04, .08, .14), clarity=(.05, .08, .12))
 # 整张提亮用 light：只推中间调，曝光会很快把高光顶爆。
 GLOBAL_KEYS = dict(brightness='light', warmth='temperature', tint='tint', saturation='saturation',
                    contrast='contrast', clarity='dehaze_amt')
 LOCAL_FIELDS_BY_METRIC = dict(brightness='exposure', warmth='temperature', saturation='saturation', contrast='contrast')
-SEARCH = dict(light=(-1, 1), temperature=(-1, 1), tint=(-1, 1), saturation=(0, 2), contrast=(0, 2), dehaze_amt=(0, 1))
+SEARCH = dict(light=(-1, 1), temperature=(-2.5, 2.5), tint=(-2.5, 2.5), saturation=(0, 2), contrast=(-1, 4), dehaze_amt=(0, 1))
 LOCAL_SEARCH = (-1, 1)
 MAX_GOALS = 8
 NEUTRAL_CHROMA, NEUTRAL_SHARE = 12., .02
@@ -43,7 +42,7 @@ DETAIL_HIGH, DETAIL_LOW = 95., 5.
 ALIGN_GRADIENT, UNALIGNED_LIMIT = 1.5, .4
 # 不可信的遮罩上再量假边界：调整量的变化比画面本身还陡，看起来就是一块色斑。
 SEAM_GRADIENT, SEAM_LIMIT = .03, .015
-REGION_TITLES = dict(all='整张', water='水面', sky='天空', land='地面', person='人物', selected='选区')
+REGION_TITLES = dict(all='整张', water='水面', sky='天空', land='地面', person='人物', subject='主体', background='背景', selected='选区')
 METRIC_TITLES = dict(brightness='亮度', warmth='冷暖', tint='色调', saturation='饱和', contrast='对比', clarity='通透')
 
 
@@ -63,9 +62,10 @@ def proxy(analysis):
     small.lab = rgb2lab(small.rgb)
     small.dehazed = None
     small.indoor_share = getattr(analysis, 'indoor_share', 0.)
-    for name in ('water', 'sky', 'land', 'person', 'skin'):
-        setattr(small, name, cv2.resize(np.asarray(getattr(analysis, name), np.float32), image.size,
-                                        interpolation=cv2.INTER_AREA).astype(np.float64))
+    for name in ('water', 'sky', 'land', 'person', 'skin', 'subject', 'background'):
+        if hasattr(analysis, name):
+            setattr(small, name, cv2.resize(np.asarray(getattr(analysis, name), np.float32), image.size,
+                                            interpolation=cv2.INTER_AREA).astype(np.float64))
     analysis.tuning_proxy = small
     return small
 
@@ -207,6 +207,11 @@ def solve_goal(params, goal, analysis, selected=None):
     if region == 'selected':
         if selected is None:
             raise ValueError('请先选择要局部调整的区域')
+    elif region in ('subject', 'background'):
+        avail = analysis.subject_summary()['available'] if hasattr(analysis, 'subject_summary') else bool(analysis.region('subject').any())
+        if not avail:
+            report['reason'] = 'no_region'
+            return params, report
     elif region != 'all' and not analysis.summary()[region]['available']:
         report['reason'] = 'no_region'
         return params, report
@@ -339,6 +344,11 @@ def compare(before_analysis, before_params, after_analysis, after_params):
     summary = second.summary()
     regions = [('all', np.ones(a.shape[:2], bool))]
     regions += [(name, second.region(name) > .65) for name in ('water', 'sky', 'land', 'person') if summary[name]['available']]
+    if hasattr(second, 'subject_summary') and second.subject_summary()['available']:
+        regions += [('subject', second.region('subject') > .65), ('background', second.region('background') > .65)]
+    skin_inside = np.asarray(second.skin) > .5
+    if skin_inside.mean() > .002:
+        regions.append(('skin', skin_inside))
     for name, inside in regions:
         if not inside.any():
             continue
