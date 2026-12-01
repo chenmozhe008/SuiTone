@@ -119,6 +119,8 @@ def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
                 match_strength=1.0, skin_protect=False, smooth=0.0, bright=0.0, analysis=None,auto_dehaze=False,
                 temperature=0.0,tint=0.0,highlights=0.0,shadows=0.0,effect_strength=1.0,
                 shadow_hue=-160.,shadow_chroma=0.,highlight_hue=65.,highlight_chroma=0.,fade=0.,
+                midtone_hue=0.,midtone_chroma=0.,color_balance=0.,clarity=0.,
+                skin_deyellow=0.,skin_rosy=0.,face_light=0.,hsl=None,
                 whites=0.,blacks=0.,light=0.,vibrance=0.,texture=0.,local=None,manual_masks=None,
                 rotation=None,angle=None,flip=None,crop=None,rotation_expanded=None):
     # 裁切、旋转、拉直和翻转在渲染之后单独套用，调色这里不参与。
@@ -183,13 +185,26 @@ def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
     if on('color'):
         mid=.3+.7*np.clip(1-np.abs(L-50)/50,0,1)
         A=A+tint*7*mid; B=B+temperature*10*mid
-        if shadow_chroma or highlight_chroma:
-            shadow=(1-ss(L,18,62))*ss(L,0,10)*shadow_chroma
-            highlight=ss(L,45,86)*(1-ss(L,98,100))*highlight_chroma
-            A=A+shadow*np.cos(np.deg2rad(shadow_hue))+highlight*np.cos(np.deg2rad(highlight_hue))
-            B=B+shadow*np.sin(np.deg2rad(shadow_hue))+highlight*np.sin(np.deg2rad(highlight_hue))
+        if shadow_chroma or highlight_chroma or midtone_chroma:
+            shift=color_balance*18.
+            shadow=(1-ss(L,18+shift,62+shift))*ss(L,0,10)*shadow_chroma
+            highlight=ss(L,45+shift,86+shift)*(1-ss(L,98,100))*highlight_chroma
+            mid_w=(np.sin(np.pi*np.clip(L,0,100)/100)**1.5)*midtone_chroma if midtone_chroma else 0.
+            A=A+shadow*np.cos(np.deg2rad(shadow_hue))+highlight*np.cos(np.deg2rad(highlight_hue))+mid_w*np.cos(np.deg2rad(midtone_hue))
+            B=B+shadow*np.sin(np.deg2rad(shadow_hue))+highlight*np.sin(np.deg2rad(highlight_hue))+mid_w*np.sin(np.deg2rad(midtone_hue))
+    if clarity and on('light'):
+        # 清晰度：中间调局部反差，导向滤波保边防白边；正值通透立体，负值柔和奶油。
+        if analysis is not None and getattr(analysis,'global_fields',False) and hasattr(analysis,'clarity_blur'):
+            c_base=analysis.clarity_blur
+        else:
+            c_base=_guided(L.astype(np.float32)/100,L.astype(np.float32)/100,max(W//60,6),eps=4e-3)*100
+            if analysis is not None and not getattr(analysis,'global_fields',False): analysis.clarity_blur=c_base
+        c_mid=np.sin(np.pi*np.clip(L,0,100)/100)
+        L_new=np.clip(L+clarity*.75*(L-c_base)*c_mid,0,100)
+        L=_protect_contrast_highlights(L,L_new) if clarity>0 else L_new
     if fade and on('light'):L=L+fade*14*(1-ss(L,0,58))
     lab=np.stack([L,A*sat,B*sat],-1)
+    if hsl and on('color'):lab=apply_hsl(lab,hsl)
     if vibrance and on('color'):
         # 「颜色」总滑块：加色时优先补淡的颜色，已经很浓的少动；减色时整体收。
         C=np.hypot(lab[...,1],lab[...,2])
@@ -206,18 +221,71 @@ def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
             from analysis import Analysis
             analysis=Analysis(img)
         lab=apply_local(lab,analysis,local,W,manual_masks or {})
-    if on('portrait') and (skin_protect or smooth or bright):
+    if on('portrait') and (skin_protect or smooth or bright or face_light or skin_deyellow or skin_rosy):
         if analysis is None:
             from analysis import Analysis
             analysis=Analysis(img)
         if analysis.skin.any():
             from portrait import adjust_lab
-            lab=adjust_lab(analysis.lab,lab,analysis.skin,skin_protect,smooth,bright)
+            lab=adjust_lab(analysis.lab,lab,analysis.skin,skin_protect,smooth,bright,
+                           face_light=face_light,skin_deyellow=skin_deyellow,skin_rosy=skin_rosy)
     if texture:lab=apply_texture(lab,analysis,texture,W,H)
     if effect_strength<1:
         original=analysis.lab if analysis is not None else rgb2lab(np.asarray(img,np.float64)/255)
         lab=original+(lab-original)*effect_strength
     return lab2rgb(lab)
+
+
+HSL_BANDS=('red','orange','yellow','green','aqua','blue','purple','magenta')
+HSL_FIELDS=('h','s','l')
+_HSL_CENTERS=(0.,30.,60.,120.,180.,230.,275.,320.)
+
+
+def _rgb_hue(rgb):
+    """返回 sRGB 色相角 [0, 360)，与 Lightroom 八色分段一致。"""
+    r,g,b=rgb[...,0],rgb[...,1],rgb[...,2]
+    mx=np.maximum(np.maximum(r,g),b); mn=np.minimum(np.minimum(r,g),b); d=mx-mn
+    safe=np.where(d>1e-6,d,1.)
+    h=np.zeros_like(mx)
+    m_r=(d>1e-6)&(mx==r); m_g=(d>1e-6)&(mx==g)&(~m_r); m_b=(d>1e-6)&(~m_r)&(~m_g)
+    h=np.where(m_r,((g-b)/safe)%6.,h)
+    h=np.where(m_g,(b-r)/safe+2.,h)
+    h=np.where(m_b,(r-g)/safe+4.,h)
+    return (h*60.)%360.
+
+
+def apply_hsl(lab,hsl):
+    """八色 HSL：按 sRGB 色相平滑分区，中性灰自动门控，无接缝无色阶断层。"""
+    active=[(i,name,hsl[name]) for i,name in enumerate(HSL_BANDS)
+            if name in hsl and any(float(hsl[name].get(f,0.)) for f in HSL_FIELDS)]
+    if not active:return lab
+    L,A,B=lab[...,0].copy(),lab[...,1].copy(),lab[...,2].copy()
+    C=np.hypot(A,B)
+    gate=ss(C,4.,14.)
+    hue=_rgb_hue(np.clip(lab2rgb(lab),0,1))
+    dh=np.zeros_like(L); ds=np.zeros_like(L); dl=np.zeros_like(L)
+    n=len(_HSL_CENTERS)
+    for i,_name,vals in active:
+        c=_HSL_CENTERS[i]
+        dl_deg=(c-_HSL_CENTERS[(i-1)%n])%360.
+        dr_deg=(_HSL_CENTERS[(i+1)%n]-c)%360.
+        delta=(hue-c+180.)%360.-180.
+        t=np.where(delta<0,-delta/dl_deg,delta/dr_deg)
+        w=np.where(t<1.,.5*(1.+np.cos(np.pi*np.clip(t,0.,1.))),0.)*gate
+        h_v=float(vals.get('h',0.)); s_v=float(vals.get('s',0.)); l_v=float(vals.get('l',0.))
+        if h_v:dh=dh+w*h_v*np.deg2rad(30.)
+        if s_v:ds=ds+w*s_v
+        if l_v:dl=dl+w*l_v*18.
+    if np.any(dh):
+        cos_h,sin_h=np.cos(dh),np.sin(dh)
+        A,B=A*cos_h-B*sin_h,A*sin_h+B*cos_h
+    if np.any(ds):
+        scale=np.clip(1.+ds,0.,2.5)
+        A=A*scale; B=B*scale
+    if np.any(dl):
+        l_w=np.clip(1.-np.abs(L-50.)/55.,.15,1.)
+        L=np.clip(L+dl*l_w,0.,100.)
+    return np.stack([L,A,B],-1)
 
 
 LOCAL_FIELDS=dict(exposure=(-1,1),contrast=(-1,1),highlights=(-1,1),temperature=(-1,1),

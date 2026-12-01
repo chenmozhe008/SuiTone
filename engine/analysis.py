@@ -5,6 +5,7 @@ from grade import rgb2lab, masks, blur
 import segmentation
 
 REGIONS = ('water', 'sky', 'land', 'person')
+EXTRA_LOCAL_REGIONS = ('subject', 'background')
 
 # 室内／人造物占主导时，小块地面或水面可能是亮边反光的误判。
 INDOOR_LIMIT = 0.7
@@ -22,6 +23,33 @@ class Analysis:
         sky = segmentation.mask(image, ['sky'], p)
         self.water, self.sky = masks(image, self.lab, (water, sky))
         self.person = segmentation.mask(image, ['person'], p)
+        self.subject = np.zeros_like(self.person)
+        self.faces = []
+
+        # 高精度遮罩增强（Vision 发丝人像/主体 + MediaPipe 478点挖空五官皮肤 + 天空保边精修）。
+        # 合成小测试图（<128px）跳过外部推理，保持测试秒级且确定。
+        face_skin = None
+        if max(image.size) >= 128:
+            try:
+                import masks_v2
+                self.sky = masks_v2.refine_sky_mask(self.sky, self.lab)
+                v_person, v_subject = masks_v2.vision_masks(image)
+                if v_person is not None and v_person.max() > 0.2:
+                    # Vision 人像精度远高于 128×128 SegFormer；只在 Vision 或 SegFormer 有明确人物时采用
+                    if v_person.mean() > 0.004 or self.person.mean() > 0.004:
+                        self.person = v_person.astype(np.float64)
+                if v_subject is not None and v_subject.max() > 0.2:
+                    self.subject = v_subject.astype(np.float64)
+                elif self.person.max() > 0.2:
+                    self.subject = self.person.copy()
+                if self.person.mean() > 0.002:
+                    face_skin, self.faces = masks_v2.face_skin_and_stats(image, self.lab)
+            except Exception:
+                pass
+        if not self.subject.any() and self.person.any():
+            self.subject = self.person.copy()
+        self.background = np.clip(1.0 - self.subject, 0.0, 1.0)
+
         # 建筑、车和无把握的背景不当作土地；避免参考土地把整幅城市染色。
         ground = segmentation.mask(image, ['earth', 'mountain', 'hill', 'field', 'grass', 'tree',
                                           'plant', 'sand', 'rock', 'land', 'palm'], p)
@@ -29,12 +57,33 @@ class Analysis:
         r, g, b = (self.rgb[..., i] * 255 for i in range(3))
         y = .299*r + .587*g + .114*b
         cr, cb = (r-y)*.713+128, (b-y)*.564+128
-        skin = ((cr > 135) & (cr < 180) & (cb > 85) & (cb < 135) & (y > 50)) * (self.person > .4)
-        self.skin = np.clip(blur(skin.astype(float), max(image.width//400, 2))*1.4, 0, 1)
+        ycrcb_skin = ((cr > 135) & (cr < 180) & (cb > 85) & (cb < 135) & (y > 50)) * (self.person > .4)
+        ycrcb_skin = np.clip(blur(ycrcb_skin.astype(float), max(image.width//400, 2))*1.4, 0, 1)
+        if face_skin is not None:
+            # 脸部用 478 点挖空眼/眉/唇的精准遮罩，颈部/手臂沿用 YCrCb 肤色并扣掉五官区域
+            self.skin = np.clip(np.maximum(face_skin.astype(np.float64), ycrcb_skin * 0.85), 0, 1)
+        else:
+            self.skin = ycrcb_skin
         self.dehazed = None
 
     def region(self, name):
+        if name == 'subject':
+            if hasattr(self, 'subject'):
+                return self.subject
+            return self.person
+        if name == 'background':
+            if hasattr(self, 'background'):
+                return self.background
+            return np.clip(1.0 - self.region('subject'), 0.0, 1.0)
         return getattr(self, name)
+
+    def subject_summary(self):
+        m = self.region('subject')
+        selected = m > .65
+        area = float(selected.mean())
+        conf = float(m[selected].mean()) if selected.any() else 0.0
+        avail = 0.01 <= area <= 0.92 and conf >= 0.7
+        return dict(area=area, confidence=conf, available=avail)
 
     def recommended_dehaze(self):
         """只作初始建议：暗景轻去雾，近景减弱，开阔远景保留原强度。"""

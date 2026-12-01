@@ -123,11 +123,19 @@ def describe(analysis):
     colors={name:[round(float(v),1) for v in analysis.lab[analysis.region(name)>.65].mean(0)]
             for name,info in regions.items() if info['available']}
     skin=np.asarray(analysis.skin)>.5
+    faces=getattr(analysis,'faces',[]) or []
+    subj_info=analysis.subject_summary() if hasattr(analysis,'subject_summary') else dict(area=0.,confidence=0.,available=False)
+    backlit_faces=sum(1 for f in faces if f.get('backlit'))
     return dict(luma_p05=float(low),luma_median=float(mid),luma_p95=float(high),
                 shadow_fraction=float((luma<8).mean()),highlight_fraction=float((luma>96).mean()),
-                mean_chroma=float(np.median(chroma)),regions=regions,color_cast=cast,region_lab=colors,
+                mean_chroma=float(np.median(chroma)),regions=regions,subject_available=subj_info['available'],
+                color_cast=cast,region_lab=colors,
                 skin_lab=[round(float(v),1) for v in analysis.lab[skin].mean(0)] if skin.mean()>.002 else None,
+                faces=dict(count=len(faces),backlit=backlit_faces,
+                           min_luma=min((f['luma'] for f in faces),default=None),
+                           max_b=max((f['b'] for f in faces),default=None)) if faces else None,
                 scene_hints=(['人物'] if regions['person']['available'] else [])+
+                (['人脸逆光偏暗'] if backlit_faces else [])+
                 (['开阔风景'] if regions['sky']['available'] and regions['land']['available'] else [])+
                 (['暗调／夜景候选'] if mid<25 else []))
 
@@ -165,19 +173,24 @@ def suggest(analysis,style='smart'):
     return dict(params=p,title=title,notes=notes,analysis=stats)
 
 
-REGION_TITLES=dict(water='水面',sky='天空',land='地面',person='人物')
+REGION_TITLES=dict(water='水面',sky='天空',land='地面',person='人物',subject='主体',background='背景')
 LOCAL_TITLES=dict(exposure='曝光',contrast='对比',highlights='高光',temperature='色温',saturation='饱和',hue='色相',feather='羽化')
+HSL_BAND_TITLES=dict(red='红色',orange='橙色',yellow='黄色',green='绿色',aqua='浅绿',blue='蓝色',purple='紫色',magenta='洋红')
+HSL_FIELD_TITLES=dict(h='色相',s='饱和',l='明度')
 
 
 def apply_operations(params,operations,analysis,selected=None):
     """AI 只给数值操作；没有执行任意代码、文件或 shell 的入口。"""
     from service import parameters,LIMITS
+    from grade import HSL_BANDS,HSL_FIELDS
     p=deepcopy(params)
     labels={'exposure':'曝光','contrast':'对比','saturation':'饱和','temperature':'色温',
             'tint':'色调','highlights':'高光','shadows':'阴影','black_white':'黑白点',
             'dehaze_amt':'去雾','effect_strength':'整体强度','smooth':'磨皮','bright':'肤色提亮',
+            'face_light':'人脸补光','skin_deyellow':'肤色去黄','skin_rosy':'肤色红润',
             'match_strength':'参考强度','sky_hue':'天空色相','autumn':'土地饱和','water_var':'水色变化',
             'shadow_hue':'阴影色相','shadow_chroma':'阴影染色','highlight_hue':'高光色相','highlight_chroma':'高光染色','fade':'褪黑',
+            'midtone_hue':'中间调色相','midtone_chroma':'中间调染色','color_balance':'色轮平衡','clarity':'清晰度',
             'whites':'白色','blacks':'黑色','light':'光线','vibrance':'颜色','texture':'质感'}
     notes=[]
     if len(operations)>48:raise ValueError('单次调整过多')
@@ -191,14 +204,28 @@ def apply_operations(params,operations,analysis,selected=None):
             p[key]=float(np.clip(result,*LIMITS[key]))
             if key=='dehaze_amt':p['auto_dehaze']=False
             notes.append(f'{labels.get(key,key)} {old:.2f} → {p[key]:.2f}')
+        elif key.startswith('hsl_'):
+            parts=key.split('_')
+            if len(parts)!=3 or parts[1] not in HSL_BANDS or parts[2] not in HSL_FIELDS:
+                raise ValueError('AI 请求了尚未支持的参数')
+            band,field=parts[1],parts[2]
+            values=p['hsl'].setdefault(band,{})
+            old=float(values.get(field,0.))
+            result=value if mode=='set' else old+value if mode=='add' else old*value
+            values[field]=float(np.clip(result,-1.,1.))
+            notes.append(f'{HSL_BAND_TITLES[band]}{HSL_FIELD_TITLES[field]} {old:.2f} → {values[field]:.2f}')
         elif key.startswith('local_'):
             from grade import LOCAL_FIELDS
             name,field=key[6:].split('_',1)
             if name=='selected':
                 if selected is None:raise ValueError('请先选择要局部调整的区域')
                 name,shape=selected;p['manual_masks'][name]=shape
-            if name not in ['water','sky','land','person'] and name not in p['manual_masks'] or field not in LOCAL_FIELDS:raise ValueError('AI 请求了尚未支持的参数')
-            if name not in p['manual_masks'] and not analysis.summary()[name]['available']:
+            if name not in ['water','sky','land','person','subject','background'] and name not in p['manual_masks'] or field not in LOCAL_FIELDS:raise ValueError('AI 请求了尚未支持的参数')
+            if name in ('subject','background'):
+                avail=analysis.subject_summary()['available'] if hasattr(analysis,'subject_summary') else bool(analysis.region('subject').any())
+                if not avail:
+                    notes.append(REGION_TITLES[name]+'：没有明确主体，保持不变');continue
+            elif name not in p['manual_masks'] and not analysis.summary()[name]['available']:
                 notes.append(REGION_TITLES[name]+'：没有可靠区域，保持不变');continue
             values=p['local'].setdefault(name,{})
             old=values.get(field,0.)

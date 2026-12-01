@@ -18,12 +18,14 @@ from tuning import METRICS,GOAL_REGIONS,DIRECTIONS,LEVELS,apply_goals,compare
 
 PARAMETERS=['exposure','contrast','saturation','temperature','tint','highlights','shadows',
             'black_white','dehaze_amt','effect_strength','skin_protect','smooth','bright',
+            'face_light','skin_deyellow','skin_rosy',
             'match_strength','sky_hue','autumn','water_var',
             'water_enabled','sky_enabled','land_enabled','portrait_enabled']
-PARAMETERS += ['shadow_hue','shadow_chroma','highlight_hue','highlight_chroma','fade']
+PARAMETERS += ['shadow_hue','shadow_chroma','midtone_hue','midtone_chroma','highlight_hue','highlight_chroma','color_balance','clarity','fade']
+PARAMETERS += ['hsl_'+b+'_'+f for b in ['red','orange','yellow','green','aqua','blue','purple','magenta'] for f in ['h','s','l']]
 PARAMETERS += [r+'_'+c for r in ['water','sky','land','person'] for c in ['l','a','b']]
 PARAMETERS += ['whites','blacks','light','vibrance','texture']
-PARAMETERS += ['local_'+r+'_'+f for r in ['water','sky','land','person']
+PARAMETERS += ['local_'+r+'_'+f for r in ['water','sky','land','person','subject','background']
                for f in ['exposure','contrast','highlights','temperature','saturation','hue','feather']]
 PARAMETERS += ['local_selected_'+f for f in ['exposure','contrast','highlights','temperature','saturation','hue','feather']]
 SCHEMA=dict(type='object',additionalProperties=False,required=['reply','selection','actions'],properties=dict(
@@ -67,19 +69,23 @@ generate：本地参数和本地修复做不到、必须生成新像素的要求
 用户明确要求明显的电影感、胶片感或其他创作风格时，应让变化在整张预览中清晰可见，而不是只做难以察觉的微调。
 使用创作风格预设时，以预设参数作为风格基础，除非画面或用户要求需要，不要把构成风格的染色、对比、褪色等参数大幅削弱；整体强度通常保持 1。
 如果用户要求轻微、自然或保留特定区域，则按要求克制调整，不夸大效果；暗部无法恢复的细节要如实说明。
-goals 是感觉类要求的首选写法（“稍微亮一点”“天空暖一些”“通透一点”“颜色淡一点”），只说要什么，数值由本机引擎按真实渲染结果算出并验证，你不要猜：
+goals 是感觉类要求的首选写法（“稍微亮一点”“天空暖一些”“通透一点”“颜色淡一点”“背景压暗突出主体”），只说要什么，数值由本机引擎按真实渲染结果算出并验证，你不要猜：
 metric：brightness 亮度、warmth 冷暖（up 暖 down 冷）、tint 色调（up 洋红 down 绿）、saturation 饱和、contrast 对比、clarity 通透去雾（只能整张）；
-region：all 整张，或 water/sky/land/person 只调该区域，或 selected 用户选区（只有存在 repair_selection 时可用）；tint、clarity 只能 all；
+region：all 整张，或 water/sky/land/person/subject/background 只调该区域（subject/background 需 analysis.subject_available 为 true），或 selected 用户选区（只有存在 repair_selection 时可用）；tint、clarity 只能 all；
 direction：up/down；level：slight 轻（看得出的最小变化，用户说“稍微”就用它）、moderate 中（默认）、strong 强（用户说“明显”“很多”）。
-adjustments 只用于用户说了具体数值（如“曝光加 0.2 EV”）或 goals 表达不了的参数；同一件事不要 goals 和 adjustments 都写。无 goals 时 goals=[]。
+专业分层调色思路（先诊断再下手）：
+1. 基础校正：先看 analysis 的曝光、偏色(color_cast)和 faces（是否逆光暗脸/肤色偏黄），用 goals 或曝光/高光/阴影/黑白点把影调和白平衡拉正。
+2. 色彩氛围：需要精准控制某类颜色或做高级感/电影感/日系/通透风时，优先用八色 HSL（hsl_<red/orange/yellow/green/aqua/blue/purple/magenta>_<h/s/l>，均在[-1,1]）分色精调（例如绿叶收墨绿用 hsl_green_h/s/l、天空更蓝不伤肤色用 hsl_blue_l/s），配合三路色轮（shadow/midtone/highlight_hue[-180,180] 与 *_chroma[0,30]、color_balance[-1,1]）和 clarity[-1,1]（正值通透立体、负值柔和奶油）。
+3. 局部与人像：有人像且脸偏暗/逆光时优先用 face_light[-1,1]（精准人脸补光，不糊眼眉唇），肤色发黄暗沉用 skin_deyellow[0,1]，缺气色或偏红用 skin_rosy[-1,1]，并保持 skin_protect=1；需要突出主体/压暗背景时用 local_subject_* / local_background_*（或 goals 的 subject/background）。
+adjustments 只用于用户说了具体数值（如“曝光加 0.2 EV”）或 goals 表达不了的参数（如 HSL、色轮、clarity、face_light、skin_deyellow、skin_rosy、高光阴影）；同一件事不要 goals 和 adjustments 都写。无 goals 时 goals=[]。
 引擎达不到目标时会把真实原因追加在你的 reply 后面，所以 reply 只说打算调什么，不要写具体数值，也不要断言已经调到位。
 preset=keep 保留现有设置；其余 preset 见文末风格清单（轻微调整＝微调求真，风格化调整＝明显风格并带质感）。
-shadow_hue/highlight_hue[-180,180]、shadow_chroma/highlight_chroma[0,30] 可分离阴影高光染色，fade[0,1]褪黑。
-adjustments 为 set/add/multiply 数值操作：exposure[-3,3]EV、contrast[0,2]、saturation[0,2]、
-temperature[-1,1]正暖负冷、tint[-1,1]正洋红负绿、highlights/shadows[-1,1]、black_white[0,1]、
-dehaze_amt[0,1]、effect_strength[0,1]、match_strength[0,1]、smooth/bright[0,1]。
+shadow_hue/midtone_hue/highlight_hue[-180,180]、shadow_chroma/midtone_chroma/highlight_chroma[0,30] 可分离阴影/中间调/高光染色，color_balance[-1,1] 调整冷暖分界，clarity[-1,1] 控制中间调局部反差，fade[0,1]褪黑。
+adjustments 为 set/add/multiply 数值操作：exposure[-3,3]EV、contrast[-1,4]、saturation[0,2]、
+temperature[-2.5,2.5]正暖负冷、tint[-2.5,2.5]正洋红负绿、highlights/shadows[-1,1]、black_white[0,1]、
+dehaze_amt[0,1]、effect_strength[0,1]、match_strength[0,1]、smooth/bright[0,1]、face_light[-1,1]、skin_deyellow[0,1]、skin_rosy[-1,1]。
 light[-1,1] 光线总滑块（只推中间调）、vibrance[-1,1] 颜色总滑块（优先补淡色）、texture[0,1] 质感（暗角＋柔光＋颗粒，出片感）、
-whites/blacks[-1,1] 白色和黑色。局部调整用 local_<区域>_<项>，区域为 water/sky/land/person，项为 exposure/contrast/highlights/temperature/saturation[-1,1]、hue[-180,180]、feather[0,1]（羽化），只在该区域生效，适合“天空太灰”“人脸偏暗”这类要求，优先于 _l/_a/_b 区域目标色。
+whites/blacks[-1,1] 白色和黑色。局部调整用 local_<区域>_<项>，区域为 water/sky/land/person/subject/background，项为 exposure/contrast/highlights/temperature/saturation[-1,1]、hue[-180,180]、feather[0,1]（羽化），只在该区域生效，适合“天空太灰”“人脸偏暗”“背景压暗突出主体”这类要求，优先于 _l/_a/_b 区域目标色。
 skin_protect 和 *_enabled 用 set 0/1。water/sky/land/person 的 _l/_a/_b 是对应区域 Lab 目标，可用 add 微调现有区域，
 只在确实存在可靠区域时使用。L[0,100]、a/b[-100,100]，a负绿正红，b负蓝正黄。
 要查看选区时 selection 取对应名称，否则 none。曝光/对比/色温/高光/阴影等全局调整适用于任何场景。
@@ -362,7 +368,7 @@ class AssistantBridge:
                 if images and data.get('review_before'):
                     system+='\n每张对照图左侧为调整前、右侧为调整后。比较用户要求的重点区域和整体变化，不要仅因右图本身好看就判定完成；要求变化可见时若两侧差别难以辨认，应在允许范围内适度加强已有调整，同时保留自然细节。'
                 if data.get('review_before'):
-                    system+='\ncontext.measured 是引擎量出的真实前后差值：all 为整张，其余为各区域；brightness/warmth/tint 是 Lab 变化量（warmth 正为变暖），saturation/contrast 是变化比例，delta_e 约 2 以上才看得出。方向和幅度以这些数字为准，不符时用 goals 修正。'
+                    system+='\ncontext.measured 是引擎量出的真实前后差值：all 为整张，其余为各区域（含 skin 肤色、subject 主体、background 背景）；brightness/warmth/tint 是 Lab 变化量（warmth 正为变暖），saturation/contrast 是变化比例，delta_e 约 2 以上才看得出。复查四件事：① 变化幅度够不够明显；② 人脸/肤色是否自然干净（偏黄补 skin_deyellow，偏暗补 face_light，缺气色补 skin_rosy）；③ 高光暗部有无溢出死黑；④ 主体与背景边缘是否自然。方向和幅度以真实图与数字为准，不符时用 goals 或精确参数修正。'
             prompt=system+'\n'+json.dumps(context,ensure_ascii=False)
             if event.is_set():raise InterruptedError()
             with self.lock:self.jobs[key]=dict(state='thinking')
