@@ -63,34 +63,47 @@ struct AssistantPanel: View {
                                 if let card = message.generation, !message.wasUndone {
                                     GenerationCardView(store: store, messageID: message.id, card: card)
                                 }
+                                if let batch = message.batchTone, !message.wasUndone {
+                                    BatchToneCardView(store: store, messageID: message.id, card: batch)
+                                }
                                 if !message.variants.isEmpty {
                                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                                         ForEach(message.variants) { variant in
+                                            let isSelected = message.selectedVariantID == variant.id && !message.wasUndone
                                             Button { store.applyVariant(variant) } label: {
                                                 VStack(alignment: .leading, spacing: 5) {
-                                                    LocalPhoto(path: variant.preview, fill: true)
-                                                        .frame(height: 100).frame(maxWidth: .infinity)
-                                                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                                                    Text(variant.title).font(.callout.weight(.medium)).lineLimit(2)
-                                                }.frame(maxWidth: .infinity, alignment: .leading)
+                                                    ZStack(alignment: .topTrailing) {
+                                                        LocalPhoto(path: variant.preview, fill: true)
+                                                            .frame(height: 100).frame(maxWidth: .infinity)
+                                                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                                                        if isSelected {
+                                                            Text("当前")
+                                                                .font(.caption2.weight(.semibold))
+                                                                .foregroundStyle(.white)
+                                                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                                                .background(ToolAccent.blue.fill, in: Capsule())
+                                                                .padding(5)
+                                                        }
+                                                    }
+                                                    Text(variant.title)
+                                                        .font(.callout.weight(isSelected ? .semibold : .medium))
+                                                        .foregroundStyle(isSelected ? .white : .primary)
+                                                        .lineLimit(2)
+                                                }
+                                                .padding(6)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .background(Color(white: isSelected ? 0.24 : 0.14), in: RoundedRectangle(cornerRadius: 8))
+                                                .overlay(RoundedRectangle(cornerRadius: 8)
+                                                    .stroke(isSelected ? ToolAccent.blue.border : Color(white: 0.26), lineWidth: isSelected ? 1.5 : 1))
+                                                .contentShape(Rectangle())
                                             }.buttonStyle(.plain).disabled(store.chatting || store.controlsBlocked)
-                                                .help("点击应用此方案，可撤销")
+                                                .help("点击在大画布预览并应用此方案，可原地切换对比")
                                         }
                                     }
                                 }
-                                if !message.affectedPhotos.isEmpty {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        if !message.wasUndone {
-                                            Label("已调整 \(message.affectedPhotos.count) 张照片", systemImage: "checkmark.circle")
-                                                .font(.caption.weight(.medium))
-                                        }
-                                        ForEach(Array(message.affectedPhotos.prefix(3).enumerated()), id: \.offset) { _, name in
-                                            Text(name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                        }
-                                        if message.affectedPhotos.count > 3 {
-                                            Text("另 \(message.affectedPhotos.count - 3) 张").font(.caption).foregroundStyle(.secondary)
-                                        }
-                                    }
+                                if message.affectedPhotos.count > 1 && !message.wasUndone {
+                                    Label("已同步调整 \(message.affectedPhotos.count) 张照片", systemImage: "checkmark.circle")
+                                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                                 }
                                 if let changeID = message.changeID, !message.wasUndone {
                                     Button("撤销这次调整") { store.undoAssistantChange(changeID) }
@@ -98,11 +111,7 @@ struct AssistantPanel: View {
                                         .help(store.undoChanges.last?.id == changeID ? "撤销这次调整" : "请先撤销之后的操作")
                                 }
                                 if !message.notes.isEmpty {
-                                    DisclosureGroup("查看实际调整") {
-                                        ForEach(Array(message.notes.enumerated()), id: \.offset) { _, line in
-                                            Text(line).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
-                                        }
-                                    }.font(.callout)
+                                    ExpandableNotesRow(notes: message.notes)
                                 }
                             }.frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(12).background(Color(white: message.role == "user" ? 0.23 : 0.17))
@@ -465,5 +474,109 @@ struct FlowLayout: Layout {
             }
         }
         return rows
+    }
+}
+
+/// 整行可点的「查看实际调整」折叠条，替代点击热区偏小的原生 DisclosureGroup。
+private struct ExpandableNotesRow: View {
+    let notes: [String]
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 12)
+                    Text("查看实际调整（\(notes.count) 项）")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 8).padding(.vertical, 6)
+                .background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if expanded {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(notes.enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                }
+                .padding(.horizontal, 8).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 6))
+            }
+        }
+    }
+}
+
+/// 「把这套色调应用到全部」的场景体检分流确认卡。
+private struct BatchToneCardView: View {
+    @Bindable var store: WorkspaceStore
+    let messageID: UUID
+    let card: BatchToneCard
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if card.state == "done" {
+                Label("已统一色调到 \(card.appliedCount) 张照片（已自动匹配曝光）", systemImage: "checkmark.circle.fill")
+                    .font(.callout.weight(.medium)).foregroundStyle(.green)
+            } else if card.state == "dismissed" {
+                Text("已取消批量统一。").font(.callout).foregroundStyle(.secondary)
+            } else if card.state == "applying" {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在统一色调并匹配曝光…").font(.callout).foregroundStyle(.secondary)
+                }
+            } else {
+                if !card.mismatchItems.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("以下 \(card.mismatchItems.count) 张光线或场景差异较大（建议跳过）：")
+                            .font(.caption.weight(.semibold)).foregroundStyle(.yellow)
+                        ForEach(card.mismatchItems.prefix(4)) { item in
+                            HStack(spacing: 8) {
+                                LocalPhoto(path: item.thumbnail, fill: true)
+                                    .frame(width: 34, height: 26)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.name).font(.caption).lineLimit(1)
+                                    Text(item.reason).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                        }
+                        if card.mismatchItems.count > 4 {
+                            Text("另 \(card.mismatchItems.count - 4) 张差异较大").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                let total = card.fitIDs.count + card.mismatchItems.count
+                FlowLayout(spacing: 8) {
+                    if !card.fitIDs.isEmpty {
+                        Button(card.mismatchItems.isEmpty ? "应用到全部 \(card.fitIDs.count) 张" : "应用到合适的 \(card.fitIDs.count) 张") {
+                            store.executeBatchToneSync(messageID: messageID, includeMismatch: false)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(store.chatting || store.controlsBlocked)
+                    }
+                    if !card.mismatchItems.isEmpty {
+                        Button("全部应用（\(total) 张）") {
+                            store.executeBatchToneSync(messageID: messageID, includeMismatch: true)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(store.chatting || store.controlsBlocked)
+                    }
+                    Button("不用了") { store.dismissBatchTone(messageID: messageID) }
+                        .buttonStyle(.bordered)
+                        .disabled(store.chatting)
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(white: 0.13), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(white: 0.25), lineWidth: 1))
     }
 }

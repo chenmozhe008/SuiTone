@@ -258,3 +258,34 @@ def apply_operations(params,operations,analysis,selected=None):
             notes.append(f'{name} {"Lab"[i]} {old:.2f} → {values[i]:.2f}')
         else:raise ValueError('AI 请求了尚未支持的参数')
     return parameters(p),notes
+
+
+def classify_batch_fit(source_analysis, target_analyses):
+    """把同一套色调应用到图集其余照片前的场景体检（纯本地快速判断，不耗 AI 费用）。
+    返回 [(id, fit: bool, reason: str), ...]：
+      - 同场景（亮暗差合理、室内外一致、无极端逆光差异）→ fit=True；
+      - 跨场景（夜景 vs 白天、室内 vs 室外、强逆光/过暗差异过大）→ fit=False 并给中文原因。
+    """
+    src = describe(source_analysis)
+    src_l = src['luma_median']
+    src_indoor = getattr(source_analysis, 'indoor_share', 0.0) >= 0.6
+    src_night = src_l < 24.0
+    src_sky = src['regions']['sky']['available']
+    results = []
+    for item_id, an in target_analyses:
+        st = describe(an)
+        tl = st['luma_median']
+        t_indoor = getattr(an, 'indoor_share', 0.0) >= 0.6
+        t_night = tl < 24.0
+        t_sky = st['regions']['sky']['available']
+        reasons = []
+        if src_night != t_night and abs(tl - src_l) > 18.0:
+            reasons.append('夜景与白天光线差异大' if t_night else '亮景与暗场光线差异大')
+        elif abs(tl - src_l) > 28.0:
+            reasons.append('整体明暗差距过大')
+        if src_indoor != t_indoor and (src_sky != t_sky):
+            reasons.append('室内与室外场景不同')
+        if st.get('faces') and st['faces'].get('backlit') and not (src.get('faces') and src['faces'].get('backlit')):
+            reasons.append('人脸强逆光，建议单独补光')
+        results.append(dict(id=item_id, fit=len(reasons) == 0, reason='；'.join(reasons)))
+    return results

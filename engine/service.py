@@ -732,6 +732,19 @@ class Engine:
             results.append(dict(id=item['id'],**tuning.match_exposure(source,source_params,context,parameters(item.get('params',{})))))
         return dict(results=results)
 
+    def batch_tone_check(self,source_id,target_ids):
+        """统一色调应用到整组前的本地场景体检：区分同场景合适项与跨场景差异项。"""
+        from smart import classify_batch_fit
+        source,_=self.analysis(source_id)
+        targets=[]
+        self.progress=dict(done=0,total=len(target_ids),name='分析场景适配')
+        for done,tid in enumerate(target_ids):
+            asset=self.asset(tid)
+            self.progress=dict(done=done,total=len(target_ids),name=asset.path.name)
+            ctx,_=self.analysis(tid)
+            targets.append((tid,ctx))
+        return dict(results=classify_batch_fit(source,targets))
+
     def export_raw_xmp(self,asset,item,index,batch,settings,lock,reserved):
         """原始 RAW 原样拷一份，旁边写同名 XMP。不重新渲染，所以很快，原文件也不动。"""
         import export_output,shutil,xmp
@@ -947,6 +960,7 @@ def serve(root, token, watch_stdin=True):
                     elif self.path=='/cull-groups': result=engine.cull_groups(data['items'])
                     elif self.path=='/smart-crops': result=engine.smart_crops(data['items'],data['ratio'])
                     elif self.path=='/match-exposure': result=engine.match_exposure(data['reference'],data['items'])
+                    elif self.path=='/batch-tone-check': result=engine.batch_tone_check(data['source_id'],data['target_ids'])
                     elif self.path=='/analyze': result=engine.analyze(data['id'])
                     elif self.path=='/bake-geometry': result=engine.bake_geometry(data['id'],data.get('params',{}))
                     elif self.path=='/preview': result=engine.preview(data['id'],data.get('params',{}),data.get('quality'))
