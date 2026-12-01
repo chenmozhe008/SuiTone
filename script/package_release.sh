@@ -42,7 +42,7 @@ bold "编译引擎（PyInstaller，约 1–2 分钟）"
     --hidden-import api_providers --hidden-import anthropic_provider --hidden-import jimeng_edit --hidden-import ideogram_edit \
     --hidden-import suggestions --hidden-import smart --hidden-import recommendations \
     --hidden-import enhance --hidden-import geometry --hidden-import inpaint --hidden-import match \
-    --hidden-import render --hidden-import info_bar --hidden-import lut --hidden-import vision \
+    --hidden-import render --hidden-import info_bar --hidden-import lut --hidden-import vision --hidden-import masks_v2 \
     service.py >/dev/null 2>&1 ) || die "引擎编译失败，去掉 >/dev/null 看报错。"
 ENGINE_DIR="${PYI}/dist/suitone-engine"
 [[ -x "${ENGINE_DIR}/suitone-engine" ]] || die "没有产出引擎可执行文件。"
@@ -66,6 +66,13 @@ chmod +x "${RES}/engine-bin/suitone-engine"
 for d in segformer lama sr; do
   ditto "${ASSETS}/${d}" "${RES}/models/${d}"
 done
+if [[ -d "${ASSETS}/face" ]]; then
+  ditto "${ASSETS}/face" "${RES}/models/face"
+fi
+if [[ -x "${ASSETS}/vision_mask" ]]; then
+  cp "${ASSETS}/vision_mask" "${RES}/models/vision_mask"
+  chmod +x "${RES}/models/vision_mask"
+fi
 info "模型：$(du -sh "${RES}/models" | cut -f1)"
 
 # 发行包里不再指向本机源码目录，改由包内引擎和模型提供
