@@ -124,13 +124,17 @@ extension WorkspaceStore {
     /// 把工作区里现在的样子写回当前图集。
     func syncAlbum() {
         guard let index = albums.firstIndex(where: { $0.id == currentAlbumID }) else { return }
+        let previous = Dictionary(albums[index].photos.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         let states = photos.map { photo in
-            LibraryPhoto(path: photo.imported.path, assetID: photo.assetID, parameters: photo.parameters,
+            if photo.isMissing, let saved = previous[photo.imported.path] { return saved }
+            return LibraryPhoto(path: photo.imported.path, assetID: photo.assetID, parameters: photo.parameters,
                          operations: photo.operations, quality: photo.quality, lookName: photo.lookName,
                          starred: photo.starred, excluded: photo.excluded)
         }
         guard !states.isEmpty else { return }
-        albums[index].photos = states
+        let present = Set(states.map(\.path))
+        let unavailable = albums[index].photos.filter { !present.contains($0.path) && !FileManager.default.fileExists(atPath: $0.path) }
+        albums[index].photos = states + unavailable
         albums[index].cover = states.first?.path
         albums[index].updatedAt = Date()
         albums[index].steps = albumSteps
@@ -190,19 +194,18 @@ extension WorkspaceStore {
         guard !controlsBlocked else { return }
         let existing = Set(photos.map { $0.imported.path })
         let missing = album.photos.filter { !FileManager.default.fileExists(atPath: $0.path) }
-        guard missing.isEmpty else {
-            error = "有 \(missing.count) 张照片已经不在原来的位置：\n" + missing.prefix(5).map(\.path).joined(separator: "\n")
-                + (missing.count > 5 ? "\n…" : "")
-            return
-        }
-        if album.id == currentAlbumID, existing == Set(album.photos.map(\.path)) {
+        let available = album.photos.filter { FileManager.default.fileExists(atPath: $0.path) }
+        if album.id == currentAlbumID, existing == Set(album.photos.map(\.path)),
+           Set(photos.filter(\.isMissing).map { $0.imported.path }) == Set(missing.map(\.path)) {
             syncAlbum(); return
         }
         finishEditing(); busy = true; status = "正在打开「\(album.title)」…"
         Task {
             defer { busy = false }
             do {
-                let result: ImportResponse = try await engine.request("import", body: ["paths": album.photos.map(\.path)])
+                let result: ImportResponse
+                if available.isEmpty { result = ImportResponse(photos: [], errors: []) }
+                else { result = try await engine.request("import", body: ["paths": available.map(\.path)]) }
                 var records: [PhotoRecord] = []
                 for item in result.photos {
                     guard let saved = album.photos.first(where: { $0.path == item.path }) else { continue }
@@ -220,6 +223,18 @@ extension WorkspaceStore {
                     record.ready = true
                     records.append(record)
                 }
+                let missingPaths = Set(missing.map(\.path))
+                for saved in missing {
+                    let imported = ImportedPhoto(id: "missing:" + saved.path, path: saved.path,
+                        name: URL(fileURLWithPath: saved.path).lastPathComponent, thumbnail: "", original: "",
+                        width: 1, height: 1, similarTo: nil)
+                    var placeholder = PhotoRecord(imported: imported, assetID: saved.assetID)
+                    placeholder.isMissing = true
+                    placeholder.starred = saved.starred; placeholder.excluded = saved.excluded
+                    records.append(placeholder)
+                }
+                let order = Dictionary(album.photos.enumerated().map { ($0.element.path, $0.offset) }, uniquingKeysWith: { first, _ in first })
+                records.sort { (order[$0.imported.path] ?? .max) < (order[$1.imported.path] ?? .max) }
                 guard !records.isEmpty else { throw EngineError(message: "这个图集里的照片都读不出来了") }
                 photos = records; undoChanges = []; redoChanges = []
                 currentAlbumID = album.id; albumSteps = album.steps
@@ -227,10 +242,58 @@ extension WorkspaceStore {
                 selectedIDs = Set(records.prefix(1).map(\.id))
                 grid = records.count > 1
                 activate(records.first?.id); refreshGrid()
-                status = "已打开「\(album.title)」· \(records.count) 张"
+                status = "已打开「\(album.title)」· \(records.count) 张" + (missingPaths.isEmpty ? "" : " · \(missingPaths.count) 张原图不在原位置")
                 if !result.errors.isEmpty { error = result.errors.joined(separator: "\n") }
             } catch { self.error = error.localizedDescription }
         }
+    }
+
+    func libraryWorkspaceState() -> LibraryWorkspaceState {
+        LibraryWorkspaceState(photos: photos, album: currentAlbum, selectedIDs: selectedIDs,
+            currentID: currentID, steps: albumSteps, activeStepID: activeStepID, grid: grid)
+    }
+
+    func restoreLibraryWorkspace(_ state: LibraryWorkspaceState) {
+        photos = state.photos
+        if let album = state.album, let index = albums.firstIndex(where: { $0.id == album.id }) { albums[index] = album }
+        albumSteps = state.steps; activeStepID = state.activeStepID
+        selectedIDs = state.selectedIDs; grid = state.grid
+        activate(state.currentID)
+        scheduleLibrarySave()
+    }
+
+    /// 只移除当前图集中的条目，不对原文件执行任何磁盘操作。
+    func removePhotoFromAlbum(_ id: String) {
+        guard !controlsBlocked, let position = photos.firstIndex(where: { $0.id == id }) else { return }
+        finishEditing()
+        syncAlbum()
+        let before = libraryWorkspaceState()
+        let path = photos[position].imported.path
+        if let index = albums.firstIndex(where: { $0.id == currentAlbumID }) {
+            albums[index].photos.removeAll { $0.path == path }
+            albums[index].cover = albums[index].photos.first?.path
+            albums[index].updatedAt = Date()
+        }
+        albumSteps = albumSteps.compactMap { step in
+            var copy = step
+            copy.states = copy.states.filter { $0.value.path != path }
+            return copy.states.isEmpty ? nil : copy
+        }
+        photos.remove(at: position)
+        selectedIDs.remove(id)
+        redoChanges = []
+        if currentID == id {
+            let next = photos.isEmpty ? nil : photos[min(position, photos.count - 1)].id
+            selectedIDs = next.map { Set([$0]) } ?? []
+            activate(next)
+        }
+        if let index = albums.firstIndex(where: { $0.id == currentAlbumID }) { albums[index].steps = albumSteps }
+        syncAlbum(); scheduleLibrarySave()
+        var change = WorkspaceChange(label: "从图集移除照片", before: [:], after: [:])
+        change.libraryBefore = before; change.libraryAfter = libraryWorkspaceState()
+        undoChanges.append(change)
+        if undoChanges.count > 100 { undoChanges.removeFirst() }
+        status = "已从图集移除照片 · ⌘Z 可撤销 · 原文件保留"
     }
 
     /// 删除一个图集：只删记录，不动磁盘上的照片。

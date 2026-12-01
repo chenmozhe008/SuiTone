@@ -116,6 +116,7 @@ struct ImageServiceSheet: View {
     /// 密钥是否已经存在钥匙串（值从 UserDefaults 标记同步过来，删掉后立刻变 false）
     @State private var storedKey = false
     @State private var confirmingDelete = false
+    @State private var discoveredModels: [String] = []
     @State private var notice: String?
     private var modelChoice: Binding<String> {
         Binding(get: { manualModel ? "\u{0}manual" : (model.isEmpty ? service?.defaultModel ?? "" : model) },
@@ -134,6 +135,16 @@ struct ImageServiceSheet: View {
         return nil
     }
 
+    private func refreshImageModels() {
+        guard selected == "jimeng", let secret = Keychain.read("image.jimeng"), !secret.isEmpty else { return }
+        Task {
+            struct Models: Decodable { var models: [String] }
+            if let result: Models = try? await store.engine.request("image-models", body: ["api_key": secret]), selected == "jimeng" {
+                discoveredModels = result.models
+            }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Form {
@@ -143,10 +154,10 @@ struct ImageServiceSheet: View {
                 if selected != "mock" {
                     SecureField("API 密钥", text: $key, prompt: Text(savedKey ? "已保存，留空则不修改" : "粘贴密钥"))
                     Picker("模型", selection: modelChoice) {
-                        ForEach(Array((service?.models ?? []).enumerated()), id: \.element) { index, name in
-                            Text(index == 0 ? name + "（最新）" : name).tag(name)
+                        ForEach(Array((discoveredModels + (service?.models ?? []).filter { !discoveredModels.contains($0) }).enumerated()), id: \.element) { _, name in
+                            Text(name).tag(name)
                         }
-                        if !model.isEmpty && !(service?.models ?? []).contains(model) && !manualModel { Text(model).tag(model) }
+                        if !model.isEmpty && !(service?.models ?? []).contains(model) && !discoveredModels.contains(model) && !manualModel { Text(model).tag(model) }
                         if selected != "ideogram" {
                             Divider()
                             Text("手动填写…").tag("\u{0}manual")
@@ -203,11 +214,13 @@ struct ImageServiceSheet: View {
             selected = store.imageServices.contains { $0.id == store.imageService } ? store.imageService : (store.imageServices.first?.id ?? "")
             model = store.imageModels[selected] ?? ""
             storedKey = UserDefaults.standard.bool(forKey: "imageKeySaved." + selected)
+            refreshImageModels()
         }
         .onChange(of: selected) { _, id in
             key = ""; manualModel = false; model = store.imageModels[id] ?? ""
             storedKey = UserDefaults.standard.bool(forKey: "imageKeySaved." + id)
-            notice = nil; confirmingDelete = false
+            notice = nil; confirmingDelete = false; discoveredModels = []
+            refreshImageModels()
         }
         .alert("删除这台的 \(service?.title ?? "服务") 密钥？", isPresented: $confirmingDelete) {
             Button("删除密钥", role: .destructive) {

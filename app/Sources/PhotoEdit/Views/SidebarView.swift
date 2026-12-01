@@ -25,7 +25,10 @@ struct FilmstripView: View {
                     ForEach(store.visiblePhotos) { photo in
                         Button { store.selectPhoto(photo.id, modifiers: NSEvent.modifierFlags) } label: {
                             VStack(spacing: 5) {
-                                LocalPhoto(path: store.showOriginal ? photo.imported.thumbnail : photo.previewPath ?? photo.imported.thumbnail, fill: true)
+                                Group {
+                                    if photo.isMissing { MissingPhotoView(name: photo.imported.name, compact: true) }
+                                    else { LocalPhoto(path: store.showOriginal ? photo.imported.thumbnail : photo.previewPath ?? photo.imported.thumbnail, fill: true) }
+                                }
                                     .frame(width: 112, height: 76)
                                     .background(Color(white: 0.1))
                                     .clipShape(RoundedRectangle(cornerRadius: 5))
@@ -101,6 +104,9 @@ struct PhotoMarkMenu: View {
         Button("留用（P）") { mark(picked: true, excluded: false) }
         Button("排除（X）") { mark(picked: false, excluded: true) }
         Button("取消标记（U）") { mark(picked: false, excluded: false) }
+        Divider()
+        Button("从图集移除（保留原文件）") { store.removePhotoFromAlbum(photo.id) }
+            .disabled(store.controlsBlocked)
     }
 }
 

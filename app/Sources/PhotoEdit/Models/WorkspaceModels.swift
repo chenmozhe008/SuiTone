@@ -26,6 +26,8 @@ struct WorkspaceChange {
     var annotationsBefore:[AIAnnotation]? = nil
     var annotationsAfter:[AIAnnotation]? = nil
     /// 参考图类改动：加了／删了参考图、改了学习范围。也只还原这一块。
+    var libraryBefore: LibraryWorkspaceState? = nil
+    var libraryAfter: LibraryWorkspaceState? = nil
     var referenceBefore:ReferenceState? = nil
     var referenceAfter:ReferenceState? = nil
 }
@@ -233,4 +235,14 @@ struct AssistantJob:Decodable {
     var error:String?
     var variants: [AssistantVariant]? = nil
     var generation: GenerationProposal? = nil
+}
+
+struct LibraryWorkspaceState {
+    var photos: [PhotoRecord]
+    var album: LibraryAlbum?
+    var selectedIDs: Set<String>
+    var currentID: String?
+    var steps: [LibraryStep]
+    var activeStepID: String?
+    var grid: Bool
 }

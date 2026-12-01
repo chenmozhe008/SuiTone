@@ -71,6 +71,56 @@ import Testing
         second.previewTask?.cancel()
     }
 
+    @Test @MainActor func testMissingPhotoDoesNotBlockAlbumOrEraseItsRecord() async throws {
+        let (folder, paths) = try fixture(["present", "missing"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = makeStore(folder)
+        first.importURLs(paths)
+        await first.importTask?.value
+        let album = try #require(first.albums.first)
+        try FileManager.default.removeItem(at: paths[1])
+        let second = makeStore(folder)
+        second.albums = [album]
+        second.openAlbum(album)
+        await waitUntil { !second.busy && second.currentAlbumID == album.id }
+        #expect(second.photos.count == 2)
+        #expect(second.photos.filter(\.isMissing).count == 1)
+        #expect(second.error == nil)
+        let missingPhotos = second.photos.filter { $0.isMissing }
+        let missing = try #require(missingPhotos.first)
+        second.selectPhoto(missing.id, modifiers: [])
+        #expect(second.current?.isMissing == true)
+        #expect(second.targets.isEmpty)
+        second.syncAlbum()
+        #expect(second.albums.first?.photos.count == 2)
+        try Self.png.write(to: paths[1])
+        second.openAlbum(try #require(second.albums.first))
+        await waitUntil { !second.busy && second.photos.count == 2 && !second.photos.contains(where: \.isMissing) }
+        #expect(second.photos.count == 2)
+        #expect(second.photos.filter { $0.isMissing }.isEmpty)
+        second.previewTask?.cancel()
+    }
+
+    @Test @MainActor func testAlbumWithAllPhotosMissingIsSelectable() async throws {
+        let (folder, paths) = try fixture(["missing-only"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = makeStore(folder)
+        first.importURLs(paths)
+        await first.importTask?.value
+        let album = try #require(first.albums.first)
+        try FileManager.default.removeItem(at: paths[0])
+        let second = makeStore(folder)
+        second.albums = [album]
+        second.openAlbum(album)
+        await waitUntil { !second.busy && second.currentAlbumID == album.id }
+        #expect(second.currentAlbumID == album.id)
+        #expect(second.current?.isMissing == true)
+        #expect(second.error == nil)
+        #expect(second.targets.isEmpty)
+        second.syncAlbum()
+        #expect(second.albums.first?.photos == album.photos)
+    }
+
     @Test @MainActor func testAddingPhotoToAlbumSelectsTheNewOne() async throws {
         let (folder, paths) = try fixture(["first", "second"])
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -91,6 +141,37 @@ import Testing
         #expect(store.selectedIDs == [newest.id])
         #expect(!store.grid)
         #expect(store.albums.first?.photos.count == 2)
+        store.previewTask?.cancel()
+    }
+
+    @Test @MainActor func testRemovingSinglePhotoPreservesOriginalAndSelectsNext() async throws {
+        let (folder, paths) = try fixture(["first", "second"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = makeStore(folder)
+        store.importURLs(paths)
+        await store.importTask?.value
+        let first = try #require(store.photos.first)
+        store.selectPhoto(first.id, modifiers: [])
+        store.removePhotoFromAlbum(first.id)
+        #expect(store.photos.count == 1)
+        #expect(store.currentID == store.photos.first?.id)
+        #expect(store.albums.first?.photos.count == 1)
+        #expect(FileManager.default.fileExists(atPath: first.imported.path))
+        let last = try #require(store.photos.first)
+        store.removePhotoFromAlbum(last.id)
+        #expect(store.photos.isEmpty)
+        #expect(store.albums.first?.photos.isEmpty == true)
+        store.undo()
+        #expect(store.photos.count == 1)
+        #expect(store.currentID == last.id)
+        store.undo()
+        #expect(store.photos.count == 2)
+        #expect(store.photos.first?.id == first.id)
+        store.redo()
+        #expect(store.photos.count == 1)
+        store.redo()
+        #expect(store.photos.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: last.imported.path))
         store.previewTask?.cancel()
     }
 

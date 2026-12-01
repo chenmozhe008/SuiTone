@@ -261,6 +261,7 @@ struct PhotoRecord: Identifiable {
     var lookName = "原图"
     var notes: [String] = []
     var ready = false
+    var isMissing = false
     var quality = QualitySettings()
 
     /// 当前这一版是不是 AI 生成的（换过底片），界面要标出来，别让人以为是拍的。

@@ -20,11 +20,13 @@ struct ContentView: View {
                         VStack(spacing: 0) {
                             CanvasHeader(store: store)
                             if store.grid { ComparisonGrid(store: store) }
+                            else if let photo = store.current, photo.isMissing { MissingPhotoView(name: photo.imported.name) }
                             else { PhotoCanvas(store: store) }
                             Divider()
                             FilmstripView(store: store).frame(height: 150)
                         }.frame(minWidth: 560)
                         InspectorView(store: store).frame(minWidth: 320, idealWidth: 350, maxWidth: 390)
+                            .disabled(store.current?.isMissing == true)
                     }
                 }
             }
@@ -155,7 +157,7 @@ private struct CanvasHeader: View {
             chip("抠图", "scissors", store.inspectorTab == "cutout", help: "抠出照片中的主体，另存透明 PNG") { pick("cutout") }
                 .disabled(store.current == nil || store.controlsBlocked)
             }
-        }.fixedSize()
+        }.fixedSize().disabled(store.current?.isMissing == true)
     }
 
     /// 工具按钮：选中的那个整块高亮成浅色胶囊，一眼能看出现在在哪一页。
@@ -181,7 +183,7 @@ private struct CanvasHeader: View {
     }
 
     private var aiOff: Bool {
-        store.current == nil || (store.controlsBlocked && store.inspectorTab != "aiedit")
+        store.current == nil || store.current?.isMissing == true || (store.controlsBlocked && store.inspectorTab != "aiedit")
     }
 
     /// AI 改图不是普通工具：它要调外部服务、会生成新画面，所以用紫色当身份色。
@@ -374,10 +376,13 @@ struct ComparisonGrid: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 16)], spacing: 18) {
                 ForEach(store.visiblePhotos) { photo in
                     VStack(alignment: .leading, spacing: 8) {
-                        LocalPhoto(path: store.showOriginal ? photo.imported.original : photo.previewPath ?? photo.imported.original)
+                        Group {
+                            if photo.isMissing { MissingPhotoView(name: photo.imported.name, compact: true) }
+                            else { LocalPhoto(path: store.showOriginal ? photo.imported.original : photo.previewPath ?? photo.imported.original) }
+                        }
                             .frame(height: 176).frame(maxWidth: .infinity)
                             .overlay(alignment: .topTrailing) {
-                                if !photo.ready { ProgressView().controlSize(.mini).padding(8) }
+                                if !photo.ready && !photo.isMissing { ProgressView().controlSize(.mini).padding(8) }
                                 else { PhotoMarkBadge(photo: photo).padding(6) }
                             }
                             .overlay(alignment: .topLeading) {
@@ -402,5 +407,20 @@ struct ComparisonGrid: View {
                 }
             }.padding(20)
         }.background(Color(white: 0.18))
+    }
+}
+
+
+struct MissingPhotoView: View {
+    let name: String
+    var compact = false
+    var body: some View {
+        VStack(spacing: compact ? 6 : 12) {
+            Image(systemName: "photo.badge.exclamationmark").font(compact ? .title2 : .largeTitle)
+            Text("原图不在原位置").font(compact ? .caption : .headline)
+            if !compact { Text(name).font(.callout).lineLimit(2)
+                Text("将照片放回原位置后，重新打开图集即可恢复。 ").font(.callout) }
+        }.foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(white: 0.15))
     }
 }
