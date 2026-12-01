@@ -226,6 +226,27 @@ extension WorkspaceStore {
         refreshGrid()
     }
 
+    /// 对话页有多套方案时，按 ←/→ 直接在方案间切换预览（单张照片或已点选过方案时优先切方案）。
+    @discardableResult
+    func stepVariant(_ delta: Int) -> Bool {
+        guard inspectorTab == "chat", !chatting, !controlsBlocked, let cid = currentID else { return false }
+        guard let message = chatMessages.last(where: { $0.role == "assistant" && $0.variants.count > 1 && !$0.wasUndone && $0.variants.first?.photoID == cid }) else {
+            return false
+        }
+        // 已选中某个方案，或当前只有一张照片时，←/→ 直接在多方案间切换
+        guard message.selectedVariantID != nil || visiblePhotos.count <= 1 else { return false }
+        let variants = message.variants
+        let currentIndex = message.selectedVariantID.flatMap { id in variants.firstIndex(where: { $0.id == id }) }
+        let nextIndex: Int
+        if let idx = currentIndex {
+            nextIndex = (idx + delta + variants.count) % variants.count
+        } else {
+            nextIndex = delta >= 0 ? 0 : variants.count - 1
+        }
+        applyVariant(variants[nextIndex])
+        return true
+    }
+
     /// 清空当前图集的对话记录（不动照片调整）。
     func clearCurrentChat() {
         chatMessages = []

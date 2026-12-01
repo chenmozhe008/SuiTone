@@ -383,6 +383,9 @@ struct ComparisonGrid: View {
                                 if !photo.ready && !photo.isMissing { ProgressView().controlSize(.mini).padding(8) }
                                 else { PhotoMarkBadge(photo: photo).padding(6) }
                             }
+                            .overlay(alignment: .bottomTrailing) {
+                                if !photo.isMissing { PhotoEditBadge(photo: photo).padding(6) }
+                            }
                             .overlay(alignment: .topLeading) {
                                 if store.selectedIDs.count > 1 && store.selectedIDs.contains(photo.id) {
                                     Image(systemName: "checkmark.circle.fill").font(.callout)

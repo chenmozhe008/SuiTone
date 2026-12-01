@@ -41,6 +41,9 @@ struct FilmstripView: View {
                                     .overlay(alignment: .topTrailing) {
                                         PhotoMarkBadge(photo: photo).padding(4)
                                     }
+                                    .overlay(alignment: .bottomTrailing) {
+                                        PhotoEditBadge(photo: photo).padding(4)
+                                    }
                                     .overlay(alignment: .bottomLeading) {
                                         if photo.aiGenerated {
                                             HStack(spacing: 2) {
@@ -88,6 +91,29 @@ struct PhotoMarkBadge: View {
                 .frame(width: 20, height: 20)
                 .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 5))
                 .accessibilityLabel(photo.starred ? "留用" : "排除")
+        }
+    }
+}
+
+/// Lightroom 同款极简角标：只对调过色或裁切过的照片在右下角显示小图标，原图保持干净。
+struct PhotoEditBadge: View {
+    let photo: PhotoRecord
+    var body: some View {
+        let colorEdited = photo.parameters.hasColorAdjustments
+        let cropped = photo.parameters.hasGeometry
+        if colorEdited || cropped {
+            HStack(spacing: 3) {
+                if colorEdited {
+                    Image(systemName: "slider.horizontal.3").font(.system(size: 9, weight: .semibold))
+                }
+                if cropped {
+                    Image(systemName: "crop").font(.system(size: 9, weight: .semibold))
+                }
+            }
+            .foregroundStyle(.white.opacity(0.92))
+            .padding(.horizontal, 5).padding(.vertical, 3)
+            .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 4))
+            .accessibilityLabel(colorEdited ? "已调色" : "已裁切")
         }
     }
 }
