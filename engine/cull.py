@@ -111,9 +111,46 @@ def analyze(image, source=None, crops=None):
             image.crop(box).save(path, quality=85)
             face['crop'] = str(path)
     bits = np.asarray(image.resize((HASH_SIZE, HASH_SIZE), Image.Resampling.BOX).convert('L'), np.float32)
+    median_l = float(np.median(gray))
+    shadow_ratio = float((gray <= 5).mean())
+    scene = _classify_scene(rgb, faces, median_l, shadow_ratio)
+    crop_hint = _crop_hint(faces)
     return dict(focus=_focus(gray), faces=faces, eyes_checked=eyes_checked,
-                highlight=float((gray >= 250).mean()), shadow=float((gray <= 5).mean()), median=float(np.median(gray)),
-                time=capture_time(source) if source else None, bits=(bits > bits.mean()).astype(int).ravel().tolist())
+                highlight=float((gray >= 250).mean()), shadow=shadow_ratio, median=median_l,
+                time=capture_time(source) if source else None, bits=(bits > bits.mean()).astype(int).ravel().tolist(),
+                scene=scene, crop_hint=crop_hint)
+
+
+def _classify_scene(rgb, faces, median_l, shadow_ratio):
+    """秒级场景归类：把同类型照片真正分到一起，方便按组筛片与统一调色。"""
+    if faces:
+        max_w = max((f['box'][2] - f['box'][0]) for f in faces)
+        if len(faces) >= 3 or max_w < 0.08:
+            return 'group'
+        return 'portrait'
+    if median_l < 58.0 or shadow_ratio > 0.35:
+        return 'night'
+    h, w = rgb.shape[:2]
+    top = rgb[:max(h // 3, 1)].astype(np.float32)
+    # 上方偏亮偏蓝或开阔横图归为室外风光
+    blue_sky = float(((top[..., 2] > top[..., 0] + 10) & (top.mean(-1) > 105)).mean())
+    if blue_sky > 0.18 or (w > h * 1.15 and median_l > 95.0):
+        return 'landscape'
+    return 'scene'
+
+
+def _crop_hint(faces):
+    """基于人脸位置给出轻量二次构图建议（只在明显可优化时提示，不刷屏）。"""
+    if not faces or len(faces) > 2:
+        return None
+    primary = max(faces, key=lambda f: (f['box'][2] - f['box'][0]) * (f['box'][3] - f['box'][1]))
+    left, top, right, bottom = primary['box']
+    cx = (left + right) / 2.0
+    if top > 0.36:
+        return '建议裁切：头顶留白偏多'
+    if cx < 0.22 or cx > 0.78:
+        return '建议裁切：人物偏靠边'
+    return None
 
 
 def groups(items):

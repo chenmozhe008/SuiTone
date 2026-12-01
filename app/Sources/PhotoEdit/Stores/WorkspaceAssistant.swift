@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 extension WorkspaceStore {
@@ -98,16 +99,19 @@ extension WorkspaceStore {
             return (photo.assetID, removalOperation(box))
         }()
         let history = chatMessages.suffix(12).map { ["role": $0.role, "text": $0.text] }
+        let taste = tastePreference.trimmingCharacters(in: .whitespacesAndNewlines)
         chatMessages.append(ChatMessage(role: "user", text: message))
+        syncAlbum()
         let startedAt = Date()
         chatDraft = ""; chatting = true; assistantCancellationRequested = false; assistantPhase = "准备图片分析摘要"
         assistantTask = Task {
-            defer { chatting = false; assistantJobID = nil; assistantTask = nil; assistantApplying = false; assistantPhase = "" }
+            defer { chatting = false; assistantJobID = nil; assistantTask = nil; assistantApplying = false; assistantPhase = ""; syncAlbum() }
             do {
                 var body: [String: Any] = ["provider": provider, "message": message, "history": history,
                     "targets": try items.map { ["id": $0.assetID, "params": try EngineClient.object($0.parameters),
                                                  "quality": try EngineClient.object($0.quality)] },
                     "reference_ids": referenceIDs, "undo_available": undoAvailable, "image_consent": sendImages]
+                if !taste.isEmpty { body["taste_preference"] = taste }
                 if let repair {
                     var selection = try EngineClient.object(repair.operation)
                     selection.removeValue(forKey: "classes"); selection.removeValue(forKey: "keep")
@@ -216,8 +220,23 @@ extension WorkspaceStore {
             chatMessages[index].changeID = changeID
             chatMessages[index].wasUndone = false
         }
+        NSApp?.keyWindow?.makeFirstResponder(nil)
+        syncAlbum()
         status = "正在预览并应用方案：" + variant.title
         refreshGrid()
+    }
+
+    /// 清空当前图集的对话记录（不动照片调整）。
+    func clearCurrentChat() {
+        chatMessages = []
+        syncAlbum()
+    }
+
+    /// 一键微调追问胶囊直接发送。
+    func sendQuickFollowup(_ prompt: String) {
+        guard !chatting, !controlsBlocked else { return }
+        chatDraft = prompt
+        sendChat()
     }
 
     /// 识别「把这套色调应用到全部 / 整组 / 其他照片」的批量统一意图。

@@ -3,11 +3,24 @@ import SwiftUI
 struct AssistantPanel: View {
     @Bindable var store: WorkspaceStore
     @State private var showingVisionConsent = false
+    @State private var savingStyleName = ""
+    @State private var showingSaveStyle = false
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // 这里只显示正在用哪个服务；选择和配置都在设置窗口里（一个地方管）。
             VStack(alignment: .leading, spacing: 8) {
-                Text("对话调整").font(.headline)
+                HStack {
+                    Text("对话调整").font(.headline)
+                    Spacer()
+                    if !store.chatMessages.isEmpty {
+                        Button("清空") { store.clearCurrentChat() }
+                            .buttonStyle(.plain)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .disabled(store.chatting)
+                            .help("清空当前图集的对话记录，不撤销已应用的调色")
+                    }
+                }
                 HStack(spacing: 8) {
                     Image(systemName: store.assistantReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(store.assistantReady ? Color.green : Color.yellow)
@@ -56,65 +69,8 @@ struct AssistantPanel: View {
                             }.padding(.top, 4)
                         }
                         ForEach(store.chatMessages) { message in
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(message.role == "user" ? "你" : "修图助手")
-                                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                Text(message.wasUndone ? "这次调整已撤销。" : message.text).font(.callout).lineSpacing(4).textSelection(.enabled)
-                                if let card = message.generation, !message.wasUndone {
-                                    GenerationCardView(store: store, messageID: message.id, card: card)
-                                }
-                                if let batch = message.batchTone, !message.wasUndone {
-                                    BatchToneCardView(store: store, messageID: message.id, card: batch)
-                                }
-                                if !message.variants.isEmpty {
-                                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                                        ForEach(message.variants) { variant in
-                                            let isSelected = message.selectedVariantID == variant.id && !message.wasUndone
-                                            Button { store.applyVariant(variant) } label: {
-                                                VStack(alignment: .leading, spacing: 5) {
-                                                    ZStack(alignment: .topTrailing) {
-                                                        LocalPhoto(path: variant.preview, fill: true)
-                                                            .frame(height: 100).frame(maxWidth: .infinity)
-                                                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                                                        if isSelected {
-                                                            Text("当前")
-                                                                .font(.caption2.weight(.semibold))
-                                                                .foregroundStyle(.white)
-                                                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                                                .background(ToolAccent.blue.fill, in: Capsule())
-                                                                .padding(5)
-                                                        }
-                                                    }
-                                                    Text(variant.title)
-                                                        .font(.callout.weight(isSelected ? .semibold : .medium))
-                                                        .foregroundStyle(isSelected ? .white : .primary)
-                                                        .lineLimit(2)
-                                                }
-                                                .padding(6)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                                .background(Color(white: isSelected ? 0.24 : 0.14), in: RoundedRectangle(cornerRadius: 8))
-                                                .overlay(RoundedRectangle(cornerRadius: 8)
-                                                    .stroke(isSelected ? ToolAccent.blue.border : Color(white: 0.26), lineWidth: isSelected ? 1.5 : 1))
-                                                .contentShape(Rectangle())
-                                            }.buttonStyle(.plain).disabled(store.chatting || store.controlsBlocked)
-                                                .help("点击在大画布预览并应用此方案，可原地切换对比")
-                                        }
-                                    }
-                                }
-                                if message.affectedPhotos.count > 1 && !message.wasUndone {
-                                    Label("已同步调整 \(message.affectedPhotos.count) 张照片", systemImage: "checkmark.circle")
-                                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                                }
-                                if let changeID = message.changeID, !message.wasUndone {
-                                    Button("撤销这次调整") { store.undoAssistantChange(changeID) }
-                                        .disabled(store.chatting || store.controlsBlocked || store.undoChanges.last?.id != changeID)
-                                        .help(store.undoChanges.last?.id == changeID ? "撤销这次调整" : "请先撤销之后的操作")
-                                }
-                                if !message.notes.isEmpty {
-                                    ExpandableNotesRow(notes: message.notes)
-                                }
-                            }.frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(12).background(Color(white: message.role == "user" ? 0.23 : 0.17))
+                            let isLatestAssistant = message.role == "assistant" && message.id == store.chatMessages.last(where: { $0.role == "assistant" })?.id
+                            messageBubble(message, isLatestAssistant: isLatestAssistant)
                                 .id(message.id)
                         }
                         if store.chatting {
@@ -195,12 +151,152 @@ struct AssistantPanel: View {
                 showingVisionConsent = false
             }.preferredColorScheme(.dark)
         }
+        .alert("存为我的风格", isPresented: $showingSaveStyle) {
+            TextField("给这套色调起个名字", text: $savingStyleName)
+            Button("取消", role: .cancel) {}
+            Button("保存") { store.saveMyStyle(named: savingStyleName) }
+        } message: {
+            Text("保存后会出现在「调整 › 我的风格」里，以后可以一键套用到其他照片。")
+        }
 
     }
 
     private var canSend: Bool {
         !store.chatting && !store.controlsBlocked && !store.targets.isEmpty && store.assistantReady && store.visionEnabled
             && !store.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    @ViewBuilder
+    private func messageBubble(_ message: ChatMessage, isLatestAssistant: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(message.role == "user" ? "你" : "修图助手")
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            FormattedReplyText(text: message.wasUndone ? "这次调整已撤销。" : message.text)
+            if let card = message.generation, !message.wasUndone {
+                GenerationCardView(store: store, messageID: message.id, card: card)
+            }
+            if let batch = message.batchTone, !message.wasUndone {
+                BatchToneCardView(store: store, messageID: message.id, card: batch)
+            }
+            if !message.variants.isEmpty {
+                variantGrid(message)
+            }
+            if message.affectedPhotos.count > 1 && !message.wasUndone {
+                Label("已同步调整 \(message.affectedPhotos.count) 张照片", systemImage: "checkmark.circle")
+                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            }
+            bubbleFooter(message, isLatestAssistant: isLatestAssistant)
+            if isLatestAssistant && message.changeID != nil && !message.wasUndone && store.current != nil {
+                latestGradingControls
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color(white: message.role == "user" ? 0.23 : 0.17), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func variantGrid(_ message: ChatMessage) -> some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+            ForEach(message.variants) { variant in
+                let isSelected = message.selectedVariantID == variant.id && !message.wasUndone
+                variantCard(variant, isSelected: isSelected)
+            }
+        }
+    }
+
+    private func variantCard(_ variant: VariantPreview, isSelected: Bool) -> some View {
+        Button { store.applyVariant(variant) } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                ZStack(alignment: .topTrailing) {
+                    LocalPhoto(path: variant.preview, fill: true)
+                        .frame(height: 100).frame(maxWidth: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                    if isSelected {
+                        Text("当前")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(ToolAccent.blue.fill, in: Capsule())
+                            .padding(5)
+                    }
+                }
+                Text(variant.title)
+                    .font(.callout.weight(isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? Color.white : Color.primary)
+                    .lineLimit(2)
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(white: isSelected ? 0.24 : 0.14), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8)
+                .stroke(isSelected ? ToolAccent.blue.border : Color(white: 0.26), lineWidth: isSelected ? 1.5 : 1))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(store.chatting || store.controlsBlocked)
+            .help("点击在大画布预览并应用此方案，可原地切换对比")
+    }
+
+    @ViewBuilder
+    private func bubbleFooter(_ message: ChatMessage, isLatestAssistant: Bool) -> some View {
+        if (message.changeID != nil && !message.wasUndone) || !message.notes.isEmpty {
+            if let changeID = message.changeID, !message.wasUndone {
+                let canUndoThis = !store.chatting && !store.controlsBlocked && store.undoChanges.last?.id == changeID
+                HStack(spacing: 8) {
+                    Button { store.undoAssistantChange(changeID) } label: {
+                        Label("撤销", systemImage: "arrow.uturn.backward")
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 9).padding(.vertical, 5)
+                            .background(Color(white: 0.23), in: Capsule())
+                            .foregroundStyle(canUndoThis ? Color.primary : Color.secondary)
+                            .contentShape(Capsule())
+                    }.buttonStyle(.plain).disabled(!canUndoThis)
+                        .help(canUndoThis ? "撤销这次调整" : "请先撤销之后的操作")
+                    if isLatestAssistant && store.current != nil {
+                        Button {
+                            savingStyleName = ""
+                            showingSaveStyle = true
+                        } label: {
+                            Label("存为风格", systemImage: "bookmark")
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 9).padding(.vertical, 5)
+                                .background(Color(white: 0.23), in: Capsule())
+                                .foregroundStyle(.secondary)
+                                .contentShape(Capsule())
+                        }.buttonStyle(.plain).disabled(store.chatting || store.controlsBlocked)
+                            .help("把这次 AI 调出的色调存进「我的风格」，以后一键复用")
+                    }
+                    Spacer(minLength: 4)
+                }
+            }
+            if !message.notes.isEmpty {
+                ExpandableNotesRow(notes: message.notes)
+            }
+        }
+    }
+
+    private var latestGradingControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("效果强度").font(.caption).foregroundStyle(.secondary)
+                Slider(value: Binding(
+                    get: { store.current?.parameters.effectStrength ?? 1.0 },
+                    set: { v in store.beginEditing("效果强度"); store.update { $0.effectStrength = v } }
+                ), in: 0...1, onEditingChanged: { editing in
+                    if !editing { store.finishEditing() }
+                }).controlSize(.small).disabled(store.chatting || store.controlsBlocked)
+                Text("\(Int(round((store.current?.parameters.effectStrength ?? 1.0) * 100)))%")
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)
+            }.padding(.top, 2)
+            FlowLayout(spacing: 6) {
+                ForEach(["再浓郁一点", "收轻一半", "换 3 个不同方向"], id: \.self) { pill in
+                    Button { store.sendQuickFollowup(pill) } label: {
+                        Text(pill).font(.caption).foregroundStyle(.secondary)
+                            .padding(.horizontal, 9).padding(.vertical, 4)
+                            .background(Color(white: 0.21), in: Capsule())
+                            .contentShape(Capsule())
+                    }.buttonStyle(.plain).disabled(store.chatting || store.controlsBlocked)
+                }
+            }
+        }
     }
 
     private var engineSummary: String {
@@ -474,6 +570,47 @@ struct FlowLayout: Layout {
             }
         }
         return rows
+    }
+}
+
+/// 按空行拆分独立段落、自动整理要点缩进，提升长短回复的阅读舒适度。
+private struct FormattedReplyText: View {
+    let text: String
+
+    private var blocks: [String] {
+        text.replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                let lines = block.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        if let bullet = stripBullet(line) {
+                            HStack(alignment: .top, spacing: 6) {
+                                Text("•").font(.callout).foregroundStyle(.secondary)
+                                Text(bullet).font(.callout).lineSpacing(4).textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        } else {
+                            Text(line).font(.callout).lineSpacing(4).textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func stripBullet(_ line: String) -> String? {
+        for prefix in ["- ", "• ", "· "] {
+            if line.hasPrefix(prefix) { return String(line.dropFirst(prefix.count)) }
+        }
+        return nil
     }
 }
 

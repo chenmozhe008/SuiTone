@@ -101,8 +101,6 @@ private struct WorkspaceHeader: View {
                     .help("显示或隐藏图集栏")
                 Button { store.chooseImport() } label: { Label("添加照片", systemImage: "plus") }
                     .disabled(store.controlsBlocked)
-                Button { store.showWebImport = true } label: { Label("从网页导入", systemImage: "globe") }
-                    .disabled(store.controlsBlocked).help("在内置浏览器里登录照片平台，下载的照片自动进图集")
             }
             Spacer(minLength: 16)
             if !store.photos.isEmpty {

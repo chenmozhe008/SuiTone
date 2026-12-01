@@ -63,6 +63,14 @@ struct SettingsSheet: View {
                     detail(provider)
                 }
                 Spacer(minLength: 0)
+                Divider()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("我的审美偏好（可选）").font(.callout.weight(.semibold))
+                    TextField("例如：偏爱自然通透电影感，不要高饱和网红滤镜，肤色干净不发黄", text: $store.tastePreference)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.callout)
+                    Text("每次口述调色都会自动参考这句话，随时可改。").font(.caption).foregroundStyle(.secondary)
+                }.padding(.horizontal, 20).padding(.vertical, 12)
             }.frame(maxWidth: .infinity)
         }.frame(height: 470).padding(.top, 16)
         .onAppear { if selectedProvider.isEmpty { selectedProvider = store.assistantProvider } }

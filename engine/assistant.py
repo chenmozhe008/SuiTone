@@ -368,6 +368,9 @@ class AssistantBridge:
                 system=SYSTEM.replace('你拿到的是本地分析摘要和当前参数，没有看到照片本身，不得声称看过细节或把统计推断当成事实。',
                     '你能看到按顺序附带的预览图，图像标签在 images 列表中；只能依据可见内容和本地分析判断。')
             else:system=SYSTEM
+            taste=str(data.get('taste_preference') or '').strip()
+            if taste:
+                system+=f'\n用户的个人审美偏好（平时优先遵循，除非本次对话明确要求相反风格）：{taste[:300]}'
             if data.get('review_only'):
                 system+='\n这是唯一一次结果复看：比较调整前后对应区域的色相、亮度和变化幅度，判断实际方向是否符合用户指定；不能仅凭参数或首轮描述认定成功。方向不符、变化不足或有不确定性时要明确说明，不要夸大效果；仅在明显需要修正时微调参数，preset 必须为 keep，operations 必须为空。若确实符合要求，actions=[]。复看时 variants 必须为空。'
                 if images and data.get('review_before'):

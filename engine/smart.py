@@ -174,9 +174,66 @@ def suggest(analysis,style='smart'):
 
 
 REGION_TITLES=dict(water='水面',sky='天空',land='地面',person='人物',subject='主体',background='背景')
-LOCAL_TITLES=dict(exposure='曝光',contrast='对比',highlights='高光',temperature='色温',saturation='饱和',hue='色相',feather='羽化')
-HSL_BAND_TITLES=dict(red='红色',orange='橙色',yellow='黄色',green='绿色',aqua='浅绿',blue='蓝色',purple='紫色',magenta='洋红')
-HSL_FIELD_TITLES=dict(h='色相',s='饱和',l='明度')
+LOCAL_TITLES=dict(exposure='曝光',contrast='对比',highlights='高光',temperature='冷暖',saturation='饱和',hue='色相',feather='羽化')
+HSL_BAND_TITLES=dict(red='红色',orange='橙色',yellow='黄色',green='绿色',aqua='青绿',blue='蓝色',purple='紫色',magenta='洋红')
+HSL_FIELD_TITLES=dict(h='色相偏移',s='饱和度',l='明度')
+
+
+def _hue_name(deg):
+    h = float(deg) % 360.0
+    if h < 20 or h >= 340: return '暖红'
+    if h < 50: return '暖橙'
+    if h < 85: return '金黄'
+    if h < 155: return '翠绿'
+    if h < 210: return '青蓝'
+    if h < 260: return '冷蓝'
+    if h < 305: return '紫罗兰'
+    return '洋红'
+
+
+def _human_param_note(key, new_val, old_val, p):
+    """把内部参数名和原始小数翻译成摄影师看得懂的白话说明。"""
+    pct = lambda v, scale=1.0: f'{int(round(v / scale * 100)):+d}%'
+    if key == 'exposure': return f'曝光 {new_val:+.2f} EV'
+    if key == 'temperature':
+        if abs(new_val) < 0.02: return '色温归中'
+        return f'画面偏{"暖" if new_val > 0 else "冷"} {int(round(abs(new_val) / 2.5 * 100))}%'
+    if key == 'tint':
+        if abs(new_val) < 0.02: return '色调归中'
+        return f'色调偏{"洋红" if new_val > 0 else "绿"} {int(round(abs(new_val) / 2.5 * 100))}%'
+    if key == 'contrast':
+        if abs(new_val) < 0.02: return '对比度归中'
+        return f'对比度{"增强" if new_val > 0 else "柔和"} {int(round(abs(new_val) / 2.0 * 100))}%'
+    if key == 'saturation':
+        diff = int(round((new_val - 1.0) * 100))
+        return f'整体饱和度 {diff:+d}%' if diff else '整体饱和度还原'
+    if key == 'vibrance': return f'自然饱和度 {pct(new_val)}'
+    if key == 'light': return f'中间调亮度 {pct(new_val)}'
+    if key == 'highlights': return f'高光{"提亮" if new_val > 0 else "压暗"} {int(round(abs(new_val) * 100))}%'
+    if key == 'shadows': return f'暗部{"提亮" if new_val > 0 else "压深"} {int(round(abs(new_val) * 100))}%'
+    if key == 'whites': return f'白色电平 {pct(new_val)}'
+    if key == 'blacks': return f'黑色电平 {pct(new_val)}'
+    if key == 'black_white': return f'黑白场校准 {int(round(new_val * 100))}%'
+    if key == 'dehaze_amt': return f'通透去雾 {int(round(new_val * 100))}%'
+    if key == 'clarity':
+        return f'清晰立体 +{int(round(new_val * 100))}%' if new_val >= 0 else f'柔和柔焦 {int(round(new_val * 100))}%'
+    if key == 'texture': return f'胶片质感 {int(round(new_val * 100))}%'
+    if key == 'fade': return f'暗部褪黑 {int(round(new_val * 100))}%'
+    if key == 'face_light': return f'人脸补光 {pct(new_val)}'
+    if key == 'skin_deyellow': return f'肤色去黄提亮 {int(round(new_val * 100))}%'
+    if key == 'skin_rosy': return f'肤色{"增添红润" if new_val >= 0 else "去泛红"} {int(round(abs(new_val) * 100))}%'
+    if key == 'smooth': return f'皮肤柔化 {int(round(new_val * 100))}%'
+    if key == 'bright': return f'肤色提亮 {int(round(new_val * 100))}%'
+    if key == 'shadow_chroma':
+        return f'暗部偏{_hue_name(p.get("shadow_hue", -160))}（{int(round(new_val / 30 * 100))}%）' if new_val > 0.5 else '取消暗部染色'
+    if key == 'midtone_chroma':
+        return f'中间调偏{_hue_name(p.get("midtone_hue", 0))}（{int(round(new_val / 30 * 100))}%）' if new_val > 0.5 else '取消中间调染色'
+    if key == 'highlight_chroma':
+        return f'高光偏{_hue_name(p.get("highlight_hue", 65))}（{int(round(new_val / 30 * 100))}%）' if new_val > 0.5 else '取消高光染色'
+    if key in ('shadow_hue', 'midtone_hue', 'highlight_hue', 'color_balance'):
+        return None
+    if key == 'effect_strength': return f'整体强度 {int(round(new_val * 100))}%'
+    return f'{key} {old_val:.2f} → {new_val:.2f}'
 
 
 def apply_operations(params,operations,analysis,selected=None):
@@ -203,7 +260,8 @@ def apply_operations(params,operations,analysis,selected=None):
             result=value if mode=='set' else old+value if mode=='add' else old*value
             p[key]=float(np.clip(result,*LIMITS[key]))
             if key=='dehaze_amt':p['auto_dehaze']=False
-            notes.append(f'{labels.get(key,key)} {old:.2f} → {p[key]:.2f}')
+            note=_human_param_note(key,p[key],old,p)
+            if note:notes.append(note)
         elif key.startswith('hsl_'):
             parts=key.split('_')
             if len(parts)!=3 or parts[1] not in HSL_BANDS or parts[2] not in HSL_FIELDS:
@@ -213,7 +271,7 @@ def apply_operations(params,operations,analysis,selected=None):
             old=float(values.get(field,0.))
             result=value if mode=='set' else old+value if mode=='add' else old*value
             values[field]=float(np.clip(result,-1.,1.))
-            notes.append(f'{HSL_BAND_TITLES[band]}{HSL_FIELD_TITLES[field]} {old:.2f} → {values[field]:.2f}')
+            notes.append(f'{HSL_BAND_TITLES[band]}{HSL_FIELD_TITLES[field]} {int(round(values[field]*100)):+d}%')
         elif key.startswith('local_'):
             from grade import LOCAL_FIELDS
             name,field=key[6:].split('_',1)
@@ -232,7 +290,9 @@ def apply_operations(params,operations,analysis,selected=None):
             result=value if mode=='set' else old+value if mode=='add' else old*value
             values[field]=float(np.clip(result,*LOCAL_FIELDS[field]))
             if field!='feather' and 'feather' not in values:values['feather']=.5
-            notes.append(f'{REGION_TITLES.get(name,"选区")}{LOCAL_TITLES[field]} {old:.2f} → {values[field]:.2f}')
+            if field!='feather':
+                unit=f'{int(round(values[field])):+d}°' if field=='hue' else f'{int(round(values[field]*100)):+d}%'
+                notes.append(f'{REGION_TITLES.get(name,"选区")}{LOCAL_TITLES[field]} {unit}')
         elif key in ['skin_protect','water_enabled','sky_enabled','land_enabled','portrait_enabled']:
             if mode!='set' or value not in [0,1]:raise ValueError('节点开关操作无效')
             if key=='skin_protect':p[key]=bool(value)

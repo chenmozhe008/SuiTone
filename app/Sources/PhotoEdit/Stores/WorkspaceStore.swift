@@ -219,6 +219,10 @@ final class WorkspaceStore {
     var cullProgress = 0
     var cullFailed: Set<String> = []
     var showAutoImport = false
+    /// 用户的个人审美偏好（1–2 句话），对话调色时自动带给 AI
+    var tastePreference: String = UserDefaults.standard.string(forKey: "tastePreference") ?? "" {
+        didSet { UserDefaults.standard.set(tastePreference, forKey: "tastePreference") }
+    }
     var importStyle = WorkspaceStore.savedImportStyle()
     var autoImport = WorkspaceStore.savedAutoImport()
     var autoImportTask: Task<Void, Never>?
