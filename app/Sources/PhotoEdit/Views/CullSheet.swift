@@ -6,6 +6,8 @@ struct CullSheet: View {
     @State private var criteria = CullCriteria()
     @State private var overrides: [String: Bool] = [:]
     @State private var analysis: Task<Void, Never>?
+    @State private var groupByScene = true
+    @State private var activeSceneFilter: String? = nil
     @Environment(\.dismiss) private var dismiss
 
     private var ids: [String] { store.photos.filter { store.cullMetrics[$0.assetID] != nil }.map(\.id) }
@@ -72,10 +74,46 @@ struct CullSheet: View {
                 Toggle("连拍只留最好的一张", isOn: $criteria.burst).toggleStyle(.checkbox).font(.body.weight(.medium))
                 Text("按拍摄时间和画面相似度分组").font(.callout).foregroundStyle(.secondary).padding(.leading, 22)
             }
+            if !sceneCounts.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("场景分组").font(.callout.weight(.semibold))
+                    Button { activeSceneFilter = nil } label: {
+                        HStack {
+                            Label("全部照片", systemImage: "square.grid.2x2").font(.callout)
+                            Spacer()
+                            Text("\(ids.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                        .background(activeSceneFilter == nil ? Color(white: 0.25) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    ForEach(sceneCounts, id: \.key) { item in
+                        Button { activeSceneFilter = (activeSceneFilter == item.key ? nil : item.key) } label: {
+                            HStack {
+                                Label(CullMetrics.sceneTitle(item.key), systemImage: CullMetrics.sceneIcon(item.key)).font(.callout)
+                                Spacer()
+                                Text("\(item.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .background(activeSceneFilter == item.key ? Color(white: 0.25) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                            .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
             Spacer()
             Button("恢复建议") { overrides = [:] }.disabled(overrides.isEmpty)
                 .help("撤销在右边的所有改判")
         }.padding(20).frame(maxHeight: .infinity, alignment: .top).background(Color(white: 0.125))
+    }
+
+    private var sceneCounts: [(key: String, count: Int)] {
+        let grouped = Dictionary(grouping: ids) { metrics[$0]?.sceneKey ?? "scene" }
+        return CullMetrics.sceneOrder.compactMap { key in
+            guard let list = grouped[key], !list.isEmpty else { return nil }
+            return (key: key, count: list.count)
+        }
     }
 
     private func count(_ title: String, _ value: Int) -> some View {
@@ -99,15 +137,72 @@ struct CullSheet: View {
 
     // MARK: 结果
 
-    /// 连拍成组放在一起，其余照片按拍摄顺序。问题照片不单独挪位置，顺序和胶片条一致。
+    /// 支持「按场景分组」把同类照片真正放一起（带一键选中该组去调色），或切回原顺序。
     private func results(_ current: [String: CullVerdict]) -> some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 12, alignment: .top)], alignment: .leading, spacing: 14) {
-                ForEach(store.photos.filter { ids.contains($0.id) }) { photo in
-                    tile(photo, current[photo.id])
+        let analyzed = store.photos.filter { photo in
+            guard ids.contains(photo.id) else { return false }
+            if let filter = activeSceneFilter { return (metrics[photo.id]?.sceneKey ?? "scene") == filter }
+            return true
+        }
+        return VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Picker("排列方式", selection: $groupByScene) {
+                    Text("按场景分组").tag(true)
+                    Text("按原顺序").tag(false)
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 210)
+                Spacer()
+                if let filter = activeSceneFilter {
+                    Text("当前仅显示：\(CullMetrics.sceneTitle(filter))（\(analyzed.count) 张）")
+                        .font(.callout).foregroundStyle(.secondary)
                 }
-            }.padding(18)
-        }.background(Color(white: 0.16))
+            }.padding(.horizontal, 18).padding(.vertical, 10).background(Color(white: 0.145))
+            Divider()
+            ScrollView {
+                if groupByScene {
+                    VStack(alignment: .leading, spacing: 22) {
+                        ForEach(CullMetrics.sceneOrder, id: \.self) { key in
+                            let items = analyzed.filter { (metrics[$0.id]?.sceneKey ?? "scene") == key }
+                            if !items.isEmpty {
+                                let pickedItems = items.filter { overrides[$0.id] ?? current[$0.id]?.pick ?? true }
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack(spacing: 8) {
+                                        Label(CullMetrics.sceneTitle(key), systemImage: CullMetrics.sceneIcon(key))
+                                            .font(.headline)
+                                        Text("\(pickedItems.count) / \(items.count) 张入选")
+                                            .font(.callout).foregroundStyle(.secondary)
+                                        Spacer()
+                                        if !pickedItems.isEmpty {
+                                            Button("选中本组去调色") {
+                                                selectGroupForGrading(pickedItems, current: current)
+                                            }.buttonStyle(.bordered).controlSize(.small)
+                                                .help("应用筛片结果，并在主界面选中这一组入选照片方便统一调色")
+                                        }
+                                    }
+                                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 12, alignment: .top)], alignment: .leading, spacing: 14) {
+                                        ForEach(items) { photo in tile(photo, current[photo.id]) }
+                                    }
+                                }
+                            }
+                        }
+                    }.padding(18)
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 12, alignment: .top)], alignment: .leading, spacing: 14) {
+                        ForEach(analyzed) { photo in tile(photo, current[photo.id]) }
+                    }.padding(18)
+                }
+            }.background(Color(white: 0.16))
+        }
+    }
+
+    private func selectGroupForGrading(_ items: [PhotoRecord], current: [String: CullVerdict]) {
+        var decisions: [String: Bool] = [:]
+        for id in ids { decisions[id] = overrides[id] ?? current[id]?.pick ?? true }
+        store.applyCull(decisions)
+        store.selectedIDs = Set(items.map(\.id))
+        if let first = items.first { store.activate(first.id) }
+        store.grid = false
+        store.inspectorTab = "chat"
+        dismiss()
     }
 
     private func tile(_ photo: PhotoRecord, _ verdict: CullVerdict?) -> some View {
@@ -135,6 +230,9 @@ struct CullSheet: View {
             Text(photo.imported.name).font(.callout).lineLimit(1).truncationMode(.middle)
             Text(reasonText(verdict, pick: pick)).font(.callout).lineLimit(1)
                 .foregroundStyle(verdict?.reasons.isEmpty == false ? Color.orange : Color.secondary)
+            if let hint = metrics[photo.id]?.cropHint, !hint.isEmpty {
+                Text(hint).font(.caption).foregroundStyle(Color(red: 0.55, green: 0.78, blue: 1.0)).lineLimit(1)
+            }
             if let faces = verdict?.closedFaces, !faces.isEmpty {
                 HStack(spacing: 4) {
                     ForEach(Array(faces.prefix(4).enumerated()), id: \.offset) { _, face in

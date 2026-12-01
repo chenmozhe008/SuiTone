@@ -125,9 +125,10 @@ extension WorkspaceStore {
         return params
     }
 
-    func saveMyStyle() {
+    func saveMyStyle(named customName: String? = nil) {
         guard let params = currentStyleParameters() else { return }
-        let name = "我的风格 \(myStyles.count + 1)"
+        let trimmed = customName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = trimmed.isEmpty ? "我的风格 \(myStyles.count + 1)" : trimmed
         myStyles.append(MyStyle(name: name, parameters: params))
         status = "已存为\(name)"
     }

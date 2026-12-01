@@ -50,7 +50,6 @@ struct PhotoEditApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("新建图集…") { store.startFreshWorkspace() }.keyboardShortcut("n")
                 Button("导入照片…") { store.chooseImport() }.keyboardShortcut("i", modifiers: [.command, .shift])
-                Button("从网页导入…") { store.showWebImport = true }.disabled(store.controlsBlocked)
                 Button("自动导入设置…") { store.showAutoImport = true }
                 Button("添加参考图…") { store.chooseImport(reference: true) }.keyboardShortcut("r", modifiers: [.command,.option,.shift])
                 Divider()

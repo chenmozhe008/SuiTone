@@ -21,6 +21,14 @@ struct LibraryStep: Codable, Equatable, Identifiable {
     var states: [String: LibraryPhoto]
 }
 
+/// 图集内持久化保存的轻量化对话记录（只存文字和参数摘要，不存临时预览图）。
+struct SavedChatMessage: Codable, Equatable {
+    var role: String
+    var text: String
+    var notes: [String] = []
+    var wasUndone = false
+}
+
 /// 一次导入形成的图集。关掉应用再打开还在，跟 Lightroom 目录里的条目一个意思。
 struct LibraryAlbum: Codable, Identifiable, Equatable {
     var id: String
@@ -34,6 +42,27 @@ struct LibraryAlbum: Codable, Identifiable, Equatable {
     var photos: [LibraryPhoto]
     /// 这个图集的改动记录，最新的在最后
     var steps: [LibraryStep]
+    /// 这个图集独立的轻量化对话记录（最近 20 条）
+    var chat: [SavedChatMessage] = []
+
+    enum CodingKeys: String, CodingKey { case id, title, source, createdAt, updatedAt, cover, photos, steps, chat }
+    init(id: String, title: String, source: String, createdAt: Date, updatedAt: Date, cover: String?,
+         photos: [LibraryPhoto], steps: [LibraryStep], chat: [SavedChatMessage] = []) {
+        self.id = id; self.title = title; self.source = source; self.createdAt = createdAt
+        self.updatedAt = updatedAt; self.cover = cover; self.photos = photos; self.steps = steps; self.chat = chat
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        source = try c.decode(String.self, forKey: .source)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        cover = try c.decodeIfPresent(String.self, forKey: .cover)
+        photos = try c.decode([LibraryPhoto].self, forKey: .photos)
+        steps = try c.decode([LibraryStep].self, forKey: .steps)
+        chat = try c.decodeIfPresent([SavedChatMessage].self, forKey: .chat) ?? []
+    }
 }
 
 extension WorkspaceStore {
@@ -138,6 +167,9 @@ extension WorkspaceStore {
         albums[index].cover = states.first?.path
         albums[index].updatedAt = Date()
         albums[index].steps = albumSteps
+        albums[index].chat = chatMessages.suffix(20).map {
+            SavedChatMessage(role: $0.role, text: $0.text, notes: $0.notes, wasUndone: $0.wasUndone)
+        }
         scheduleLibrarySave()
     }
 
@@ -217,10 +249,10 @@ extension WorkspaceStore {
                                                                               "operations": try saved.operations.map(EngineClient.object)])
                     }
                     var record = PhotoRecord(imported: item, assetID: restored?.id ?? item.id)
-                    if let restored { record.parameters = restored.params }
+                    record.parameters = restored?.params ?? saved.parameters
                     record.operations = saved.operations; record.quality = saved.quality
                     record.lookName = saved.lookName; record.starred = saved.starred; record.excluded = saved.excluded
-                    record.ready = true
+                    record.ready = false
                     records.append(record)
                 }
                 let missingPaths = Set(missing.map(\.path))
@@ -239,6 +271,9 @@ extension WorkspaceStore {
                 photos = records; undoChanges = []; redoChanges = []
                 currentAlbumID = album.id; albumSteps = album.steps
                 activeStepID = album.steps.last?.id
+                chatMessages = album.chat.map {
+                    ChatMessage(role: $0.role, text: $0.text, notes: $0.notes, wasUndone: $0.wasUndone)
+                }
                 selectedIDs = Set(records.prefix(1).map(\.id))
                 grid = records.count > 1
                 activate(records.first?.id); refreshGrid()

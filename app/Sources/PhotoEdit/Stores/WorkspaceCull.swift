@@ -17,6 +17,29 @@ struct CullMetrics: Decodable, Equatable {
     var median: Double
     var time: Double?
     var bits: [Int]
+    var scene: String?
+    var cropHint: String?
+
+    var sceneKey: String { scene ?? "scene" }
+    static let sceneOrder = ["portrait", "group", "landscape", "night", "scene"]
+    static func sceneTitle(_ key: String) -> String {
+        switch key {
+        case "portrait": return "人像特写"
+        case "group": return "合影与人物"
+        case "landscape": return "室外风光"
+        case "night": return "夜景与暗场"
+        default: return "日常与静物"
+        }
+    }
+    static func sceneIcon(_ key: String) -> String {
+        switch key {
+        case "portrait": return "person.crop.rectangle"
+        case "group": return "person.3"
+        case "landscape": return "mountain.2"
+        case "night": return "moon.stars"
+        default: return "photo"
+        }
+    }
 }
 
 enum CullReason: String, Hashable {

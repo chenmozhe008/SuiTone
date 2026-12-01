@@ -314,7 +314,11 @@ def apply_goals(params, goals, analysis, selected=None):
             params, report = solve_goal(params, dict(goal, metric='contrast'), analysis, selected)
             goal = dict(goal, metric='contrast')
         if report['after'] is not None and report['after'] != report['before']:
-            notes.append(f"{name} {report['before']:.2f} → {report['after']:.2f}（实测 {_amount(goal['metric'], report['achieved'])}）")
+            orig_metric = 'clarity' if '通透' in name else goal['metric']
+            dir_word = {'brightness': ('提亮', '压暗'), 'warmth': ('变暖', '偏冷'), 'tint': ('偏洋红', '偏绿'),
+                        'saturation': ('更浓郁', '更清淡'), 'contrast': ('增强反差', '柔和反差'), 'clarity': ('通透增强', '通透柔和')}[orig_metric][0 if goal['direction'] == 'up' else 1]
+            region_prefix = '' if goal['region'] == 'all' else REGION_TITLES[goal['region']]
+            notes.append(f"{region_prefix}{dir_word}（实测 {_amount(goal['metric'], report['achieved'])}）")
         if not report['reached']:
             unmet.append(_explain(name, report))
     return params, notes, unmet
