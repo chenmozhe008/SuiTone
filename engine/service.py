@@ -923,6 +923,9 @@ def serve(root, token, watch_stdin=True):
                 if self.path=='/assistant-vision-check':
                     from api_providers import vision_check
                     return self.response(200,vision_check(data))
+                if self.path=='/image-models':
+                    from jimeng_edit import list_image_models
+                    return self.response(200,list_image_models(data.get('api_key', '')))
                 if self.path=='/assistant-models':
                     from api_providers import list_models
                     return self.response(200,list_models(data))

@@ -152,7 +152,7 @@ final class WorkspaceStore {
     }
     var supportsJimengSelection: Bool {
         let model = imageModelName.lowercased()
-        return imageService == "jimeng" && (model.hasPrefix("doubao-seedream-5-0-pro") || model.hasPrefix("doubao-seedream-5-0-flash"))
+        return imageService == "jimeng" && (model.hasPrefix("doubao-seedream-5-5") || model.hasPrefix("doubao-seedream-5-0-pro") || model.hasPrefix("doubao-seedream-5-0-flash"))
     }
 
     /// 画面上能直接摆弄标记和文字的地方：选区页，或者 AI 改图页里正在用参考标记。
@@ -290,11 +290,7 @@ final class WorkspaceStore {
         let key = Keychain.read(assistantProvider) ?? ""
         apiKeys[assistantProvider] = key
         if !key.isEmpty { UserDefaults.standard.set(true, forKey: "apiKeySaved." + assistantProvider) }
-        // 旧版（临时签名）存的条目只认旧程序，每次启动都会弹授权框；读出后用当前签名重存一次，之后不再询问。
-        let migrated = "keychainResaved." + assistantProvider
-        if !key.isEmpty && !UserDefaults.standard.bool(forKey: migrated) && Keychain.save(key, for: assistantProvider) {
-            UserDefaults.standard.set(true, forKey: migrated)
-        }
+
     }
 
     /// 哪些 API 服务存过密钥（只看标记，不读钥匙串，避免为显示状态弹授权框）
@@ -350,8 +346,8 @@ final class WorkspaceStore {
     var included: [PhotoRecord] { photos.filter { !$0.excluded } }
     /// 默认只改当前照片；在选片条里多选（含当前照片）后，改动作用于所选。
     var targets: [PhotoRecord] {
-        guard let current, !current.excluded else { return [] }
-        let chosen = selected
+        guard let current, !current.excluded, !current.isMissing else { return [] }
+        let chosen = selected.filter { !$0.isMissing }
         return chosen.count > 1 && selectedIDs.contains(current.id) ? chosen : [current]
     }
     var scopeLabel: String { targets.count > 1 ? "所选 \(targets.count) 张" : "当前照片" }
@@ -852,6 +848,10 @@ final class WorkspaceStore {
             status = "请回到编辑这笔内容的照片后撤销"; return
         }
         guard let last = undoChanges.popLast() else { return }
+        if let state = last.libraryBefore {
+            restoreLibraryWorkspace(state); redoChanges.append(last)
+            status = "已撤销：\(last.label)"; return
+        }
         // 参考图改动只还原参考图，不动照片参数。
         if let state = last.referenceBefore {
             restoreReferenceState(state)
@@ -885,6 +885,10 @@ final class WorkspaceStore {
             status = "请回到编辑这笔内容的照片后重做"; return
         }
         guard var next = redoChanges.popLast() else { return }
+        if let state = next.libraryAfter {
+            restoreLibraryWorkspace(state); undoChanges.append(next)
+            status = "已重做：\(next.label)"; return
+        }
         if let state = next.referenceAfter {
             restoreReferenceState(state)
             undoChanges.append(next)

@@ -46,7 +46,9 @@ codesign --force --sign "$CODESIGN_IDENTITY" --identifier "$BUNDLE_ID" --timesta
 codesign --verify --strict "$APP_BUNDLE"
 case "$MODE" in
   --build-only) ;;
-  --install-dev) "$HOME/Coding/tools/mac-app-workflow/install-dev.sh" suitone "$APP_BUNDLE" ;;
+  --install-dev)
+    if [[ "$CODESIGN_IDENTITY" == "-" ]]; then echo "安装已停止：需要固定 Apple Development 签名以保留钥匙串授权。" >&2; exit 1; fi
+    DEV_INSTALL_PRESERVE_SIGNATURE=1 "$HOME/Coding/tools/mac-app-workflow/install-dev.sh" suitone "$APP_BUNDLE" ;;
   run) stop_app; /usr/bin/open -n "$APP_BUNDLE" ;;
   --debug|debug) stop_app; lldb -- "$APP_BINARY" ;;
   --logs|logs) stop_app; /usr/bin/open -n "$APP_BUNDLE"; /usr/bin/log stream --info --style compact --predicate 'process == "SuiTone"' ;;

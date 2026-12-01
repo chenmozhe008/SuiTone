@@ -77,8 +77,8 @@ def jimeng_edit(key, model, image, prompt, *, references=(), aspect_ratio=None, 
     images = [encoded] + refs
     # 组图参数 sequential_image_generation 文档里默认就是 disabled，而且只有部分模型认这个字段，
     # 传上去会直接 400（"the parameter is not supported by the current model"），所以不传。
-    low = 3_686_400 if ('seedream-4-5' in model or 'seedream-5-0-260128' in model) else 921_600
-    high = 16_777_216 if ('seedream-4-5' in model or 'seedream-5-0-260128' in model or 'seedream-4-0' in model) else 4_624_220
+    low = 3_686_400 if ('seedream-4-5' in model or 'seedream-5-0-260128' in model or 'seedream-5-0-lite' in model) else 921_600
+    high = 16_777_216 if ('seedream-4-5' in model or 'seedream-5-0-260128' in model or 'seedream-5-0-lite' in model or 'seedream-4-0' in model) else 4_624_220
     dimensions = output_size(*size, low=low, high=high)
     body = dict(model=model, prompt=prompt, image=images if len(images) > 1 else encoded,
                 size=dimensions, response_format='b64_json', watermark=False)
@@ -101,3 +101,21 @@ def jimeng_edit(key, model, image, prompt, *, references=(), aspect_ratio=None, 
         return result
     except (ValueError, KeyError, TypeError, binascii.Error, OSError):
         raise ValueError('即梦没有返回可用图片，原照片未改变') from None
+
+
+def list_image_models(key, *, opener=_open):
+    """读取账号可见的 Seedream 图像模型，失败由界面保留内置列表。"""
+    key = clean_key(key) if isinstance(key, str) else ''
+    if not key: raise ValueError('请先填写火山方舟 API 密钥')
+    request = Request('https://ark.cn-beijing.volces.com/api/v3/models',
+                      headers={'Authorization': 'Bearer '+key})
+    payload = _send(request, {'title': '即梦'}, opener, timeout=20, key=key)
+    try:
+        items = json.loads(payload)['data']
+        models = [item['id'] for item in items if isinstance(item, dict)
+                  and item.get('domain') == 'ImageGeneration'
+                  and isinstance(item.get('id'), str)
+                  and re.fullmatch(r'doubao-seedream-[A-Za-z0-9._-]+', item['id'])]
+        return dict(models=list(dict.fromkeys(models)))
+    except (ValueError, KeyError, TypeError):
+        raise ValueError('火山方舟未返回可用的模型列表') from None

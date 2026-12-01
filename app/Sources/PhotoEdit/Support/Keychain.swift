@@ -11,7 +11,13 @@ enum Keychain {
                                     kSecMatchLimit as String: kSecMatchLimitOne]
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        let value = String(data: data, encoding: .utf8)
+        // 旧签名条目在成功授权读取后迁移到当前固定团队签名。
+        let migration = "keychainTeamMigration.v1." + account
+        if let value, !UserDefaults.standard.bool(forKey: migration), save(value, for: account) {
+            UserDefaults.standard.set(true, forKey: migration)
+        }
+        return value
     }
 
     /// 删掉某个账号的条目；本来就不存在也算成功。

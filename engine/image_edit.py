@@ -67,12 +67,14 @@ IMAGE_SERVICES = {
     # 模型 ID 按火山方舟「图片生成」模型列表核对（ark.volcengine.com/docs/82379/1330310，2026-10-30）：
     # 5.0 pro / flash 不支持组图（传 sequential_image_generation 会 400），5.0 lite、4.5、4.0 支持组图。
     'jimeng': dict(title='即梦（火山方舟）', default_model='doubao-seedream-5-0-pro-260628', paid=True,
-                   models=['doubao-seedream-5-0-pro-260628', 'doubao-seedream-5-0-flash-260915',
+                   models=['doubao-seedream-5-5-261028', 'doubao-seedream-5-0-pro-260628', 'doubao-seedream-5-0-flash-260915',
                            'doubao-seedream-5-0-260128', 'doubao-seedream-4-5-251128',
                            'doubao-seedream-4-0-250828']),
     'gemini': dict(title='Gemini', default_model='gemini-nano-banana-2.1', paid=True,
                    models=['gemini-nano-banana-2.1']),
-    'ideogram': dict(title='Ideogram', default_model='ideogram-4-5', paid=True, models=['ideogram-4-5']),
+    'ideogram': dict(title='Ideogram', default_model='ideogram-4-6', paid=True,
+                     models=['ideogram-4-6', 'ideogram-4-6-very_low', 'ideogram-4-6-low', 'ideogram-4-6-high',
+                             'ideogram-4-5', 'ideogram-4-5-very_low', 'ideogram-4-5-low', 'ideogram-4-5-high']),
     'mock': dict(title='模拟出图（测试用）', default_model='mock', paid=False, models=['mock']),
 }
 
@@ -85,6 +87,7 @@ IMAGE_RATIOS = ('1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16',
 #  · Gemini 官方模型规格：gemini-2.5-flash-image 每个提示最多 3 张图（官方限制页："在输入中最多包含三张图片"）；
 #    Gemini Nano Banana 2.1 / Gemini 3 Pro Image 每个提示最多 14 张图。
 OFFICIAL_IMAGE_LIMITS = {
+    'doubao-seedream-5-5-261028': 10,
     'doubao-seedream-5-0-pro-260628': 10,
     'doubao-seedream-5-0-flash-260915': 10,
     'doubao-seedream-5-0-260128': 14,
@@ -95,6 +98,7 @@ OFFICIAL_IMAGE_LIMITS = {
     'gemini-3-pro-image-preview': 14,
     'gemini-nano-banana-2.1': 14,
     'mock': 1,
+    'ideogram-4-6': 5,
     'ideogram-4-5': 5,
 }
 
@@ -105,10 +109,12 @@ def image_limit(service, model=None):
     model = model or IMAGE_SERVICES.get(service, {}).get('default_model', '')
     if model in OFFICIAL_IMAGE_LIMITS: return OFFICIAL_IMAGE_LIMITS[model]
     # 名单外的型号按官方文档的同系列规则推：拿不准就按最保守的那个系列算。
-    if 'seedream-5-0-pro' in model or 'seedream-5-0-flash' in model: return 10
-    if 'seedream' in model: return 14
+    if 'seedream-5-5' in model or 'seedream-5-0-pro' in model or 'seedream-5-0-flash' in model: return 10
+    if 'seedream-5-0-lite' in model or 'seedream-4-' in model or 'seedream-5-0-260128' in model: return 14
+    if 'seedream' in model: return 10
     if '2.5-flash' in model or '2-5-flash' in model: return 3
     if 'gemini' in model: return 14
+    if 'ideogram-4-' in model: return 5
     return 1
 
 
@@ -189,7 +195,7 @@ def prompt_for_selection(prompt, hard):
 
 def jimeng_supports_interactive(model):
     model = (model or IMAGE_SERVICES['jimeng']['default_model']).lower()
-    return model.startswith(('doubao-seedream-5-0-pro', 'doubao-seedream-5-0-flash'))
+    return model.startswith(('doubao-seedream-5-5', 'doubao-seedream-5-0-pro', 'doubao-seedream-5-0-flash'))
 
 
 MARK_REFERENCES = ('①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫')

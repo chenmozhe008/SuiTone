@@ -109,9 +109,9 @@
 | 即梦（火山方舟） | Seedream 5.0 lite / 4.5 / 4.0 | 14 张 |
 | Gemini | gemini-2.5-flash-image | 3 张 |
 | Gemini | Nano Banana 2.1 / Gemini 3 Pro Image | 14 张 |
-| Ideogram | Ideogram 4.5 | 5 张（原图和最多 4 张参考图） |
+| Ideogram | Ideogram 4.6 / 4.5 | 5 张（原图和最多 4 张参考图；带选区蒙版时最多 3 张参考图） |
 
-数字来自[火山方舟图片生成 API](https://www.volcengine.com/docs/82379/1541523)、Gemini 的模型规格和 [Ideogram Precise Edit 文档](https://developer.ideogram.ai/api-reference/images/precise-edit/ideogram-4-5)，改代码时按官方文档更新，不要自行放宽。
+数字来自[火山方舟图片生成 API](https://www.volcengine.com/docs/82379/1541523)、Gemini 的模型规格和 [Ideogram Precise Edit 文档](https://developer.ideogram.ai/api-reference/images/precise-edit/ideogram-4-6)，改代码时按官方文档更新，不要自行放宽。
 
 ## 系统要求
 

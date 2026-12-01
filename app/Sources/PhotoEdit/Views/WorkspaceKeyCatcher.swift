@@ -70,12 +70,16 @@ struct WorkspaceKeyCatcher: NSViewRepresentable {
             case 123: store.stepPhoto(-1); return true          // ←
             case 124: store.stepPhoto(1); return true           // →
             case 51, 117:
+                guard NSApp.keyWindow?.attachedSheet == nil, !store.controlsBlocked else { return false }
                 if store.annotationEditingEnabled, let index = store.activeAnnotationIndex,
                    store.aiAnnotations.indices.contains(index), store.aiAnnotations[index].kind == "text" {
                     store.deleteActiveAnnotationText()
                     return true
                 }
-                return store.deleteLastSelectionPart() // ⌫ / ⌦
+                if store.deleteLastSelectionPart() { return true }
+                guard let id = store.currentID else { return false }
+                store.removePhotoFromAlbum(id)
+                return true
             case 53:
                 // Esc：确认卡片挂着时归卡片自己处理，别在这里抢。
                 guard !store.cropSwitchPrompt, NSApp.keyWindow?.attachedSheet == nil else { return false }

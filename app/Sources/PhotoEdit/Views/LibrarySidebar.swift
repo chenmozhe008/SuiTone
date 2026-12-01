@@ -20,11 +20,11 @@ struct LibrarySidebar: View {
             Button("保存") { if let id = renamingID { store.renameAlbum(id, to: draftTitle) }; renamingID = nil }
             Button("取消", role: .cancel) { renamingID = nil }
         }
-        .alert("把这个图集从列表里移除？", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
-            Button("移除", role: .destructive) { if let album = pendingDelete { store.deleteAlbum(album.id) }; pendingDelete = nil }
-            Button("取消", role: .cancel) { pendingDelete = nil }
-        } message: {
-            Text("只会去掉这条记录和它的调整，磁盘上的照片文件不会被删除。")
+        .sheet(item: $pendingDelete) { album in
+            AlbumRemovalDialog(album: album, cancel: { pendingDelete = nil }, confirm: {
+                store.deleteAlbum(album.id)
+                pendingDelete = nil
+            })
         }
     }
 
@@ -56,7 +56,7 @@ struct LibrarySidebar: View {
                 .clipShape(RoundedRectangle(cornerRadius: 4))
             VStack(alignment: .leading, spacing: 1) {
                 Text(album.title).font(.system(size: 12, weight: album.id == store.currentAlbumID ? .semibold : .regular)).lineLimit(1)
-                Text("\(album.photos.count) 张 · \(album.updatedAt.formatted(.relative(presentation: .named)))")
+                Text("\(album.photos.count) 张 · " + (album.photos.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) } ? "原图不在原位置" : album.updatedAt.formatted(.relative(presentation: .named))) )
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -77,4 +77,46 @@ struct LibrarySidebar: View {
         .accessibilityLabel("图集 \(album.title)，\(album.photos.count) 张")
     }
 
+}
+
+
+private struct AlbumRemovalDialog: View {
+    let album: LibraryAlbum
+    let cancel: () -> Void
+    let confirm: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: "trash")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 26, height: 26)
+                    .background(Color(red: 0.42, green: 0.15, blue: 0.15), in: RoundedRectangle(cornerRadius: 7))
+                Text("把这个图集从列表里移除？")
+                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+            }
+            Text("只会去掉这条记录和它的调整，磁盘上的照片文件不会被删除。")
+                .font(.callout).foregroundStyle(Color.white.opacity(0.78))
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Button("取消", action: cancel)
+                    .buttonStyle(.plain).font(.callout)
+                    .foregroundStyle(Color.white.opacity(0.85))
+                    .padding(.horizontal, 14).frame(height: 32)
+                    .background(Color(white: 0.28), in: RoundedRectangle(cornerRadius: 8))
+                    .keyboardShortcut(.cancelAction)
+                Button("移除", action: confirm)
+                    .buttonStyle(.plain).font(.callout.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18).frame(height: 32)
+                    .background(Color(red: 0.42, green: 0.15, blue: 0.15), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(red: 1, green: 0.42, blue: 0.38).opacity(0.55)))
+            }
+        }
+        .padding(20).frame(width: 392)
+        .background(Color(white: 0.17))
+        .preferredColorScheme(.dark)
+    }
 }

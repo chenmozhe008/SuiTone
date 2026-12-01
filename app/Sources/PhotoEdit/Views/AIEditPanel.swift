@@ -11,6 +11,25 @@ struct AIEditPanel: View {
     @State private var showMention = false
     @State private var aspectRatio = "auto"
     private let ratios = ["1:1", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16", "21:9"]
+    private let ideogramTiers: [(id: String, title: String)] = [
+        ("very_low", "Very Low"),
+        ("low", "Low"),
+        ("medium", "Medium"),
+        ("high", "High"),
+    ]
+    private var ideogramBaseModel: String {
+        let name = store.imageModelName
+        if name.hasPrefix("ideogram-4-5") { return "ideogram-4-5" }
+        return "ideogram-4-6"
+    }
+    private var ideogramTier: String {
+        let name = store.imageModelName
+        for tier in ["very_low", "low", "high"] where name.hasSuffix("-" + tier) { return tier }
+        return "medium"
+    }
+    private func setIdeogramTier(_ tier: String) {
+        store.imageModels["ideogram"] = tier == "medium" ? ideogramBaseModel : "\(ideogramBaseModel)-\(tier)"
+    }
     private let examples = ["换成雪山背景", "去掉人物并补出背景", "加一群海鸥", "天空换成晚霞"]
     private var service: ImageService? { store.imageServices.first { $0.id == store.imageService } }
     /// 这个模型能加几张参考图（含原图在内的官方上限；0 表示不给加）
@@ -187,6 +206,22 @@ struct AIEditPanel: View {
         VStack(alignment: .leading, spacing: 8) {
                 Text("编辑要求").font(.callout.weight(.semibold))
                 composer
+                if service?.id == "ideogram" {
+                    section("画质档位") {
+                        HStack(spacing: 6) {
+                            ForEach(ideogramTiers, id: \.id) { tier in
+                                let active = ideogramTier == tier.id
+                                Button { setIdeogramTier(tier.id) } label: {
+                                    Text(tier.title)
+                                        .font(.callout.weight(active ? .semibold : .regular))
+                                        .frame(maxWidth: .infinity).padding(.vertical, 6)
+                                        .background(active ? Color.accentColor : Color(white: 0.23), in: RoundedRectangle(cornerRadius: 6))
+                                        .contentShape(Rectangle())
+                                }.buttonStyle(.plain).disabled(store.controlsBlocked)
+                            }
+                        }
+                    }
+                }
                 section("生成比例") {
                     if onlySelection {
                         Text("参考选区时保持原图比例。")
