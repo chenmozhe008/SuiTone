@@ -75,8 +75,8 @@ struct WorkspaceKeyCatcher: NSViewRepresentable {
             }
             if NSApp.keyWindow?.attachedSheet == nil, !store.controlsBlocked, !store.photos.isEmpty, let handled = lightroomKey(event, store) { return handled }
             switch event.keyCode {
-            case 123: store.stepPhoto(-1); return true          // ←
-            case 124: store.stepPhoto(1); return true           // →
+            case 123: if !store.stepVariant(-1) { store.stepPhoto(-1) }; return true   // ←
+            case 124: if !store.stepVariant(1) { store.stepPhoto(1) }; return true     // →
             case 51, 117:
                 guard NSApp.keyWindow?.attachedSheet == nil, !store.controlsBlocked else { return false }
                 if store.annotationEditingEnabled, let index = store.activeAnnotationIndex,

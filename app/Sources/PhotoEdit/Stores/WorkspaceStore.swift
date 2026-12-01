@@ -218,6 +218,8 @@ final class WorkspaceStore {
     var cullGroups: [String: Int] = [:]
     var cullProgress = 0
     var cullFailed: Set<String> = []
+    /// 拖动「效果强度」滑杆时的实时 GPU 混合值（0–1），松手并完成引擎重绘后清零。
+    var liveEffectStrength: Double? = nil
     var showAutoImport = false
     /// 用户的个人审美偏好（1–2 句话），对话调色时自动带给 AI
     var tastePreference: String = UserDefaults.standard.string(forKey: "tastePreference") ?? "" {

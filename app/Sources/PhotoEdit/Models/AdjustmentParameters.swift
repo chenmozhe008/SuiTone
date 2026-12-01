@@ -87,6 +87,11 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
     var hasGeometry: Bool {
         (Int(rotation) % 360 != 0) || abs(angle) >= 0.01 || !flip.isEmpty || crop != nil
     }
+    var hasColorAdjustments: Bool {
+        var clean = self
+        clean.rotation = 0; clean.angle = 0; clean.flip = ""; clean.crop = nil; clean.rotationExpanded = false
+        return clean != AdjustmentParameters()
+    }
     var hasReferenceMatch: Bool { regions.values.contains { $0.referenceCount > 0 } }
 
     init() {}
