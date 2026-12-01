@@ -175,6 +175,19 @@ class ColorEngineV2Tests(unittest.TestCase):
         self.assertIn('skin', measured)
         self.assertLess(measured['background']['brightness'], -2.0)
 
+    def test_classify_batch_fit_flags_night_vs_day_mismatch(self):
+        from smart import classify_batch_fit
+        day_img = Image.fromarray(np.full((64, 64, 3), [165, 165, 165], np.uint8))
+        same_day = Image.fromarray(np.full((64, 64, 3), [145, 145, 145], np.uint8))
+        night_img = Image.fromarray(np.full((64, 64, 3), [25, 25, 30], np.uint8))
+        src = _StubAnalysis(day_img)
+        t_same = _StubAnalysis(same_day)
+        t_night = _StubAnalysis(night_img)
+        out = classify_batch_fit(src, [('same', t_same), ('night', t_night)])
+        self.assertTrue(out[0]['fit'])
+        self.assertFalse(out[1]['fit'])
+        self.assertIn('光线', out[1]['reason'])
+
 
 if __name__ == '__main__':
     unittest.main()

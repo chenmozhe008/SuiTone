@@ -62,9 +62,17 @@ struct WorkspaceKeyCatcher: NSViewRepresentable {
         /// 返回 true 表示这一下已经处理掉，不再传给系统。
         private func handle(_ event: NSEvent) -> Bool {
             guard let store, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
-            // 光标在输入框／对话框里：方向键挪光标、删除键删字，都归文字处理。
-            if let responder = event.window?.firstResponder ?? NSApp.keyWindow?.firstResponder,
-               responder is NSTextView || responder is NSTextField || responder is NSTextFieldCell { return false }
+            // 光标在输入框／对话框里：有文字时归文字处理；输入框为空且按 ←/→ 时仍允许切换照片。
+            if let responder = event.window?.firstResponder ?? NSApp.keyWindow?.firstResponder {
+                let isEmptyArrow: Bool = {
+                    guard event.keyCode == 123 || event.keyCode == 124,
+                          NSApp.keyWindow?.attachedSheet == nil else { return false }
+                    if let tv = responder as? NSTextView { return tv.string.isEmpty }
+                    if let tf = responder as? NSTextField { return tf.stringValue.isEmpty }
+                    return false
+                }()
+                if !isEmptyArrow && (responder is NSTextView || responder is NSTextField) { return false }
+            }
             if NSApp.keyWindow?.attachedSheet == nil, !store.controlsBlocked, !store.photos.isEmpty, let handled = lightroomKey(event, store) { return handled }
             switch event.keyCode {
             case 123: store.stepPhoto(-1); return true          // ←

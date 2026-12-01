@@ -960,6 +960,8 @@ final class WorkspaceStore {
     }
 
     func selectPhoto(_ id: String, modifiers: NSEvent.ModifierFlags) {
+        // 点选照片时释放聊天框等文字焦点，确保 ←/→ 方向键立刻可以切图（测试环境 NSApp 可能为 nil）。
+        NSApp?.keyWindow?.makeFirstResponder(nil)
         // 裁切还没应用：先问，别把选中态也一起改掉，取消时要能原样退回来。
         if requestCropSwitch(to: id) { return }
         if modifiers.contains(.shift), let start = photos.firstIndex(where: { $0.id == currentID }), let end = photos.firstIndex(where: { $0.id == id }) {

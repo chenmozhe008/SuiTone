@@ -78,6 +78,13 @@ extension WorkspaceStore {
     func sendChat() {
         let message = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty, !chatting, !controlsBlocked, !targets.isEmpty else { return }
+        if isBatchToneAllRequest(message), photos.count > 1, let source = current {
+            finishEditing()
+            chatMessages.append(ChatMessage(role: "user", text: message))
+            chatDraft = ""
+            proposeBatchToneSync(from: source)
+            return
+        }
         guard assistantReady, visionEnabled else { return }
         finishEditing()
         let items = targets
@@ -202,10 +209,149 @@ extension WorkspaceStore {
         guard commitPrepared(prepared, expected: snapshot) else { return }
         variantApplied[variant.group, default: []].append(prepared.snapshot)
         let changeID = recordChange("应用方案：" + variant.title, before: [source.id: snapshot])
-        chatMessages.append(ChatMessage(role: "assistant", text: "已应用：" + variant.title, notes: variant.notes,
-                                        affectedPhotos: [source.imported.name], changeID: changeID))
-        status = "已应用方案：" + variant.title
+        // 原地更新该条多方案消息的选中态、参数明细和撤销按钮，不再每次点击都刷一条新气泡。
+        if let index = chatMessages.lastIndex(where: { $0.variants.contains(where: { $0.id == variant.id }) }) {
+            chatMessages[index].selectedVariantID = variant.id
+            chatMessages[index].notes = variant.notes
+            chatMessages[index].changeID = changeID
+            chatMessages[index].wasUndone = false
+        }
+        status = "正在预览并应用方案：" + variant.title
         refreshGrid()
+    }
+
+    /// 识别「把这套色调应用到全部 / 整组 / 其他照片」的批量统一意图。
+    private func isBatchToneAllRequest(_ message: String) -> Bool {
+        let targetsAll = ["应用到全部", "套用到全部", "统一到全部", "同步到全部", "应用到整组", "套用到整组",
+                          "应用到其他", "应用到所有", "统一全部", "全部应用", "统一色调"]
+        return targetsAll.contains { message.contains($0) }
+    }
+
+    /// 本地扫描图集其余照片的场景适配度，出分流确认卡（不消耗 AI 费用）。
+    func proposeBatchToneSync(from source: PhotoRecord) {
+        let others = photos.filter { $0.id != source.id && !$0.isMissing }
+        guard !others.isEmpty else {
+            chatMessages.append(ChatMessage(role: "assistant", text: "当前图集里没有其他可同步的照片。"))
+            return
+        }
+        chatting = true; assistantPhase = "正在检查其余 \(others.count) 张照片的场景适配"
+        let sourceParams = source.parameters
+        assistantTask = Task {
+            defer { chatting = false; assistantTask = nil; assistantPhase = "" }
+            do {
+                struct FitItem: Decodable { var id: String; var fit: Bool; var reason: String }
+                struct FitResponse: Decodable { var results: [FitItem] }
+                let body: [String: Any] = ["source_id": source.assetID, "target_ids": others.map { $0.assetID }]
+                let resp: FitResponse = try await engine.request("batch-tone-check", body: body)
+                let byAsset = Dictionary(uniqueKeysWithValues: others.map { ($0.assetID, $0) })
+                var fitIDs: [String] = []
+                var mismatches: [BatchToneMismatch] = []
+                for item in resp.results {
+                    guard let photo = byAsset[item.id] else { continue }
+                    if item.fit { fitIDs.append(photo.id) }
+                    else {
+                        mismatches.append(BatchToneMismatch(id: photo.id, name: photo.imported.name,
+                                                            thumbnail: photo.imported.thumbnail,
+                                                            reason: item.reason.isEmpty ? "光线或场景差异较大" : item.reason))
+                    }
+                }
+                let card = BatchToneCard(sourcePhotoID: source.id, sourceName: source.imported.name,
+                                         sourceParams: sourceParams, fitIDs: fitIDs, mismatchItems: mismatches)
+                let summary: String
+                if mismatches.isEmpty {
+                    summary = "已检查图集里其余 \(others.count) 张照片，光线和场景都与当前这张接近。\n\n套用时会保留每张各自的裁切和构图，并自动按各自亮度微调曝光。"
+                } else {
+                    summary = "已检查图集里其余 \(others.count) 张照片：\(fitIDs.count) 张场景接近可直接统一，另外 \(mismatches.count) 张光线或场景差异较大，建议跳过或单独处理。\n\n套用时会自动为每张微调曝光，不会生搬硬套。"
+                }
+                chatMessages.append(ChatMessage(role: "assistant", text: summary, batchTone: card))
+            } catch {
+                chatMessages.append(ChatMessage(role: "assistant", text: "场景检查没有完成：\(error.localizedDescription)"))
+            }
+        }
+    }
+
+    func dismissBatchTone(messageID: UUID) {
+        guard let index = chatMessages.firstIndex(where: { $0.id == messageID }) else { return }
+        chatMessages[index].batchTone?.state = "dismissed"
+    }
+
+    func executeBatchToneSync(messageID: UUID, includeMismatch: Bool) {
+        guard !chatting, !controlsBlocked,
+              let msgIndex = chatMessages.firstIndex(where: { $0.id == messageID }),
+              let card = chatMessages[msgIndex].batchTone, card.state == "proposed" else { return }
+        let targetIDs = includeMismatch ? (card.fitIDs + card.mismatchItems.map(\.id)) : card.fitIDs
+        let targetPhotos = targetIDs.compactMap { id in photos.first(where: { $0.id == id && !$0.isMissing }) }
+        guard !targetPhotos.isEmpty else {
+            chatMessages[msgIndex].batchTone?.state = "dismissed"
+            return
+        }
+        guard let source = photos.first(where: { $0.id == card.sourcePhotoID }) ?? current else { return }
+        finishEditing()
+        chatMessages[msgIndex].batchTone?.state = "applying"
+        chatting = true; assistantPhase = "正在统一色调并匹配曝光（\(targetPhotos.count) 张）"
+        let sourceParams = card.sourceParams
+        assistantTask = Task {
+            defer { chatting = false; assistantTask = nil; assistantPhase = "" }
+            var before: [String: EditSnapshot] = [:]
+            var updatedParamsByID: [String: AdjustmentParameters] = [:]
+            for p in targetPhotos {
+                before[p.id] = p.snapshot
+                updatedParamsByID[p.id] = Self.copyToneParameters(from: sourceParams, onto: p.parameters)
+            }
+            // 按每张自身亮度自动微调曝光与白平衡，避免整组过暗或过曝
+            do {
+                struct Matched: Decodable { var id: String; var exposure: Double; var temperature: Double; var tint: Double }
+                struct MatchResp: Decodable { var results: [Matched] }
+                let refObj: [String: Any] = ["id": source.assetID, "params": try EngineClient.object(sourceParams)]
+                let itemsObj: [[String: Any]] = try targetPhotos.map { p in
+                    ["id": p.assetID, "params": try EngineClient.object(updatedParamsByID[p.id] ?? p.parameters)]
+                }
+                let matched: MatchResp = try await engine.request("match-exposure", body: ["reference": refObj, "items": itemsObj])
+                let byAsset = Dictionary(uniqueKeysWithValues: targetPhotos.map { ($0.assetID, $0.id) })
+                for m in matched.results {
+                    guard let pid = byAsset[m.id], var p = updatedParamsByID[pid] else { continue }
+                    p.exposure = m.exposure
+                    updatedParamsByID[pid] = p
+                }
+            } catch {
+                // 曝光匹配失败时仍保留色调同步结果，不阻断用户
+            }
+            for p in targetPhotos {
+                guard let idx = photos.firstIndex(where: { $0.id == p.id }),
+                      let next = updatedParamsByID[p.id] else { continue }
+                var prepared = prepareParameters(next, name: "统一色调", notes: ["统一色调（自动匹配曝光）"], on: photos[idx])
+                prepared.ready = false
+                photos[idx] = prepared
+            }
+            let changeID = recordChange("统一色调（\(targetPhotos.count) 张）", before: before)
+            if let i = chatMessages.firstIndex(where: { $0.id == messageID }) {
+                chatMessages[i].batchTone?.state = "done"
+                chatMessages[i].batchTone?.appliedCount = targetPhotos.count
+                chatMessages[i].changeID = changeID
+                chatMessages[i].wasUndone = false
+            }
+            status = "已统一色调到 \(targetPhotos.count) 张照片（可撤销）"
+            refreshGrid()
+        }
+    }
+
+    /// 只同步色调/光影/HSL/色轮/清晰度/质感/人像风格参数，保留目标照片自己的裁切、旋转、选区和修补。
+    private static func copyToneParameters(from src: AdjustmentParameters, onto dst: AdjustmentParameters) -> AdjustmentParameters {
+        var out = dst
+        out.dehazeAmt = src.dehazeAmt; out.autoDehaze = src.autoDehaze
+        out.blackWhite = src.blackWhite; out.contrast = src.contrast; out.exposure = src.exposure
+        out.saturation = src.saturation; out.temperature = src.temperature; out.tint = src.tint
+        out.highlights = src.highlights; out.shadows = src.shadows; out.effectStrength = src.effectStrength
+        out.shadowHue = src.shadowHue; out.shadowChroma = src.shadowChroma
+        out.highlightHue = src.highlightHue; out.highlightChroma = src.highlightChroma
+        out.midtoneHue = src.midtoneHue; out.midtoneChroma = src.midtoneChroma
+        out.colorBalance = src.colorBalance; out.clarity = src.clarity; out.fade = src.fade
+        out.skinProtect = src.skinProtect; out.smooth = src.smooth; out.bright = src.bright
+        out.faceLight = src.faceLight; out.skinDeyellow = src.skinDeyellow; out.skinRosy = src.skinRosy
+        out.whites = src.whites; out.blacks = src.blacks; out.light = src.light
+        out.vibrance = src.vibrance; out.texture = src.texture; out.hsl = src.hsl
+        out.enabled = src.enabled
+        return out
     }
 
     func applyAssistantResult(_ result: AssistantJob, items: [PhotoRecord],

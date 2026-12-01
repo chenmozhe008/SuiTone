@@ -131,8 +131,29 @@ struct ChatMessage:Identifiable {
     var changeID: UUID? = nil
     var wasUndone = false
     var variants: [VariantPreview] = []
+    /// 当前在大画布预览/应用的方案 ID（原地切换，不刷屏追加新气泡）
+    var selectedVariantID: UUID? = nil
     /// AI 认为必须生成新图时的确认卡；用户点「生成」才发送
     var generation: GenerationCard? = nil
+    /// 统一色调应用到整组时的场景体检分流卡
+    var batchTone: BatchToneCard? = nil
+}
+
+struct BatchToneMismatch: Identifiable {
+    let id: String
+    let name: String
+    let thumbnail: String
+    let reason: String
+}
+
+struct BatchToneCard {
+    var sourcePhotoID: String
+    var sourceName: String
+    var sourceParams: AdjustmentParameters
+    var fitIDs: [String]
+    var mismatchItems: [BatchToneMismatch]
+    var state = "proposed" // proposed / applying / done / dismissed
+    var appliedCount = 0
 }
 
 /// 生成新图的确认卡状态：proposed 待确认 / running 生成中 / done 已采用 / failed 失败 / cancelled 已取消 / dismissed 不用了
