@@ -222,7 +222,8 @@ def validate_plan(plan,targets,engine,available_context=None):
         if preset!='keep':
             p=suggest(context,preset)['params']
             # 全局风格沿用已有取景和局部调整，随后再执行本次显式的参数操作。
-            for name in (*GEOMETRY_KEYS,'manual_masks','local','face_light','smooth','bright','skin_deyellow','skin_rosy'):
+            for name in (*GEOMETRY_KEYS,'manual_masks','local','face_light','smooth','bright','skin_deyellow','skin_rosy',
+                         'sharpen_amount','sharpen_radius','sharpen_detail','sharpen_mask'):
                 p[name]=current[name]
             if 'portrait' in current['enabled']:
                 p['enabled']['portrait']=current['enabled']['portrait']

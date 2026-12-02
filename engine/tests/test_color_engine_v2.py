@@ -110,6 +110,35 @@ class ColorEngineV2Tests(unittest.TestCase):
         interior_diff = np.abs(tiled[60] - tiled[59]).mean()
         self.assertLess(seam_diff, interior_diff * 2.5 + 3.0)
 
+    def test_tone_curves_validate_channels_and_keep_diagonal_neutral(self):
+        img = _color_blocks()
+        an = _StubAnalysis(img)
+        p = neutral()
+        base = grade_array(img, analysis=an, **p)
+        diagonal = [[0., 0.], [.4, .4], [1., 1.]]
+        unchanged = grade_array(img, analysis=an, **dict(p, curves={'luma': diagonal, 'red': diagonal}))
+        np.testing.assert_array_equal(base, unchanged)
+        for name in ('luma', 'red', 'green', 'blue'):
+            curve = parameters(dict(p, curves={name: [[0., 0.], [.5, .72], [1., 1.]]}))
+            self.assertGreater(np.abs(grade_array(img, analysis=an, **curve) - base).mean(), .007)
+        for malformed in ({'unknown': diagonal}, {'luma': [[0., 0.], [.6, .7], [.5, .5], [1., 1.]]}):
+            with self.assertRaises(ValueError):
+                parameters(dict(p, curves=malformed))
+
+    def test_sharpening_is_pixel_local_and_has_no_tile_seams(self):
+        y, x = np.indices((288, 420))
+        luma = np.uint8(110 + 28*np.sin(x/2.2) + 24*np.sin(y/2.2))
+        img = Image.fromarray(np.repeat(luma[..., None], 3, axis=2))
+        an = _StubAnalysis(img)
+        p = dict(neutral(), sharpen_amount=1.25, sharpen_radius=3., sharpen_detail=.25)
+        base = grade_array(img, analysis=an, **neutral())
+        sharp = grade_array(img, analysis=an, **p)
+        self.assertGreater(np.abs(sharp - base).mean(), .002)
+        self.assertLess(np.abs(grade_array(img, analysis=an, **dict(p, sharpen_mask=1.)) - base).mean(),
+                        np.abs(sharp - base).mean())
+        rendered = np.asarray(render_full(img, p, an, band=64), float) / 255
+        self.assertLess(np.max(np.abs(rendered - sharp)), .005)
+
     def test_portrait_skin_controls_stay_inside_skin_mask(self):
         arr = np.full((80, 80, 3), [90, 90, 90], np.uint8)
         # 左侧放一块偏黄偏暗的肤色

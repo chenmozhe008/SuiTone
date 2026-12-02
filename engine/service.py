@@ -33,7 +33,8 @@ DEFAULTS = dict(water=[54., -17., -7.], water_var=.6, dehaze_amt=1., sky_hue=-10
                 temperature=0.,tint=0.,highlights=0.,shadows=0.,effect_strength=1.,
                 shadow_hue=-160.,shadow_chroma=0.,highlight_hue=65.,highlight_chroma=0.,fade=0.,
                 midtone_hue=0.,midtone_chroma=0.,color_balance=0.,clarity=0.,hsl={},
-                whites=0.,blacks=0.,light=0.,vibrance=0.,texture=0.,local={},manual_masks={},
+                whites=0.,blacks=0.,light=0.,vibrance=0.,texture=0.,curves={},
+                sharpen_amount=0.,sharpen_radius=1.,sharpen_detail=.25,sharpen_mask=0.,local={},manual_masks={},
                 rotation=0, angle=0., flip='', crop=None, rotation_expanded=False)
 LIMITS = dict(water_var=(0, 2), dehaze_amt=(0, 1), sky_hue=(-180, 180), autumn=(0, 1),
               black_white=(0, 1), contrast=(-1, 4), exposure=(-3, 3), saturation=(0, 2),
@@ -43,6 +44,7 @@ LIMITS = dict(water_var=(0, 2), dehaze_amt=(0, 1), sky_hue=(-180, 180), autumn=(
               shadow_hue=(-180,180),shadow_chroma=(0,30),highlight_hue=(-180,180),highlight_chroma=(0,30),fade=(0,1),
               midtone_hue=(-180,180),midtone_chroma=(0,30),color_balance=(-1,1),clarity=(-1,1),
               whites=(-1,1),blacks=(-1,1),light=(-1,1),vibrance=(-1,1),texture=(0,1),
+              sharpen_amount=(0,1.5),sharpen_radius=(.5,3),sharpen_detail=(0,1),sharpen_mask=(0,1),
               rotation=(0,270),angle=(-180,180))
 
 
@@ -140,6 +142,18 @@ def parameters(raw):
             raise ValueError('八色混色通道格式不正确')
         for key, value in values.items():
             number(value, -1, 1)
+    if not isinstance(p['curves'], dict) or set(p['curves']) - {'luma','red','green','blue'}:
+        raise ValueError('未知曲线通道')
+    for points in p['curves'].values():
+        if not isinstance(points,list) or not 2 <= len(points) <= 12:
+            raise ValueError('曲线需要 2–12 个节点')
+        for point in points:
+            if not isinstance(point,list) or len(point)!=2:
+                raise ValueError('曲线节点格式不正确')
+            for value in point:
+                number(value,0,1)
+        if points[0][0]!=0 or points[-1][0]!=1 or any(a[0]>=b[0] for a,b in zip(points,points[1:])):
+            raise ValueError('曲线输入必须从 0 递增至 1')
     if not isinstance(p['manual_masks'],dict) or len(p['manual_masks'])>32:
         raise ValueError('手动选区格式无效')
     for key, selection in p['manual_masks'].items():

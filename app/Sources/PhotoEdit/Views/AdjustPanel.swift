@@ -45,6 +45,7 @@ struct AdjustPanel: View {
                         slider("阴影", \.shadows, -1...1, reset: 0)
                         slider("白色", \.whites, -1...1, reset: 0)
                         slider("黑色", \.blacks, -1...1, reset: 0)
+                        ToneCurveControl(store: store)
                     }
                     group("color", "颜色", master: \.vibrance, auto: true) {
                         slider("色温", \.temperature, -1...1, reset: 0)
@@ -56,6 +57,15 @@ struct AdjustPanel: View {
                         slider("去雾", \.dehazeAmt, 0...1, reset: 0) { String(format: "%.0f", $0 * 100) }
                         slider("褪黑", \.fade, 0...1, reset: 0) { String(format: "%.0f", $0 * 100) }
                         slider("清晰度", \.clarity, -1...1, reset: 0)
+                        Divider()
+                        DisclosureGroup("锐化") {
+                            VStack(spacing: 10) {
+                                slider("数量", \.sharpenAmount, 0...1.5, reset: 0) { String(format: "%.0f", $0 * 100) }
+                                slider("半径", \.sharpenRadius, 0.5...3, reset: 1) { String(format: "%.1f", $0) }
+                                slider("细节", \.sharpenDetail, 0...1, reset: 0.25) { String(format: "%.0f", $0 * 100) }
+                                slider("边缘", \.sharpenMask, 0...1, reset: 0) { String(format: "%.0f", $0 * 100) }
+                            }.padding(.top, 8)
+                        }
                     }
                     regionSection
                     ReferencePanel(store: store)
