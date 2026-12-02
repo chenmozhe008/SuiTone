@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ColorAdjustmentTools: View {
     @Bindable var store: WorkspaceStore
-    @State private var mixChannel: MixChannel = .saturation
+    @State private var mixChannel: HSLMixChannel = .saturation
     @State private var tonalRange: TonalRange = .midtones
 
     private let bands: [(key: String, title: String, hue: Double)] = [
@@ -41,10 +41,21 @@ struct ColorAdjustmentTools: View {
     private var mixingControls: some View {
         VStack(spacing: 8) {
             Picker("混色项目", selection: $mixChannel) {
-                ForEach(MixChannel.allCases) { channel in
+                ForEach(HSLMixChannel.allCases) { channel in
                     Text(channel.title).tag(channel)
                 }
             }.pickerStyle(.segmented).labelsHidden()
+            HStack {
+                Spacer()
+                Button(store.targetedMixChannel == nil ? "在照片上拖" : "结束图上拖色", systemImage: "scope") {
+                    if store.targetedMixChannel == nil { store.startTargetedMix(mixChannel) }
+                    else { store.stopTargetedMix() }
+                }.controlSize(.small)
+            }
+            .onChange(of: mixChannel) { _, new in
+                if store.targetedMixChannel != nil { store.startTargetedMix(new) }
+            }
+            .onDisappear { store.stopTargetedMix() }
             ForEach(bands, id: \.key) { band in
                 let channel = mixChannel
                 let label = band.title + channel.title
@@ -53,9 +64,7 @@ struct ColorAdjustmentTools: View {
                 }, set: { value in
                     store.beginEditing(label)
                     store.update { params in
-                        var values = params.hsl[band.key] ?? [:]
-                        values[channel.rawValue] = value == 0 ? nil : value
-                        params.hsl[band.key] = values.isEmpty ? nil : values
+                        params.setMix(value, band: band.key, channel: channel)
                     }
                 }), range: -1...1, reset: 0, onEnd: store.finishEditing)
                 .tint(Color(hue: band.hue / 360, saturation: 0.68, brightness: 0.9))
@@ -111,18 +120,6 @@ struct ColorAdjustmentTools: View {
             store.beginEditing(title == "平衡" ? "色轮平衡" : tonalRange.title + title)
             store.update { $0[keyPath: key] = value }
         }), range: range, reset: reset, display: display, onEnd: store.finishEditing)
-    }
-
-    private enum MixChannel: String, CaseIterable, Identifiable {
-        case hue = "h", saturation = "s", lightness = "l"
-        var id: Self { self }
-        var title: String {
-            switch self {
-            case .hue: "色相"
-            case .saturation: "饱和度"
-            case .lightness: "明亮度"
-            }
-        }
     }
 
     private enum TonalRange: CaseIterable, Identifiable {

@@ -110,6 +110,28 @@ class ColorEngineV2Tests(unittest.TestCase):
         interior_diff = np.abs(tiled[60] - tiled[59]).mean()
         self.assertLess(seam_diff, interior_diff * 2.5 + 3.0)
 
+    def test_targeted_mix_uses_pre_hsl_color_at_transformed_position(self):
+        from types import SimpleNamespace
+        from service import Engine
+        pixels = np.zeros((56, 96, 3), dtype=np.uint8)
+        pixels[:, :32] = [230, 35, 35]
+        pixels[:, 32:64] = [34, 90, 226]
+        pixels[:, 64:] = [120, 120, 120]
+        image = Image.fromarray(pixels)
+        context = _StubAnalysis(image)
+        engine = SimpleNamespace(quality_analysis=lambda *_: (context, True))
+        # 已有混色不能让第二次点击锁到另一条色带。
+        params = dict(neutral(), hsl={'red': {'h': 1}})
+        def pick(raw, x, y):
+            return Engine.sample_hsl(engine, 'photo', raw, x, y)['band']
+
+        self.assertEqual(pick(params, .15, .5), 'red')
+        self.assertEqual(pick(params, .5, .5), 'blue')
+        self.assertIsNone(pick(params, .85, .5))
+        self.assertEqual(pick(dict(params, flip='h'), .85, .5), 'red')
+        self.assertEqual(pick(dict(params, rotation=90), .5, .15), 'red')
+        self.assertEqual(pick(dict(params, crop=[1/3, 0, 1/3, 1]), .15, .5), 'blue')
+
     def test_tone_curves_validate_channels_and_keep_diagonal_neutral(self):
         img = _color_blocks()
         an = _StubAnalysis(img)
