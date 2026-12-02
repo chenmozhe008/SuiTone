@@ -2,25 +2,45 @@ import SwiftUI
 
 struct ToneCurveControl: View {
     @Bindable var store: WorkspaceStore
+    @State private var expanded = false
     @State private var channel: Channel = .luma
     @State private var selected: Int?
     @State private var dragging: Int?
+    @State private var histogram: ToneHistogram?
+    @State private var histogramPhotoID: String?
 
     private static let diagonal = [[0.0, 0.0], [1.0, 1.0]]
     private var points: [[Double]] { store.current?.parameters.curves[channel.rawValue] ?? Self.diagonal }
+    private var histogramPath: String? {
+        guard expanded, let photo = store.current, photo.ready, !photo.isMissing else { return nil }
+        return photo.previewPath ?? photo.imported.original
+    }
+    private var bins: [Int]? {
+        guard let histogram, histogramPhotoID == store.currentID else { return nil }
+        switch channel {
+        case .luma: return histogram.luma
+        case .red: return histogram.red
+        case .green: return histogram.green
+        case .blue: return histogram.blue
+        }
+    }
 
     var body: some View {
-        DisclosureGroup("曲线") {
+        DisclosureGroup("曲线", isExpanded: $expanded) {
             VStack(spacing: 10) {
                 Picker("曲线通道", selection: $channel) {
                     ForEach(Channel.allCases) { channel in Text(channel.title).tag(channel) }
                 }.pickerStyle(.segmented).labelsHidden()
                 graph.aspectRatio(1.2, contentMode: .fit)
-                if let selected, points.indices.contains(selected) {
-                    let node = points[selected]
-                    Text("输入 \(Int((node[0] * 100).rounded())) · 输出 \(Int((node[1] * 100).rounded()))")
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                }
+                HStack {
+                    if bins != nil { Text("预览直方图") }
+                    Spacer()
+                    if let selected, points.indices.contains(selected) {
+                        let node = points[selected]
+                        Text("输入 \(Int((node[0] * 100).rounded())) · 输出 \(Int((node[1] * 100).rounded()))")
+                            .monospacedDigit()
+                    }
+                }.font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     Button("删除点", action: deletePoint)
                         .disabled(selected.map { $0 <= 0 || $0 >= points.count - 1 } ?? true)
@@ -32,14 +52,33 @@ struct ToneCurveControl: View {
                 }.controlSize(.small)
             }.padding(.top, 10)
         }
+        .task(id: histogramPath) {
+            guard let path = histogramPath else { histogram = nil; return }
+            let photoID = store.currentID
+            let result = await Task.detached(priority: .utility) { ToneHistogram.load(path) }.value
+            guard !Task.isCancelled, histogramPath == path, store.currentID == photoID else { return }
+            histogram = result
+            histogramPhotoID = photoID
+        }
         .onChange(of: channel) { _, _ in selected = nil; dragging = nil }
         .onChange(of: store.currentID) { _, _ in selected = nil; dragging = nil }
     }
 
     private var graph: some View {
-        GeometryReader { geometry in
+        let distribution = bins
+        return GeometryReader { geometry in
             let rect = CGRect(origin: .zero, size: geometry.size).insetBy(dx: 8, dy: 8)
             Canvas { context, _ in
+                if let distribution, let peak = distribution.max(), peak > 0 {
+                    let barWidth = rect.width / CGFloat(distribution.count)
+                    var bars = Path()
+                    for (index, count) in distribution.enumerated() where count > 0 {
+                        let height = rect.height * sqrt(Double(count) / Double(peak))
+                        bars.addRect(CGRect(x: rect.minX + CGFloat(index) * barWidth,
+                                           y: rect.maxY - height, width: barWidth, height: height))
+                    }
+                    context.fill(bars, with: .color(channel.color.opacity(0.22)))
+                }
                 for index in 1...3 {
                     let frac = Double(index) / 4
                     let x = rect.minX + rect.width * frac
@@ -73,7 +112,7 @@ struct ToneCurveControl: View {
                 store.finishEditing()
             })
             .accessibilityLabel(channel.title + "曲线")
-            .help("点击添加节点，拖动调整。使用删除点移除所选节点。")
+            .help("背景显示该通道在当前预览中的分布。点击添加节点，拖动调整。")
         }
     }
 
