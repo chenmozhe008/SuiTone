@@ -514,6 +514,17 @@ class Engine:
         return dict(preview=str(path),render_ms=(perf_counter()-start)*1000,
                     cache_hit=cached,inference_count=segmentation.inference_count,dehaze_amt=p['dehaze_amt'])
 
+    def sample_hsl(self,key,raw,x,y,quality=None):
+        if not all(_coordinate(value) for value in (x,y)):
+            raise ValueError('取色位置无效')
+        from grade import hsl_band_at
+        from geometry import apply,color_params
+        p=parameters(raw)
+        context,_=self.quality_analysis(key,quality_settings(quality))
+        rgb=grade_array(context.image,analysis=context,hsl_input=True,**color_params(p))
+        image=Image.fromarray(np.uint8(rgb*255+.5))
+        return dict(band=hsl_band_at(apply(image,p),x,y))
+
     def match(self, key, references, raw, only=None, reference_scopes=None):
         from match import match
         target,_=self.analysis(key)
@@ -987,6 +998,7 @@ def serve(root, token, watch_stdin=True):
                     elif self.path=='/match-exposure': result=engine.match_exposure(data['reference'],data['items'])
                     elif self.path=='/batch-tone-check': result=engine.batch_tone_check(data['source_id'],data['target_ids'])
                     elif self.path=='/analyze': result=engine.analyze(data['id'])
+                    elif self.path=='/sample-hsl': result=engine.sample_hsl(data['id'],data['params'],data['x'],data['y'],data.get('quality'))
                     elif self.path=='/bake-geometry': result=engine.bake_geometry(data['id'],data.get('params',{}))
                     elif self.path=='/preview': result=engine.preview(data['id'],data.get('params',{}),data.get('quality'))
                     elif self.path=='/suggestions': result=engine.suggestions(data['id'])

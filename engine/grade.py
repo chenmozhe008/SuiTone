@@ -123,7 +123,7 @@ def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
                 skin_deyellow=0.,skin_rosy=0.,face_light=0.,hsl=None,
                 whites=0.,blacks=0.,light=0.,vibrance=0.,texture=0.,local=None,manual_masks=None,
                 rotation=None,angle=None,flip=None,crop=None,rotation_expanded=None,curves=None,
-                sharpen_amount=0.,sharpen_radius=1.,sharpen_detail=.25,sharpen_mask=0.):
+                sharpen_amount=0.,sharpen_radius=1.,sharpen_detail=.25,sharpen_mask=0.,hsl_input=False):
     # 裁切、旋转、拉直和翻转在渲染之后单独套用，调色这里不参与。
     if auto_dehaze:
         if analysis is None:
@@ -205,6 +205,7 @@ def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
         L=_protect_contrast_highlights(L,L_new) if clarity>0 else L_new
     if fade and on('light'):L=L+fade*14*(1-ss(L,0,58))
     lab=np.stack([L,A*sat,B*sat],-1)
+    if hsl_input:return np.clip(lab2rgb(lab),0,1)
     if hsl and on('color'):lab=apply_hsl(lab,hsl)
     if vibrance and on('color'):
         # 「颜色」总滑块：加色时优先补淡的颜色，已经很浓的少动；减色时整体收。
@@ -294,6 +295,24 @@ def _rgb_hue(rgb):
     h=np.where(m_g,(b-r)/safe+2.,h)
     h=np.where(m_b,(r-g)/safe+4.,h)
     return (h*60.)%360.
+
+
+def hsl_band_at(image,x,y):
+    """以取样点周边可靠色像素的最强色带为准，灰色或低信心时返回空。"""
+    width,height=image.size
+    px,py=min(width-1,int(x*width)),min(height-1,int(y*height))
+    radius=max(2,min(6,round(max(width,height)/350)))
+    patch=image.crop((max(0,px-radius),max(0,py-radius),min(width,px+radius+1),min(height,py+radius+1)))
+    rgb=np.asarray(patch.convert('RGB'),np.float64)/255
+    hue=_rgb_hue(rgb).ravel()
+    lab=rgb2lab(rgb)
+    weight=ss(np.hypot(lab[...,1],lab[...,2]),7.,17.).ravel()
+    gap=np.abs((hue[:,None]-np.asarray(_HSL_CENTERS)+180)%360-180)
+    votes=np.bincount(np.argmin(gap,axis=1),weights=weight,minlength=len(HSL_BANDS))
+    winner=int(np.argmax(votes))
+    if votes[winner] < .28*weight.size or votes[winner] < .55*votes.sum():
+        return None
+    return HSL_BANDS[winner]
 
 
 def apply_hsl(lab,hsl):

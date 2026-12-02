@@ -26,6 +26,10 @@ final class WorkspaceStore {
     var analysisStartedAt: Date?
     /// 验收用：谁把 analysis 清掉的，按顺序记下来（换照片、换底图、撤销……）。
     var analysisClearedBy: [String] = []
+    var targetedMixChannel: HSLMixChannel?
+    var targetedMixHint = ""
+    @ObservationIgnored var targetedMixDrag: TargetedMixDrag?
+    @ObservationIgnored var targetedMixTask: Task<Void, Never>?
     var overlay = ""
     var manualOverlay: String?
     /// 局部区域的轮廓图（透明底，只画边缘），选中区域时常驻显示
@@ -40,11 +44,13 @@ final class WorkspaceStore {
             && !(inspectorTab == "aiedit" && !selectionParts.isEmpty)
     }
     func toggleOriginal() {
+        stopTargetedMix()
         showOriginal.toggle()
         if showOriginal { splitCompare = false }
     }
     func toggleCompare() {
         guard compareAvailable else { return }
+        stopTargetedMix()
         if showOriginal || !overlay.isEmpty {
             showOriginal = false
             overlay = ""
@@ -652,6 +658,7 @@ final class WorkspaceStore {
 
     /// 真的换照片：清临时状态、换 currentID、按新照片重算预览。
     func performActivate(_ id: String?) {
+        stopTargetedMix()
         finishEditing()
         repairRevision += 1; repairDraft = nil; repairShowingBefore = false
         // 换照片／换图集时把「正在看的版本」一起清掉：否则画布会一直显示上一张的版本图，

@@ -4,6 +4,7 @@ import SwiftUI
 struct PhotoCanvas: View {
     @Bindable var store: WorkspaceStore
     @State private var drawing = false
+    @State private var draggingMix = false
     @State private var drawingChatSelection = false
     @State private var textMoveStart: [Double]?
     @State private var textMoveBefore: [AIAnnotation]?
@@ -143,6 +144,11 @@ struct PhotoCanvas: View {
                     hoverTextIndex = nil
                 }
                 .gesture(DragGesture(minimumDistance:0).onEnded {value in
+                    if store.targetedMixChannel != nil || draggingMix {
+                        if draggingMix { store.moveTargetedMix(vertical: value.translation.height, ended: true) }
+                        draggingMix = false
+                        return
+                    }
                     if store.inspectorTab == "crop" { return }
                     if drawingChatSelection { drawingChatSelection = false; return }
                     let tap=hypot(value.translation.width,value.translation.height)<4
@@ -207,6 +213,14 @@ struct PhotoCanvas: View {
                     guard store.inspectorTab == "adjust", !splitActive, tap else {return}
                     store.pickRegion(x:point[0],y:point[1])
                 }.onChanged {value in
+                    if store.targetedMixChannel != nil {
+                        if !draggingMix {
+                            draggingMix = true
+                            store.beginTargetedMix(x: value.startLocation.x / w, y: value.startLocation.y / h)
+                        }
+                        store.moveTargetedMix(vertical: value.translation.height)
+                        return
+                    }
                     if store.inspectorTab == "crop" { return }
                     if splitActive {store.splitPosition=min(1,max(0,value.location.x/w));return}
                     if store.inspectorTab == "chat", !store.repairEnabled, !store.controlsBlocked, !store.chatting {
@@ -305,6 +319,7 @@ struct PhotoCanvas: View {
                             .padding(10).allowsHitTesting(false)
                     }
                     else if store.inspectorTab == "aiedit" && store.versionPreview != nil {canvasLabel("版本预览，照片未改动").padding(10)}
+                    else if store.targetedMixChannel != nil { canvasLabel(store.targetedMixHint).padding(10).allowsHitTesting(false) }
                     else if store.showOriginal {canvasLabel("原图").padding(10)}
                     else if store.repairDraft != nil {canvasLabel(store.repairShowingBefore ? "修复前" : "修复预览").padding(10)}
                     else if store.inspectorTab == "aiedit" && store.selectionOverlay != nil && !store.selectionParts.isEmpty {
@@ -327,6 +342,7 @@ struct PhotoCanvas: View {
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
+        .onChange(of: store.targetedMixChannel) { _, _ in draggingMix = false }
         .onChange(of: store.cropEditing) { _, _ in cropViewOffset = .zero }
         .onChange(of: store.activeAnnotationIndex) { _, index in
             if index == nil { draggedTextIndex = nil; textMoveStart = nil }
