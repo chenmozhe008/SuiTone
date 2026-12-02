@@ -45,27 +45,32 @@ def _ensure_vision_binary():
         return None
     if not _SWIFT_SRC.is_file():
         return _BIN_PATH if _BIN_PATH.is_file() else None
-    if _BIN_PATH.exists() and _BIN_PATH.stat().st_mtime >= _SWIFT_SRC.stat().st_mtime:
+    source_mtime = _SWIFT_SRC.stat().st_mtime
+    if _BIN_PATH.is_file() and _BIN_PATH.stat().st_mtime >= source_mtime:
         return _BIN_PATH
     with _lock:
-        if _BIN_PATH.exists() and _BIN_PATH.stat().st_mtime >= _SWIFT_SRC.stat().st_mtime:
-            return _BIN_PATH
-        if _compile_attempted or not _SWIFT_SRC.exists():
-            return None
-        _compile_attempted = True
-        try:
-            _BIN_PATH.parent.mkdir(parents=True, exist_ok=True)
-            tmp_bin = _BIN_PATH.with_suffix('.tmp')
-            res = subprocess.run(
-                ['swiftc', '-O', '-target', f'{machine()}-apple-macos14.0', str(_SWIFT_SRC), '-o', str(tmp_bin)],
-                capture_output=True, timeout=60,
-            )
-            if res.returncode == 0 and tmp_bin.exists():
-                tmp_bin.replace(_BIN_PATH)
-                return _BIN_PATH
-        except (OSError, subprocess.SubprocessError):
-            pass
-    return None
+        if not _compile_attempted:
+            _compile_attempted = True
+            try:
+                import fcntl
+                _BIN_PATH.parent.mkdir(parents=True, exist_ok=True)
+                # 多个引擎进程共用缓存，只有第一个需要重新编译组件。
+                with open(_BIN_PATH.with_suffix('.lock'), 'a') as lock_file:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                    if _BIN_PATH.is_file() and _BIN_PATH.stat().st_mtime >= source_mtime:
+                        return _BIN_PATH
+                    with tempfile.TemporaryDirectory(prefix='.vision-build-', dir=_BIN_PATH.parent) as folder:
+                        tmp_bin = Path(folder) / _BIN_PATH.name
+                        res = subprocess.run(
+                            ['swiftc', '-O', '-target', f'{machine()}-apple-macos14.0',
+                             str(_SWIFT_SRC), '-o', str(tmp_bin)],
+                            capture_output=True, timeout=60,
+                        )
+                        if res.returncode == 0 and tmp_bin.is_file():
+                            tmp_bin.replace(_BIN_PATH)
+            except (OSError, subprocess.SubprocessError):
+                pass
+    return _BIN_PATH if _BIN_PATH.is_file() else None
 
 
 def vision_masks_and_faces(image):
