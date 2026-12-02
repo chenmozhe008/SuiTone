@@ -468,7 +468,10 @@ extension WorkspaceStore {
                     chatMessages.append(ChatMessage(role: "assistant", text: "已取消，本次没有应用调整。")); return
                 }
                 if prepared.snapshot != origin { preparedResults.append((prepared, origin, notes)) }
-                else { details.append(item.imported.name + "：没有需要更改的设置") }
+                else {
+                    let reason = notes.isEmpty ? "没有需要更改的设置" : notes.joined(separator: " ")
+                    details.append(item.imported.name + "：" + reason)
+                }
             } catch {
                 if assistantCancellationRequested || Task.isCancelled {
                     chatMessages.append(ChatMessage(role: "assistant", text: "已取消，本次没有应用调整。")); return
@@ -530,7 +533,13 @@ extension WorkspaceStore {
             reply = unsupportedClaims.contains(where: { advice.contains($0) })
                 ? "本次没有执行调整。请确认操作条件或补充需要的修改。" : advice
         }
-        else if affectedPhotos.isEmpty { reply = "本次没有应用调整，请查看原因。" }
+        else if affectedPhotos.isEmpty {
+            if details.count == 1 {
+                reply = details.removeFirst()
+            } else {
+                reply = "本次没有应用调整，请查看原因。"
+            }
+        }
         else {
             let feedback = reviewAccepted ? (reviewFeedback?()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") : ""
             reply = "已完成调整。" + (skipped > 0 ? " \(skipped) 张未调整，请查看原因。" : "")

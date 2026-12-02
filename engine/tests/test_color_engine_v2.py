@@ -147,6 +147,39 @@ class ColorEngineV2Tests(unittest.TestCase):
         followup, _ = apply_operations(p, [dict(parameter='temperature', mode='add', value=.2)], an)
         self.assertEqual(followup['face_light'], .25)
 
+    def test_dialogue_preset_keeps_local_settings_until_explicitly_changed(self):
+        from types import SimpleNamespace
+        from assistant import validate_plan
+        img = _color_blocks()
+        analysis = _StubAnalysis(img)
+        analysis.face_light_mask = np.ones(analysis.skin.shape)
+        engine = SimpleNamespace(analysis=lambda key: (analysis, True))
+        selection = 'selection-0123456789ab'
+        params = dict(neutral(), face_light=.35, crop=[.1, .12, .8, .7], rotation=90,
+                      manual_masks={selection: {'box': [.1, .2, .6, .7]}},
+                      local={selection: {'exposure': .18, 'feather': .5}})
+        targets = [dict(id='photo', params=params)]
+        action = dict(id='photo', preset='rich', adjustments=[], operations=[])
+        plan = dict(reply='风格预览', selection='none', actions=[action])
+        styled = validate_plan(plan, targets, engine)['changes'][0]['params']
+        for name in ['crop', 'rotation', 'face_light', 'manual_masks', 'local']:
+            self.assertEqual(styled[name], params[name])
+        self.assertNotEqual(styled['contrast'], params['contrast'])
+
+        plan['actions'] = []
+        plan['variants'] = [dict(action, title='风格预览')]
+        self.assertEqual(validate_plan(plan, targets, engine)['variants'][0]['params'], styled)
+
+        plan['variants'] = []
+        plan['actions'] = [dict(action, preset='keep', adjustments=[
+            dict(parameter='face_light', mode='set', value=.2)])]
+        self.assertEqual(validate_plan(plan, targets, engine)['changes'][0]['params']['face_light'], .2)
+
+        analysis.face_light_mask.fill(0)
+        rejected = validate_plan(plan, targets, engine)['changes'][0]
+        self.assertEqual(rejected['params']['face_light'], .35)
+        self.assertIn('没有识别到可单独补光的脸', rejected['notes'][0])
+
     def test_small_face_crop_maps_back_once_and_rejects_other_faces(self):
         from masks_v2 import _refine_face_landmarks
         image = Image.new('RGB', (400, 300))

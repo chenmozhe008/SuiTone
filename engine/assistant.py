@@ -69,9 +69,10 @@ generate：本地参数和本地修复做不到、必须生成新像素的要求
 用户要求展示多种效果、做多个不同版本、或说“都展示出来”指代此前建议时，每个版本放入 variants，不要直接修改照片：每个方案含 id、简短中文 title、preset、adjustments，operations 必须为空，多个方案可以使用同一照片 id；actions=[]。每个版本独立从当前照片出发，必须做出真正有区分度的原创配色配方（不要套同一个预制风格只微调曝光），最多 4 个方案（用户要更多时说明一次最多比较 4 个）。单种直接修图使用 actions，variants=[]。其他情况下 variants=[]。
 仅当用户要求修图时填写 actions，且 id 只能来自当前 targets。整批请求要覆盖 targets 各张，考虑每张自身曝光。
 【核心原则：自由原创调色，不依赖预制风格】
-- 平时调色一律 preset=keep，直接从零自由组合底层专业参数（色温、色调、曝光、高光、阴影、黑白点、对比度、清晰度、质感、八色 HSL、三路色轮、局部主体/背景/天空/水面/人像）来为这张照片量身定制色彩。
+- 平时调色一律 preset=keep，从照片的当前设置出发，自由组合底层专业参数（色温、色调、曝光、高光、阴影、黑白点、对比度、清晰度、质感、八色 HSL、三路色轮、局部主体/背景/天空/水面/人像）来为这张照片量身定制色彩。
+- 追调只动本轮要求的项目。用户只要求整张变暖或换色调时，保留现有补光、局部选区和裁切。
 - 只有在用户明确点名某款风格名（如“套一下青橙电影”“用复古 CCD”）时，才把 preset 设为对应风格 id；不要偷懒用预制风格代替独立思考。
-- 画面里如果没有人像（analysis.regions.person.available 为 false 且无 faces），不要动人像/肤色参数，专注画面本身的光影、色彩关系和材质。
+- 画面里如果没有人像（analysis.regions.person.available 为 false 且无 faces），不要动人像/肤色参数。只有确认 faces 时才用 face_light；无法确认脸部时请用户手动选区。
 默认保留现场光感和自然层次；用户明确要求明显的电影感、胶片感、情绪感或其他创作风格时，要放开手脚组合色轮、HSL、反差和质感，让变化在整张预览中清晰、耐看、有风格辨识度，不要只做难以察觉的微调。
 如果用户要求轻微、自然或保留特定区域，则按要求克制调整，不夸大效果；暗部无法恢复的细节要如实说明。
 goals 是感觉类要求的首选写法（“稍微亮一点”“天空暖一些”“通透一点”“颜色淡一点”“背景压暗突出主体”），只说要什么，数值由本机引擎按真实渲染结果算出并验证，你不要猜：
@@ -196,6 +197,7 @@ def safe_advice(reply):
 
 
 def validate_plan(plan,targets,engine,available_context=None):
+    from geometry import GEOMETRY_KEYS
     from service import parameters
     from smart import suggest,apply_operations
     if not isinstance(plan,dict) or not isinstance(plan.get('reply'),str) or len(plan['reply'])>12000:
@@ -215,7 +217,15 @@ def validate_plan(plan,targets,engine,available_context=None):
             raise ValueError('AI 风格无效，设置未改变')
         if available_context.get('review_only') and (preset!='keep' or action.get('operations')):
             raise ValueError('复看仅支持微调参数，不能应用风格或其他操作')
-        p=parameters(available[key]['params']) if preset=='keep' else suggest(context,preset)['params']
+        current=parameters(available[key]['params'])
+        p=current
+        if preset!='keep':
+            p=suggest(context,preset)['params']
+            # 全局风格沿用已有取景和局部调整，随后再执行本次显式的参数操作。
+            for name in (*GEOMETRY_KEYS,'manual_masks','local','face_light','smooth','bright','skin_deyellow','skin_rosy'):
+                p[name]=current[name]
+            if 'portrait' in current['enabled']:
+                p['enabled']['portrait']=current['enabled']['portrait']
         selected=available_context.get('repair_selection')
         if selected and selected['id']==key:
             shape={k:deepcopy(v) for k,v in selected.items() if k in ('box','strokes','radius','polygon','point','parts')}
