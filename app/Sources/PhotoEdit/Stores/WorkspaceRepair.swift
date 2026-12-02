@@ -155,8 +155,9 @@ extension WorkspaceStore {
 
     /// 把当前选区存成（或更新）局部调整用的手动选区，并切到调整页单独调它。
     func useSelectionForLocal() {
-        guard !selectionParts.isEmpty, let box = selectionBox, current != nil, !controlsBlocked else { return }
-        let operation = RemovalOperation(box: box, parts: selectionParts)
+        guard !selectionParts.isEmpty, let box = selectionBox, let photo = current, !controlsBlocked else { return }
+        let geometry = photo.parameters.hasGeometry ? photo.parameters.geometryAdjustment : nil
+        let operation = RemovalOperation(box: box, parts: selectionParts, geometry: geometry)
         let key: String
         if let editing = editingSelectionKey, current?.parameters.manualMasks[editing] != nil {
             key = editing
@@ -167,19 +168,34 @@ extension WorkspaceStore {
             change("创建局部选区") { $0.manualMasks[key] = operation }
         }
         inspectorTab = "adjust"
-        Task { @MainActor in await Task.yield(); self.selectLocalRegion(key) }
+        Task { @MainActor in
+            await Task.yield()
+            if currentID == photo.id { selectLocalRegion(key) }
+        }
+    }
+
+    func savedSelectionUsesCurrentGeometry(_ key: String) -> Bool {
+        guard let photo = current, let saved = photo.parameters.manualMasks[key] else { return false }
+        var geometry = saved.geometry ?? GeometryAdjustment()
+        geometry.rotationExpanded = geometry.rotationExpanded == true
+        return geometry == photo.parameters.geometryAdjustment
     }
 
     /// 打开已保存的手动选区继续加减；旧的单笔选区转成一笔。
     func editSavedSelection(_ key: String) {
         selectionForAI = false
-        guard let saved = current?.parameters.manualMasks[key] else { return }
+        guard let photo = current, let saved = photo.parameters.manualMasks[key] else { return }
+        let reuseShape = savedSelectionUsesCurrentGeometry(key)
         let parts = saved.parts ?? [SelectionPart(box: saved.strokes == nil && saved.polygon == nil && saved.point == nil ? saved.box : nil,
                                                   strokes: saved.strokes, radius: saved.radius, polygon: saved.polygon, point: saved.point)]
         inspectorTab = "selection"
         Task { @MainActor in
             await Task.yield()
-            self.selectionParts = parts; self.editingSelectionKey = key; self.refreshSelection()
+            guard currentID == photo.id, inspectorTab == "selection" else { return }
+            selectionParts = reuseShape ? parts : []
+            editingSelectionKey = key
+            refreshSelection()
+            if !reuseShape { status = "在当前构图重新圈选，保存后替换原选区" }
         }
     }
 
@@ -197,16 +213,17 @@ extension WorkspaceStore {
     }
 
     func editSelectedRegion() {
-        guard validRepairSelection, let box = selectionBox, current != nil, !controlsBlocked else { return }
+        guard validRepairSelection, let box = selectionBox, let photo = current, !controlsBlocked else { return }
         guard (current?.parameters.manualMasks.count ?? 0) < 32 else { status = "最多保存 32 个选区"; return }
         var selection = removalOperation(box)
         selection.classes = nil; selection.keep = nil
+        selection.geometry = photo.parameters.hasGeometry ? photo.parameters.geometryAdjustment : nil
         let key = "selection-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(12)
         change("创建局部选区") { $0.manualMasks[String(key)] = selection }
         inspectorTab = "adjust"
         Task { @MainActor in
             await Task.yield()
-            self.selectLocalRegion(String(key))
+            if currentID == photo.id { selectLocalRegion(String(key)) }
         }
     }
 

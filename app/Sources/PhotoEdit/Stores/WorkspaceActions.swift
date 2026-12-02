@@ -161,33 +161,47 @@ extension WorkspaceStore {
 
     /// 在照片上点一下，选中所在区域；没有把握时不选。
     func pickRegion(x: Double, y: Double) {
-        guard let photo = current else { return }
-        Task {
+        guard let photo = current, photo.ready, !showOriginal else { return }
+        let geometry = photo.parameters.geometryAdjustment
+        localPickTask?.cancel()
+        localPickTask = Task {
             do {
                 struct Picked: Decodable { var region: String }
-                let result: Picked = try await engine.request("region-at", body: ["id": photo.assetID, "x": x, "y": y])
-                guard current?.id == photo.id else { return }
+                let result: Picked = try await engine.request("region-at", body: [
+                    "id": photo.assetID, "x": x, "y": y, "params": try EngineClient.object(geometry)
+                ])
+                guard !Task.isCancelled, current?.id == photo.id, current?.assetID == photo.assetID,
+                      current?.parameters.geometryAdjustment == geometry, inspectorTab == "adjust", !showOriginal else { return }
                 if result.region.isEmpty { status = "这里没有可单独调整的区域" }
                 else { selectLocalRegion(result.region) }
-            } catch { self.error = error.localizedDescription }
+            } catch {
+                if !Task.isCancelled, current?.id == photo.id { status = "点选未完成，请重试" }
+            }
         }
     }
 
     /// 选中局部区域：照片上常驻一圈细轮廓（不遮挡颜色），整片染色只在点「显示选区」时出现。
     func selectLocalRegion(_ region: String?) {
+        localPickTask?.cancel()
+        localOutlineTask?.cancel()
         if region != nil { portraitEditingPhotoID = nil; stopSharpDetail() }
         localRegion = region; localOutline = nil
         showLocalOverlay(nil)
         if region != nil && analysis == nil { loadAnalysis() }
         guard let region, let photo = current else { return }
-        Task {
+        localOutlineTask = Task {
             struct Outline: Decodable { var outline: String }
             do {
                 let result: Outline = try await engine.request("region-outline", body: ["id": photo.assetID,
                     "params": try EngineClient.object(photo.parameters), "name": region])
-                if current?.id == photo.id && localRegion == region { localOutline = result.outline }
+                guard !Task.isCancelled, current?.id == photo.id, current?.assetID == photo.assetID,
+                      current?.parameters.geometryAdjustment == photo.parameters.geometryAdjustment,
+                      localRegion == region else { return }
+                localOutline = result.outline
             } catch {
-                if current?.id == photo.id && localRegion == region { status = "选区轮廓暂不可用，可点「显示选区」查看" }
+                if !Task.isCancelled, current?.id == photo.id, localRegion == region {
+                    status = "选区轮廓暂不可用，可点「显示选区」查看"
+                }
             }
         }
     }
@@ -195,7 +209,8 @@ extension WorkspaceStore {
     func showLocalOverlay(_ region: String?) {
         overlayPreviewTask?.cancel(); overlayPreviewTask = nil
         overlay = region ?? ""; manualOverlay = nil
-        guard let region, region.hasPrefix("selection-") || region == "face-light", let photo = current else { return }
+        guard let region, let photo = current,
+              region.hasPrefix("selection-") || region == "face-light" || photo.parameters.hasGeometry else { return }
         overlayPreviewTask = Task {
             do {
                 struct Result: Decodable { var overlay: String }

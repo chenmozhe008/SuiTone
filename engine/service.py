@@ -159,8 +159,13 @@ def parameters(raw):
     for key, selection in p['manual_masks'].items():
         if not isinstance(key,str) or not key.startswith('selection-') or len(key)!=22 or not all(c in '0123456789abcdef' for c in key[10:]):
             raise ValueError('手动选区编号无效')
-        if not isinstance(selection,dict) or set(selection)-{'box','strokes','radius','polygon','point','parts'}:
+        if not isinstance(selection,dict) or set(selection)-{'box','strokes','radius','polygon','point','parts','geometry'}:
             raise ValueError('手动选区格式无效')
+        if 'geometry' in selection:
+            from geometry import GEOMETRY_KEYS
+            view=selection['geometry']
+            if not isinstance(view,dict) or set(view)-set(GEOMETRY_KEYS):raise ValueError('选区构图格式无效')
+            parameters(view)
         repair_input(selection.get('box'))
         shape_input(selection.get('strokes'),selection.get('radius'),selection.get('polygon'),selection.get('point'))
         parts_input(selection.get('parts'))
@@ -430,13 +435,19 @@ class Engine:
         return dict(regions=regions,overlays=overlays,cache_hit=cached,
                     analysis_ms=(perf_counter()-start)*1000,inference_count=segmentation.inference_count)
 
-    def region_at(self, key, x, y):
+    def region_at(self, key, x, y, raw=None):
         """在照片上点一下：返回该点所属的可靠区域，没有把握时返回空。"""
-        if not all(isinstance(v,(int,float)) and not isinstance(v,bool) and 0<=v<=1 for v in (x,y)):
+        if not all(_coordinate(v) for v in (x,y)):
             raise ValueError('点选位置无效')
+        from geometry import project_mask
+        p=parameters(raw or {})
         a,_=self.analysis(key); summary=a.summary()
-        H,W=a.water.shape; row,col=min(int(y*H),H-1),min(int(x*W),W-1)
-        scores={name:float(a.region(name)[row,col]) for name in ['water','sky','land','person'] if summary[name]['available']}
+        scores={}
+        for name in ('water','sky','land','person'):
+            if not summary[name]['available']:continue
+            mask=project_mask(a.region(name),p)
+            height,width=mask.shape
+            scores[name]=float(mask[min(int(y*height),height-1),min(int(x*width),width-1)])
         best=max(scores,key=scores.get,default='')
         return dict(region=best if best and scores[best]>=.5 else '')
 
@@ -626,7 +637,7 @@ class Engine:
 
     def region_outline(self,key,raw,name):
         """选区轮廓：透明底上只画边缘（白线＋浅黑描边），叠在预览上常驻显示，不遮挡颜色。"""
-        import cv2
+        from geometry import project_mask
         from grade import local_mask
         p=parameters(raw);context,_=self.analysis(key)
         if name.startswith('selection-'):
@@ -634,31 +645,32 @@ class Engine:
             mask=local_mask(context,name,0,context.image.width,p['manual_masks'])
         elif name in ('water','sky','land','person'):mask=context.region(name)
         else:raise ValueError('未知区域')
-        inside=clean_region((np.asarray(mask)>.5).astype(np.uint8)) if not name.startswith('selection-') else (np.asarray(mask)>.5).astype(np.uint8)
+        inside=(project_mask(mask,p)>.5).astype(np.uint8)
+        if not name.startswith('selection-'):inside=clean_region(inside)
         if not inside.any():raise ValueError('这个区域在照片里找不到')
-        width=max(2,context.image.width//500)
+        width=max(2,inside.shape[1]//500)
         rgba=antialiased_outline(inside,width)
         path=self.folder/(uuid4().hex+'-outline.png');save_new(Image.fromarray(rgba,'RGBA'),path)
         return dict(outline=str(path))
 
     def manual_mask_overlay(self,key,raw,name):
+        from geometry import apply
         from grade import local_mask
         p=parameters(raw)
         context,_=self.analysis(key)
-        if name == 'face-light':
-            from geometry import apply
+        if name in ('water','sky','land','person'):
+            overlay=context.overlay(name)
+        elif name == 'face-light':
             weight=context.face_light_mask[...,None]*.55
             image=context.rgb*(1-weight)+np.array([.22,.67,1.])*weight
             overlay=Image.fromarray(np.uint8(np.clip(image,0,1)*255+.5))
-            path=self.folder/(uuid4().hex+'-face-overlay.png')
-            save_new(apply(overlay,p),path)
-            return dict(overlay=str(path))
-        if name not in p['manual_masks']:raise ValueError('选区不存在')
-        feather=p['local'].get(name,{}).get('feather',.5)
-        mask=local_mask(context,name,feather,context.image.width,p['manual_masks'])*.45
-        rgb=context.rgb
-        overlay=Image.fromarray(np.uint8(np.clip(rgb*(1-mask[...,None])+np.array([.9,.35,.3])*mask[...,None],0,1)*255+.5))
-        path=self.folder/(uuid4().hex+'-local-overlay.png');save_new(overlay,path)
+        else:
+            if name not in p['manual_masks']:raise ValueError('选区不存在')
+            feather=p['local'].get(name,{}).get('feather',.5)
+            mask=local_mask(context,name,feather,context.image.width,p['manual_masks'])*.45
+            rgb=context.rgb
+            overlay=Image.fromarray(np.uint8(np.clip(rgb*(1-mask[...,None])+np.array([.9,.35,.3])*mask[...,None],0,1)*255+.5))
+        path=self.folder/(uuid4().hex+'-local-overlay.png');save_new(apply(overlay,p),path)
         return dict(overlay=str(path))
 
     def adopt_generated(self,key,image_path):
@@ -1044,7 +1056,7 @@ def serve(root, token, watch_stdin=True):
                     elif self.path=='/bake-geometry': result=engine.bake_geometry(data['id'],data.get('params',{}))
                     elif self.path=='/preview': result=engine.preview(data['id'],data.get('params',{}),data.get('quality'))
                     elif self.path=='/suggestions': result=engine.suggestions(data['id'])
-                    elif self.path=='/region-at': result=engine.region_at(data['id'],data['x'],data['y'])
+                    elif self.path=='/region-at': result=engine.region_at(data['id'],data['x'],data['y'],data.get('params'))
                     elif self.path=='/suggestion-apply': result=engine.apply_suggestion(data['id'],data['card_id'],data.get('params',{}),data.get('quality'))
                     elif self.path=='/recommendation-start':result=engine.ai_recommendations.start(data)
                     elif self.path=='/recommendation-cancel':result=engine.ai_recommendations.cancel(data['id'])

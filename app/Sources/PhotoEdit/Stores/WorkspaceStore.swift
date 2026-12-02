@@ -40,6 +40,8 @@ final class WorkspaceStore {
     var manualOverlay: String?
     /// 局部区域的轮廓图（透明底，只画边缘），选中区域时常驻显示
     var localOutline: String?
+    @ObservationIgnored var localPickTask: Task<Void, Never>?
+    @ObservationIgnored var localOutlineTask: Task<Void, Never>?
     var overlayPreviewTask: Task<Void, Never>?
     var showOriginal = false
     /// 左右滑动对比：左侧原图、右侧调整后；splitPosition 为分隔线位置（0–1）。
@@ -669,6 +671,9 @@ final class WorkspaceStore {
     func performActivate(_ id: String?) {
         stopSharpDetail()
         stopTargetedMix()
+        localPickTask?.cancel()
+        localOutlineTask?.cancel()
+        localOutline = nil
         finishEditing()
         repairRevision += 1; repairDraft = nil; repairShowingBefore = false
         // 换照片／换图集时把「正在看的版本」一起清掉：否则画布会一直显示上一张的版本图，
@@ -831,7 +836,8 @@ final class WorkspaceStore {
     }
 
     func applyStates(_ states: [String: EditSnapshot]) {
-        if let current, let next = states[current.id], next.assetID != current.assetID { stopSharpDetail() }
+        let previous = current
+        if let previous, let next = states[previous.id], next.assetID != previous.assetID { stopSharpDetail() }
         for i in photos.indices {
             guard let snapshot = states[photos[i].id] else { continue }
             photos[i].assetID = snapshot.assetID; photos[i].parameters = snapshot.parameters
@@ -846,6 +852,15 @@ final class WorkspaceStore {
         let hadAnalysis = analysis != nil
         clearAnalysis("撤销或重做")
         schedulePreview()
+        if let region = localRegion, let previous, let current {
+            if region.hasPrefix("selection-"), current.parameters.manualMasks[region] == nil {
+                selectLocalRegion(nil)
+            } else if previous.assetID != current.assetID
+                        || previous.parameters.geometryAdjustment != current.parameters.geometryAdjustment
+                        || previous.parameters.manualMasks[region] != current.parameters.manualMasks[region] {
+                selectLocalRegion(region)
+            }
+        }
         if hadAnalysis { loadAnalysis() }
         if grid { refreshGrid() }
     }

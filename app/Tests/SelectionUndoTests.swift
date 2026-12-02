@@ -55,6 +55,21 @@ import Testing
         #expect(store.selectionParts.map(\.kind) == ["点选物体", "方框"])
     }
 
+    @Test func testUndoingNewLocalMaskClosesItsControls() {
+        let store = makeStore()
+        let imported = ImportedPhoto(id: "fixture", path: "/fixture.jpg", name: "fixture.jpg",
+            thumbnail: "", original: "", width: 60, height: 80, similarTo: nil)
+        store.photos = [PhotoRecord(imported: imported, assetID: imported.id)]
+        store.currentID = imported.id
+        let key = "selection-0123456789ab"
+        store.change("保存局部选区") { $0.manualMasks[key] = RemovalOperation(box: [0.1, 0.1, 0.8, 0.8]) }
+        store.localRegion = key
+        store.undo()
+        store.previewTask?.cancel()
+        #expect(store.current?.parameters.manualMasks[key] == nil)
+        #expect(store.localRegion == nil && store.localOutline == nil)
+    }
+
     @Test @MainActor func testEscapeLeavesSelectionPage() async throws {
         let store = makeStore()
         store.selectionForAI = true
