@@ -64,13 +64,8 @@ class Analysis:
             self.skin = np.clip(np.maximum(face_skin.astype(np.float64), ycrcb_skin * 0.85), 0, 1)
         else:
             self.skin = ycrcb_skin
-        if face_skin is not None:
-            self.face_light_mask = face_skin
-        elif face_boxes is not None:
-            # 有系统检测结果却没有确认的人脸时，别让补光扩散到手臂、观众席或大屏。
-            self.face_light_mask = np.zeros_like(self.skin)
-        else:
-            self.face_light_mask = self.skin
+        # 补光只用确认的人脸。没有网格时，肤色蒙版仍供其他人像工具使用。
+        self.face_light_mask = face_skin if face_skin is not None else np.zeros_like(self.skin)
         self.dehazed = None
 
     def region(self, name):
