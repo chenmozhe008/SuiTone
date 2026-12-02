@@ -258,7 +258,13 @@ def apply_operations(params,operations,analysis,selected=None):
         if key in LIMITS:
             old=p[key]
             result=value if mode=='set' else old+value if mode=='add' else old*value
-            p[key]=float(np.clip(result,*LIMITS[key]))
+            changed=float(np.clip(result,*LIMITS[key]))
+            if key=='face_light' and changed!=0:
+                mask=getattr(analysis,'face_light_mask',None)
+                if mask is not None and not mask.any():
+                    notes.append('没有识别到可单独补光的脸，可以用选区工具手动框选。')
+                    continue
+            p[key]=changed
             if key=='dehaze_amt':p['auto_dehaze']=False
             note=_human_param_note(key,p[key],old,p)
             if note:notes.append(note)
