@@ -978,7 +978,7 @@ class EngineTests(unittest.TestCase):
 
     def test_image_edit_job_renders_sends_and_returns_result(self):
         from service import Engine
-        from time import sleep
+        from time import monotonic, sleep
         import tempfile
         root=Path(tempfile.mkdtemp());engine=Engine(root);engine.generated_dir=root/'generated'
         source=root/'photo.jpg';Image.new('RGB',(320,200),(30,60,200)).save(source)
@@ -987,10 +987,12 @@ class EngineTests(unittest.TestCase):
         with self.assertRaises(ValueError):engine.image_edit.start(dict(base,image_consent=False))
         with self.assertRaises(ValueError):engine.image_edit.start(dict(base,service='jimeng'))  # 没密钥
         job=engine.image_edit.start(base)['id']
-        for _ in range(100):
-            status=engine.image_edit.status(job)
-            if status['state']!='running':break
+        # 冷启动模型时，生成任务仍需走完真实本地渲染，再进入模拟服务。
+        deadline = monotonic() + 60
+        status = engine.image_edit.status(job)
+        while status['state'] == 'running' and monotonic() < deadline:
             sleep(.05)
+            status = engine.image_edit.status(job)
         self.assertEqual(status['state'],'done',status)
         result=Image.open(status['paths'][0])
         self.assertEqual(result.size,(320,200));self.assertGreater(np.asarray(result)[-2,10,0],150)  # 模拟图底部色带
