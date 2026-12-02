@@ -769,32 +769,39 @@ class Engine:
         return dict(directory=str(batch),files=files,failed=failed,skipped=sum(o is None for o in outcomes),
                     lut_note='LUT 只包含全局曝光、对比与饱和；分区、自动黑白点、去雾、修补和人像不包含在内。')
 
-    def match_exposure(self,reference,items):
+    def match_exposure(self,reference,items,allow_partial=False):
         import tuning
         source,_=self.analysis(reference['id'])
         source_params=parameters(reference.get('params',{}))
         tuning.proxy(source)
-        results=[]
+        results=[];failed=[]
         self.progress=dict(done=0,total=len(items),name='匹配曝光')
         for done,item in enumerate(items):
-            asset=self.asset(item['id'])
-            self.progress=dict(done=done,total=len(items),name=asset.path.name)
-            context,_=self.analysis(item['id'])
-            results.append(dict(id=item['id'],**tuning.match_exposure(source,source_params,context,parameters(item.get('params',{})))))
-        return dict(results=results)
+            try:
+                asset=self.asset(item['id'])
+                self.progress=dict(done=done,total=len(items),name=asset.path.name)
+                context,_=self.analysis(item['id'])
+                results.append(dict(id=item['id'],**tuning.match_exposure(source,source_params,context,parameters(item.get('params',{})))))
+            except Exception as exc:
+                if not allow_partial:raise
+                failed.append(dict(id=item['id'],error=str(exc)))
+        return dict(results=results,failed=failed) if allow_partial else dict(results=results)
 
     def batch_tone_check(self,source_id,target_ids):
         """统一色调应用到整组前的本地场景体检：区分同场景合适项与跨场景差异项。"""
         from smart import classify_batch_fit
         source,_=self.analysis(source_id)
-        targets=[]
+        targets=[];failed=[]
         self.progress=dict(done=0,total=len(target_ids),name='分析场景适配')
         for done,tid in enumerate(target_ids):
-            asset=self.asset(tid)
-            self.progress=dict(done=done,total=len(target_ids),name=asset.path.name)
-            ctx,_=self.analysis(tid)
-            targets.append((tid,ctx))
-        return dict(results=classify_batch_fit(source,targets))
+            try:
+                asset=self.asset(tid)
+                self.progress=dict(done=done,total=len(target_ids),name=asset.path.name)
+                ctx,_=self.analysis(tid)
+                targets.append((tid,ctx))
+            except Exception as exc:
+                failed.append(dict(id=tid,fit=False,reason='场景检查失败：'+str(exc)))
+        return dict(results=classify_batch_fit(source,targets)+failed)
 
     def export_raw_xmp(self,asset,item,index,batch,settings,lock,reserved):
         """原始 RAW 原样拷一份，旁边写同名 XMP。不重新渲染，所以很快，原文件也不动。"""
@@ -1018,7 +1025,7 @@ def serve(root, token, watch_stdin=True):
                     elif self.path=='/cull-analyze': result=engine.cull_analyze(data['id'])
                     elif self.path=='/cull-groups': result=engine.cull_groups(data['items'])
                     elif self.path=='/smart-crops': result=engine.smart_crops(data['items'],data['ratio'])
-                    elif self.path=='/match-exposure': result=engine.match_exposure(data['reference'],data['items'])
+                    elif self.path=='/match-exposure': result=engine.match_exposure(data['reference'],data['items'],data.get('allow_partial') is True)
                     elif self.path=='/batch-tone-check': result=engine.batch_tone_check(data['source_id'],data['target_ids'])
                     elif self.path=='/analyze': result=engine.analyze(data['id'])
                     elif self.path=='/sample-hsl': result=engine.sample_hsl(data['id'],data['params'],data['x'],data['y'],data.get('quality'))

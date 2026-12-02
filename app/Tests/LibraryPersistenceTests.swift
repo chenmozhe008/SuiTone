@@ -61,8 +61,9 @@ import Testing
         #expect(restored.photos[0].parameters.exposure == 0.5)
 
         second.openAlbum(restored)
-        await waitUntil { second.photos.count == 2 && second.photos.allSatisfy(\.ready) }
+        await waitUntil { second.photos.count == 2 && second.photos.allSatisfy { $0.ready && $0.previewPath != nil } }
         #expect(second.photos.count == 2)
+        #expect(second.photos.allSatisfy { $0.ready && $0.previewPath != nil })
         #expect(second.currentAlbumID == restored.id)
         let reopened = try #require(second.photos.first)
         #expect(reopened.parameters.exposure == 0.5)

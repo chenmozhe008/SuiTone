@@ -146,13 +146,73 @@ struct BatchToneMismatch: Identifiable {
     let reason: String
 }
 
+enum BatchToneScope: Equatable {
+    case album, selection, similar
+
+    var title: String {
+        switch self {
+        case .album: "整个图集"
+        case .selection: "所选照片"
+        case .similar: "相近场景"
+        }
+    }
+}
+
+enum BatchToneRequest: Equatable {
+    case useSample(BatchToneScope)
+    case chooseSample(BatchToneScope)
+    case ambiguousScope
+
+    static func explicitlySelected(_ message: String) -> Bool {
+        ["选中", "所选", "我选的", "我选了", "选定"].contains { message.contains($0) }
+    }
+
+    static func interpret(_ message: String) -> Self? {
+        let sample = ["这张", "样张", "这套", "当前", "刚才的", "同样的"].contains { message.contains($0) }
+        let tone = ["统一", "调色", "色调", "套用", "套到", "同步", "应用", "复制", "定调", "风格"].contains { message.contains($0) }
+        let similar = ["同组", "同场景", "相近场景", "类似场景"].contains { message.contains($0) }
+        guard tone || (sample && similar && message.contains("给")) else { return nil }
+        let scope: BatchToneScope
+        if explicitlySelected(message) {
+            guard sample else { return nil }
+            scope = .selection
+        } else if similar {
+            scope = .similar
+        } else if ["整组", "整场", "全场", "全图集", "整个图集", "全部照片", "所有照片",
+                   "其他照片", "其它照片", "到全部", "到所有", "全部应用", "统一全部"].contains(where: { message.contains($0) }) {
+            scope = .album
+        } else {
+            return nil
+        }
+        if ["不套用", "别套用", "不要套", "别同步", "不同步", "不应用", "不要应用",
+            "别动", "不要动", "不动", "除外", "除了", "排除", "删除", "导出", "发给", "转发"].contains(where: { message.contains($0) }) {
+            return .ambiguousScope
+        }
+        return sample ? .useSample(scope) : .chooseSample(scope)
+    }
+}
+
+struct BatchToneIssue: Identifiable {
+    let id: String
+    let name: String
+    let reason: String
+    var retrySnapshot: EditSnapshot?
+}
+
 struct BatchToneCard {
     var sourcePhotoID: String
     var sourceName: String
     var sourceParams: AdjustmentParameters
     var fitIDs: [String]
     var mismatchItems: [BatchToneMismatch]
-    var state = "proposed" // proposed / applying / done / dismissed
+    var state = "proposed" // chooseSample / proposed / applying / done / dismissed
+    var scope: BatchToneScope = .album
+    var albumID: String?
+    var sourceAssetID: String?
+    var targetStates: [String: EditSnapshot] = [:]
+    var issues: [BatchToneIssue] = []
+    var appliedIDs: Set<String> = []
+    var matchedIDs: Set<String> = []
     var appliedCount = 0
     var exposureMatchedCount = 0
 

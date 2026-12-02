@@ -162,8 +162,10 @@ struct AssistantPanel: View {
     }
 
     private var canSend: Bool {
-        !store.chatting && !store.controlsBlocked && !store.targets.isEmpty && store.assistantReady && store.visionEnabled
-            && !store.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let message = store.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !store.chatting && !store.controlsBlocked && !store.targets.isEmpty && !message.isEmpty
+            && ((store.assistantReady && store.visionEnabled)
+                || (store.photos.count > 1 && BatchToneRequest.interpret(message) != nil))
     }
 
     @ViewBuilder
@@ -685,8 +687,21 @@ private struct BatchToneCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if card.state == "done" {
-                Label(card.resultSummary, systemImage: "checkmark.circle.fill")
-                    .font(.callout.weight(.medium)).foregroundStyle(.green)
+                Label(card.resultSummary, systemImage: card.issues.isEmpty ? "checkmark.circle.fill" : "exclamationmark.circle")
+                    .font(.callout.weight(.medium)).foregroundStyle(card.issues.isEmpty ? .green : .yellow)
+                let retryCount = card.issues.filter { $0.retrySnapshot != nil }.count
+                if retryCount > 0 {
+                    Button("重试失败的 \(retryCount) 张") { store.executeBatchToneSync(messageID: messageID, retry: true) }
+                        .buttonStyle(.bordered).disabled(store.chatting || store.controlsBlocked)
+                }
+            } else if card.state == "chooseSample" {
+                FlowLayout(spacing: 8) {
+                    Button("先调一张样片") { store.chooseBatchToneSample(messageID: messageID, makeNew: true) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(store.chatting || store.controlsBlocked || !store.assistantReady || !store.visionEnabled)
+                    Button("沿用当前样张") { store.chooseBatchToneSample(messageID: messageID, makeNew: false) }
+                        .buttonStyle(.bordered).disabled(store.chatting || store.controlsBlocked)
+                }
             } else if card.state == "dismissed" {
                 Text("已取消批量统一。").font(.callout).foregroundStyle(.secondary)
             } else if card.state == "applying" {
@@ -697,7 +712,7 @@ private struct BatchToneCardView: View {
             } else {
                 if !card.mismatchItems.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("以下 \(card.mismatchItems.count) 张光线或场景差异较大（建议跳过）：")
+                        Text("建议保留原调色的 \(card.mismatchItems.count) 张")
                             .font(.caption.weight(.semibold)).foregroundStyle(.yellow)
                         ForEach(card.mismatchItems.prefix(4)) { item in
                             HStack(spacing: 8) {
@@ -711,7 +726,7 @@ private struct BatchToneCardView: View {
                             }
                         }
                         if card.mismatchItems.count > 4 {
-                            Text("另 \(card.mismatchItems.count - 4) 张差异较大").font(.caption2).foregroundStyle(.secondary)
+                            Text("还有 \(card.mismatchItems.count - 4) 张建议保留").font(.caption2).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -724,7 +739,7 @@ private struct BatchToneCardView: View {
                         .buttonStyle(.borderedProminent)
                         .disabled(store.chatting || store.controlsBlocked)
                     }
-                    if !card.mismatchItems.isEmpty {
+                    if !card.mismatchItems.isEmpty && card.scope != .similar {
                         Button("全部应用（\(total) 张）") {
                             store.executeBatchToneSync(messageID: messageID, includeMismatch: true)
                         }

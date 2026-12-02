@@ -332,6 +332,10 @@ def classify_batch_fit(source_analysis, target_analyses):
       - 同场景（亮暗差合理、室内外一致、无极端逆光差异）→ fit=True；
       - 跨场景（夜景 vs 白天、室内 vs 室外、强逆光/过暗差异过大）→ fit=False 并给中文原因。
     """
+    def portrait(shot):
+        person=shot['regions']['person']
+        return person['available'] and (person['area']>=.25 or (person['area']>=.14 and shot.get('faces')))
+
     src = describe(source_analysis)
     src_l = src['luma_median']
     src_indoor = getattr(source_analysis, 'indoor_share', 0.0) >= 0.6
@@ -351,6 +355,9 @@ def classify_batch_fit(source_analysis, target_analyses):
             reasons.append('整体明暗差距过大')
         if src_indoor != t_indoor and (src_sky != t_sky):
             reasons.append('室内与室外场景不同')
+        if ((portrait(src) and st['regions']['person']['area']<.04)
+                or (portrait(st) and src['regions']['person']['area']<.04)):
+            reasons.append('近景人像与无人物场景不同')
         if st.get('faces') and st['faces'].get('backlit') and not (src.get('faces') and src['faces'].get('backlit')):
             reasons.append('人脸强逆光，建议单独补光')
         results.append(dict(id=item_id, fit=len(reasons) == 0, reason='；'.join(reasons)))
