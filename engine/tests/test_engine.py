@@ -711,6 +711,26 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(node.attrib[crs+'CropRight'],'0.600000')
             self.assertEqual(node.attrib[crs+'RawFileName'],'DSC1.ARW')
             self.assertIn(crs+'ColorGradeGlobalHue',node.attrib)
+            self.assertNotIn(crs+'Sharpness',node.attrib)
+            self.assertEqual(list(node),[])
+
+    def test_xmp_writes_all_curve_channels_and_sharpening_in_camera_raw_units(self):
+        import xml.etree.ElementTree as tree
+        from xmp import sidecar
+        p=parameters(dict(curves=dict(luma=[[0,.1],[.5,.7],[1,.9]],red=[[0,0],[.4,.48],[1,1]]),
+                          sharpen_amount=1.2,sharpen_radius=1.6,sharpen_detail=.7,sharpen_mask=.52))
+        ns=dict(crs='http://ns.adobe.com/camera-raw-settings/1.0/',rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#')
+        node=tree.fromstring(sidecar(p,'A&B.CR2'))[0][0]
+        crs='{'+ns['crs']+'}'
+        self.assertEqual(node.attrib[crs+'RawFileName'],'A&B.CR2')
+        self.assertEqual(node.attrib[crs+'ToneCurveName2012'],'Custom')
+        self.assertEqual([node.attrib[crs+key] for key in ('Sharpness','SharpenRadius','SharpenDetail','SharpenEdgeMasking')],
+                         ['120','1.6','70','52'])
+        for channel,points in {
+            '':['0, 26','128, 178','255, 230'],'Red':['0, 0','102, 122','255, 255'],
+            'Green':['0, 0','255, 255'],'Blue':['0, 0','255, 255']
+        }.items():
+            self.assertEqual([item.text for item in node.findall('crs:ToneCurvePV2012'+channel+'/rdf:Seq/rdf:li',ns)],points)
 
     def test_raw_xmp_refuses_non_raw_and_edits_it_cannot_carry(self):
         with TemporaryDirectory() as folder:
@@ -718,6 +738,56 @@ class EngineTests(unittest.TestCase):
             with self.assertRaises(ValueError):engine.export([dict(id=asset.id,params=self.neutral_params())],destination,dict(format='raw_xmp'))
             raw_file=root/'DSC1.ARW';raw_file.write_bytes(b'x');engine.asset=lambda key:SimpleNamespace(path=raw_file,operations=[dict(box=[0,0,1,1])])
             with self.assertRaises(ValueError):engine.export([dict(id=asset.id,params=self.neutral_params())],destination,dict(format='raw_xmp'))
+
+    def test_raw_exports_reserve_the_sidecar_name_across_extensions(self):
+        with TemporaryDirectory() as folder:
+            root=Path(folder);engine,_,destination=self.export_fixture(root)
+            first=root/'DSC.ARW';second=root/'DSC.DNG'
+            first.write_bytes(b'first');second.write_bytes(b'second')
+            engine.asset=lambda key:SimpleNamespace(path={'a':first,'b':second}[key],operations=[])
+            existing=destination/'DSC.xmp';existing.write_text('已有调整')
+            options=dict(format='raw_xmp',subfolder='')
+            items=[dict(id='a'),dict(id='b')]
+            skipped=engine.export(items,destination,dict(options,on_conflict='skip'))
+            self.assertEqual(skipped['skipped'],2)
+            self.assertEqual(list(destination.iterdir()),[existing])
+            result=engine.export(items,destination,options)
+            raw_paths=[Path(path) for path in result['files']]
+            self.assertEqual([path.name for path in raw_paths],['DSC-2.ARW','DSC-3.DNG'])
+            self.assertEqual([path.read_bytes() for path in raw_paths],[b'first',b'second'])
+            for path in raw_paths:
+                self.assertIn(path.name,path.with_suffix('.xmp').read_text())
+            self.assertEqual(existing.read_text(),'已有调整')
+
+    def test_raw_pair_failure_cleans_own_sidecar_and_preserves_a_concurrent_file(self):
+        import os
+        from export_output import write_raw_pair
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            original=root/'source.CR2';original.write_bytes(b'original')
+            raw=root/'encoded.CR2';sidecar=raw.with_suffix('.xmp')
+            link=os.link
+            def competing_writer(staged,target):
+                if target==raw:target.write_bytes(b'other process')
+                return link(staged,target)
+            with patch('export_output.os.link',side_effect=competing_writer):
+                with self.assertRaises(FileExistsError):write_raw_pair(original,raw,sidecar,'settings')
+            self.assertEqual(raw.read_bytes(),b'other process')
+            self.assertEqual(original.read_bytes(),b'original')
+            self.assertFalse(sidecar.exists())
+            self.assertEqual(set(root.iterdir()),{original,raw})
+
+    def test_raw_pair_falls_back_to_exclusive_write_without_hard_links(self):
+        import errno
+        from export_output import write_raw_pair
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            original=root/'source.CR2';original.write_bytes(b'raw bytes')
+            raw=root/'copy.CR2';sidecar=raw.with_suffix('.xmp')
+            with patch('export_output.os.link',side_effect=OSError(errno.ENOTSUP,'unsupported')):
+                write_raw_pair(original,raw,sidecar,'调色')
+            self.assertEqual(raw.read_bytes(),original.read_bytes())
+            self.assertEqual(sidecar.read_text(),'调色')
 
     def test_export_for_upload_keeps_the_exact_file_name_at_the_first_level(self):
         with TemporaryDirectory() as folder:
@@ -830,6 +900,18 @@ class EngineTests(unittest.TestCase):
             with patch('service.replay_operations',side_effect=flaky),patch('service.EXPORT_MAX_WORKERS',1):
                 result=engine.export([dict(id=asset.id,params=self.neutral_params())]*2,destination,dict(format='jpeg'))
             self.assertEqual((len(result['files']),len(result['failed'])),(1,1))
+
+    def test_export_continues_when_the_first_original_has_been_moved(self):
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            engine,first,destination=self.export_fixture(root)
+            source=root/'second.jpg';Image.new('RGB',(64,48),(130,120,110)).save(source)
+            second=engine.import_one(source)
+            first.path.rename(first.path.with_name('moved.jpg'))
+            result=engine.export([dict(id=first.id),dict(id=second.id)],destination,dict(format='png',subfolder=''))
+            self.assertEqual([Path(file).name for file in result['files']],['second.png'])
+            self.assertEqual([failure['name'] for failure in result['failed']],[first.path.name])
+            self.assertEqual((engine.progress['done'],engine.progress['total']),(2,2))
 
     def test_denoise_keeps_float_precision_until_final_quantization(self):
         from enhance import prepare_quality

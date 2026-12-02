@@ -8,10 +8,13 @@ from xml.sax.saxutils import quoteattr
 TEMPLATE = '''<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="SuiTone">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   <rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
-{attributes}/>
+{attributes}>{curves}
+  </rdf:Description>
  </rdf:RDF>
 </x:xmpmeta>
 '''
+CURVE_FIELDS = dict(luma='ToneCurvePV2012',red='ToneCurvePV2012Red',
+                    green='ToneCurvePV2012Green',blue='ToneCurvePV2012Blue')
 
 
 def _clamp(value, low=-100, high=100):
@@ -42,6 +45,13 @@ def settings(params, file_name=None):
         'crs:Texture': _clamp(float(p.get('texture', 0)) * 100),
         'crs:Dehaze': _clamp(float(p.get('dehaze_amt', 0)) * 100),
     }
+    if p.get('sharpen_amount'):
+        values['crs:Sharpness'] = _clamp(p['sharpen_amount'] * strength * 100, 0, 150)
+        values['crs:SharpenRadius'] = f"{p.get('sharpen_radius',1):.1f}"
+        values['crs:SharpenDetail'] = _clamp(p.get('sharpen_detail',.25) * 100, 0, 100)
+        values['crs:SharpenEdgeMasking'] = _clamp(p.get('sharpen_mask',0) * 100, 0, 100)
+    if strength and any(x != y for points in p.get('curves',{}).values() for x,y in points):
+        values['crs:ToneCurveName2012'] = 'Custom'
     # RAW 的绝对色温取决于相机，这里没法算，冷暖用颜色分级的全局色调表达：色温在黄蓝轴，色调在品红绿轴。
     warm, magenta = float(p.get('temperature', 0)), float(p.get('tint', 0))
     amount = hypot(warm, magenta)
@@ -65,5 +75,20 @@ def settings(params, file_name=None):
 
 
 def sidecar(params, file_name=None):
-    lines = '\n'.join(f'   {key}={quoteattr(str(value))}' for key, value in settings(params, file_name).items())
-    return TEMPLATE.format(attributes=lines)
+    values=settings(params,file_name)
+    attributes='\n'.join(f'   {key}={quoteattr(str(value))}' for key,value in values.items())
+    curves=''
+    if values.get('crs:ToneCurveName2012')=='Custom':
+        strength=params.get('effect_strength',1.)
+        for channel,field in CURVE_FIELDS.items():
+            points=params.get('curves',{}).get(channel,((0,0),(1,1)))
+            # XMP 点从 0 到 255。小于一个 XMP 输入级的点合并，保留两端。
+            knots={}
+            for x,y in points[1:-1]:
+                lower=round(x*255)
+                if 0<lower<255:knots[lower]=round((x+(y-x)*strength)*255)
+            knots[0]=round(points[0][1]*strength*255)
+            knots[255]=round((1+(points[-1][1]-1)*strength)*255)
+            sequence=''.join(f'\n     <rdf:li>{x}, {y}</rdf:li>' for x,y in sorted(knots.items()))
+            curves+=f'\n   <crs:{field}><rdf:Seq>{sequence}\n   </rdf:Seq></crs:{field}>'
+    return TEMPLATE.format(attributes=attributes,curves=curves)
