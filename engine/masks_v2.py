@@ -6,7 +6,9 @@
 """
 from collections import OrderedDict
 from hashlib import sha256
+import json
 from pathlib import Path
+from platform import machine
 from threading import RLock
 import subprocess
 import sys
@@ -41,6 +43,8 @@ def _ensure_vision_binary():
     global _compile_attempted
     if sys.platform != 'darwin':
         return None
+    if not _SWIFT_SRC.is_file():
+        return _BIN_PATH if _BIN_PATH.is_file() else None
     if _BIN_PATH.exists() and _BIN_PATH.stat().st_mtime >= _SWIFT_SRC.stat().st_mtime:
         return _BIN_PATH
     with _lock:
@@ -53,7 +57,7 @@ def _ensure_vision_binary():
             _BIN_PATH.parent.mkdir(parents=True, exist_ok=True)
             tmp_bin = _BIN_PATH.with_suffix('.tmp')
             res = subprocess.run(
-                ['swiftc', '-O', str(_SWIFT_SRC), '-o', str(tmp_bin)],
+                ['swiftc', '-O', '-target', f'{machine()}-apple-macos14.0', str(_SWIFT_SRC), '-o', str(tmp_bin)],
                 capture_output=True, timeout=60,
             )
             if res.returncode == 0 and tmp_bin.exists():
@@ -64,11 +68,11 @@ def _ensure_vision_binary():
     return None
 
 
-def vision_masks(image):
-    """返回 (person_mask, subject_mask)，均在 [0,1] float32、与 image 同尺寸；不可用时对应项为 None。"""
+def vision_masks_and_faces(image):
+    """返回与原图同尺寸的人像、主体遮罩，以及左上角为原点的归一化人脸候选框。"""
     binary = _ensure_vision_binary()
     if binary is None:
-        return None, None
+        return None, None, None
     rgb = image.convert('RGB')
     digest = sha256(rgb.tobytes()).hexdigest()
     key = (rgb.size, digest)
@@ -76,18 +80,19 @@ def vision_masks(image):
         if key in _vision_cache:
             _vision_cache.move_to_end(key)
             return _vision_cache[key]
-    person_m, subject_m = None, None
+    person_m, subject_m, face_boxes = None, None, None
     try:
         with tempfile.TemporaryDirectory(prefix='vision-mask-') as folder:
             root = Path(folder)
             src_path = root / 'in.jpg'
             p_path = root / 'person.png'
             s_path = root / 'subject.png'
+            faces_path = root / 'faces.json'
             # Vision 推理在长边 1024 上精度和速度最佳，再双三次缩放回原尺寸。
             work = rgb.copy()
             work.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
             work.save(src_path, format='JPEG', quality=92)
-            res = subprocess.run([str(binary), str(src_path), str(p_path), str(s_path)],
+            res = subprocess.run([str(binary), str(src_path), str(p_path), str(s_path), str(faces_path)],
                                  capture_output=True, timeout=15)
             if res.returncode == 0:
                 if p_path.exists():
@@ -96,9 +101,11 @@ def vision_masks(image):
                 if s_path.exists():
                     with Image.open(s_path) as sm:
                         subject_m = np.asarray(sm.convert('L').resize(rgb.size, Image.Resampling.BICUBIC), np.float32) / 255.0
-    except (OSError, subprocess.SubprocessError):
-        return None, None
-    result = (person_m, subject_m)
+                if faces_path.exists():
+                    face_boxes = json.loads(faces_path.read_text())
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    result = (person_m, subject_m, face_boxes)
     with _lock:
         _vision_cache[key] = result
         while len(_vision_cache) > 12:
@@ -124,7 +131,47 @@ def _get_face_detector():
     return _face_detector
 
 
-def face_skin_and_stats(image, lab):
+def _refine_face_landmarks(image, detect, face_boxes):
+    width, height = image.size
+    landmarks = list(detect(image))
+    # Vision 提供候选位置，只有 MediaPipe 在放大后的局部确认了脸才补进蒙版。
+    if face_boxes and not landmarks:
+        # 活动照片常把主体放在中上部。全幅失败时补一次较大的取景，
+        # 防止后排的小脸被 Vision 找到，正中偏侧脸的主角却被漏掉。
+        crop = (width // 4, 0, width * 3 // 4, height * 2 // 3)
+        view = image.crop(crop)
+        for points in detect(view):
+            center_x, center_y = points[1]
+            if 0 < center_x < view.width and 0 < center_y < view.height:
+                landmarks.append(points + [crop[0], crop[1]])
+
+    candidates = sorted(face_boxes or (), key=lambda box: (box[2] - box[0]) * (box[3] - box[1]), reverse=True)
+    for box in candidates[:12]:
+        if len(landmarks) >= 12:
+            break
+        left, top, right, bottom = np.clip(box, 0, 1) * [width, height, width, height]
+        face_width, face_height = right - left, bottom - top
+        if min(face_width, face_height) < 8:
+            continue
+        x, y = (left + right) / 2, (top + bottom) / 2
+        # 全图已经检到时跳过，避免同一张脸出现重影或重复统计。
+        if any(abs(points[1, 0] - x) < face_width * .45 and abs(points[1, 1] - y) < face_height * .45
+               for points in landmarks):
+            continue
+        radius = max(face_width, face_height) * .95
+        x0, y0 = max(0, int(x - radius)), max(0, int(y - radius))
+        x1, y1 = min(width, int(x + radius + 1)), min(height, int(y + radius + 1))
+        for points in detect(image.crop((x0, y0, x1, y1))):
+            points = points + [x0, y0]
+            if (abs(points[1, 0] - x) < face_width * .45 and abs(points[1, 1] - y) < face_height * .45
+                    and np.ptp(points[_FACE_OVAL, 0]) <= face_width * 1.2
+                    and np.ptp(points[_FACE_OVAL, 1]) <= face_height * 1.35):
+                landmarks.append(points)
+                break
+    return landmarks
+
+
+def face_skin_and_stats(image, lab, face_boxes=()):
     """用 MediaPipe 478 点提取精准人脸皮肤遮罩（挖空眼/眉/唇），同时统计各张脸亮度。
     返回 (face_skin_mask_or_None, faces_list)。
     """
@@ -136,14 +183,16 @@ def face_skin_and_stats(image, lab):
             return None, []
         try:
             import mediapipe as mp
-            work = image.convert('RGB')
-            arr = np.asarray(work, np.uint8)
-            mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=arr)
-            detected = detector.detect(mp_img)
+            def detect(view):
+                rgb = np.asarray(view, np.uint8)
+                result = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
+                return [np.array([(point.x * view.width, point.y * view.height) for point in points])
+                        for points in (result.face_landmarks or []) if len(points) >= 468]
+
+            landmarks_list = _refine_face_landmarks(image.convert('RGB'), detect, face_boxes)
         except Exception:
             _face_detector = None
             return None, []
-    landmarks_list = getattr(detected, 'face_landmarks', None) or []
     if not landmarks_list:
         return None, []
 
@@ -151,22 +200,20 @@ def face_skin_and_stats(image, lab):
     faces = []
     bg_luma = float(np.median(lab[..., 0]))
     for lm in landmarks_list:
-        if len(lm) < 468:
-            continue
-        pts = lambda idxs: np.array([[int(round(lm[i].x * W)), int(round(lm[i].y * H))] for i in idxs], np.int32)
-        oval = pts(_FACE_OVAL)
+        pixels = np.rint(lm).astype(np.int32)
+        oval = pixels[_FACE_OVAL]
         single = np.zeros((H, W), np.uint8)
         cv2.fillPoly(single, [oval], 255)
         # 挖空眼睛、眉毛和嘴唇，确保磨皮/提亮/去黄不糊五官
         for hole in (_LEFT_EYE, _RIGHT_EYE, _LEFT_BROW, _RIGHT_BROW, _LIPS_OUTER):
-            cv2.fillPoly(single, [pts(hole)], 0)
+            cv2.fillPoly(single, [pixels[hole]], 0)
         # 轻微羽化边界
         k = max(3, (min(W, H) // 160) | 1)
         soft = cv2.GaussianBlur(single.astype(np.float32) / 255.0, (k, k), 0)
         mask = np.maximum(mask, soft)
 
-        xs = oval[:, 0] / max(W, 1)
-        ys = oval[:, 1] / max(H, 1)
+        xs = np.clip(oval[:, 0] / W, 0, 1)
+        ys = np.clip(oval[:, 1] / H, 0, 1)
         inside = single > 127
         if inside.any():
             f_l = float(np.median(lab[..., 0][inside]))

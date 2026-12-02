@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import Vision
 
 /// 输出 macOS Vision 精确人像遮罩与前景主体遮罩（8 位灰度 PNG，同输入尺寸）。
-/// 用法：vision_mask <input> <person_out.png> <subject_out.png>
+/// 用法：vision_mask <input> <person_out.png> <subject_out.png> [face_boxes.json]
 
 func writeGray(_ buffer: CVPixelBuffer, to url: URL) throws {
     CVPixelBufferLockBaseAddress(buffer, .readOnly)
@@ -71,5 +71,18 @@ if let pObs = personReq.results?.first {
 if let fObs = fgReq.results?.first, !fObs.allInstances.isEmpty {
     if let scaled = try? fObs.generateScaledMaskForImage(forInstances: fObs.allInstances, from: handler) {
         try? writeGray(scaled, to: subjectURL)
+    }
+}
+
+if args.count > 4 {
+    let request = VNDetectFaceRectanglesRequest()
+    if (try? handler.perform([request])) != nil {
+        let boxes = (request.results ?? []).map { observation in
+            let box = observation.boundingBox
+            return [Double(box.minX), Double(1 - box.maxY), Double(box.maxX), Double(1 - box.minY)]
+        }
+        if let encoded = try? JSONEncoder().encode(boxes) {
+            try? encoded.write(to: URL(fileURLWithPath: args[4]))
+        }
     }
 }
