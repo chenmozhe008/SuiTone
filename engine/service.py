@@ -747,18 +747,24 @@ class Engine:
         state=dict(done=0);lock=RLock();reserved=set()
         def one(job):
             index,(item,quality)=job
-            asset=self.asset(item['id'])
-            with lock:self.progress=dict(done=state['done'],total=len(items),name=asset.path.name)
+            known=self.assets.get(item['id'])
+            name=known.path.name if known else f'照片 {index+1}'
             try:
+                asset=self.asset(item['id'])
+                name=asset.path.name
+                with lock:self.progress=dict(done=state['done'],total=len(items),name=name)
                 return self.export_one(asset,item,quality,index,batch,output_format,settings,options,lock,reserved)
             except (OSError,ValueError,MemoryError) as error:
-                return dict(name=asset.path.name,error=str(error))
+                return dict(name=name,error=str(error))
             finally:
                 with lock:
                     state['done']+=1
-                    self.progress=dict(done=state['done'],total=len(items),name=asset.path.name)
+                    self.progress=dict(done=state['done'],total=len(items),name=name)
         jobs=list(enumerate(zip(items,qualities)))
-        workers=export_workers(self.asset(items[0]["id"]),len(items)) if output_format!="raw_xmp" else 1
+        workers=1
+        if output_format!='raw_xmp':
+            try:workers=export_workers(self.asset(items[0]['id']),len(items))
+            except (OSError,ValueError):pass  # 首张无法读取时仍逐张导出。
         if workers>1:
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(workers) as pool:outcomes=list(pool.map(one,jobs))
@@ -805,19 +811,25 @@ class Engine:
 
     def export_raw_xmp(self,asset,item,index,batch,settings,lock,reserved):
         """原始 RAW 原样拷一份，旁边写同名 XMP。不重新渲染，所以很快，原文件也不动。"""
-        import export_output,shutil,xmp
+        import export_output,xmp
         from image_io import RAW_EXTENSIONS
         if asset.path.suffix.lower() not in RAW_EXTENSIONS:raise ValueError('不是 RAW 文件，不能用 RAW 加 XMP 导出')
         if asset.operations:raise ValueError('这张有移除杂物或 AI 改图，XMP 带不走，请用 PSD 导出')
         stem=export_output.stem(settings,asset.path.stem,index);suffix=asset.path.suffix
-        if settings['on_conflict']=='skip' and (batch/(stem+suffix)).exists():return None
         with lock:
             path=batch/(stem+suffix);n=2
-            while path.exists() or path in reserved or path.with_suffix('.xmp').exists():path=batch/(stem+'-'+str(n)+suffix);n+=1
-            reserved.add(path)
-        shutil.copy2(asset.path,path)
-        with path.with_suffix('.xmp').open('x',encoding='utf-8') as handle:
-            handle.write(xmp.sidecar(parameters(item.get('params',{})),path.name))
+            sidecar=path.with_suffix('.xmp')
+            while any(os.path.lexists(candidate) or candidate in reserved for candidate in (path,sidecar)):
+                if settings['on_conflict']=='skip':return None
+                path=batch/(stem+'-'+str(n)+suffix);n+=1
+                sidecar=path.with_suffix('.xmp')
+            reserved.update((path,sidecar))
+        text=xmp.sidecar(parameters(item.get('params',{})),path.name)
+        try:
+            export_output.write_raw_pair(asset.path,path,sidecar,text)
+        except FileExistsError:
+            if settings['on_conflict']=='skip':return None
+            raise
         return str(path)
 
     def cull_analyze(self,key):

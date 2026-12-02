@@ -1,7 +1,11 @@
 """导出输出：文件命名、长边缩放、输出锐化、水印。颜色在这之前已经定稿，这里只管出片。"""
+import errno
 from io import BytesIO
+import os
 import re
 from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -70,6 +74,38 @@ def parse(options):
 def stem(settings, source_stem, index):
     rename = settings['rename']
     return f"{rename['text']}-{rename['start'] + index:04d}" if rename else source_stem
+
+
+def write_raw_pair(source, raw_path, xmp_path, text):
+    """先在目标卷上准备好原片和调整，再以不覆盖旧文件的方式交付。"""
+    with TemporaryDirectory(prefix='.suitone-xmp-', dir=raw_path.parent) as directory:
+        staged_raw=Path(directory)/raw_path.name
+        staged_xmp=Path(directory)/xmp_path.name
+        shutil.copy2(source,staged_raw)
+        staged_xmp.write_text(text,encoding='utf-8')
+        created=[]
+        try:
+            # 原片最后出现。监听文件夹的工具看到原片时，旁车已经完整。
+            for staged,target in ((staged_xmp,xmp_path),(staged_raw,raw_path)):
+                try:
+                    identity=staged.stat()
+                    os.link(staged,target)
+                    created.append((target,identity))
+                except OSError as error:
+                    if error.errno not in (errno.ENOTSUP,errno.EOPNOTSUPP,errno.EPERM,errno.ENOSYS,errno.EXDEV,errno.EMLINK):
+                        raise
+                    # exFAT 等不支持硬链接的卷仍以独占方式创建，避免并发覆盖。
+                    with staged.open('rb') as src,target.open('xb') as output:
+                        created.append((target,os.fstat(output.fileno())))
+                        shutil.copyfileobj(src,output)
+                    shutil.copystat(staged,target)
+        except BaseException:
+            for target,identity in reversed(created):
+                try:
+                    if os.path.samestat(target.lstat(),identity):target.unlink()
+                except OSError:
+                    pass
+            raise
 
 
 def resize(image, long_edge):

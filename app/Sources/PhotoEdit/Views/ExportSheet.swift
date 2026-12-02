@@ -170,8 +170,8 @@ struct ExportSheet: View {
                 row("图层") { Text("原图、移除杂物、AI 改图、调色结果各一层").foregroundStyle(.secondary) }
             }
             if store.exportOptions.format == "raw_xmp" {
-                row("说明") { Text("拷贝原始 RAW，调整写进同名 XMP，Lightroom 打开可继续调").foregroundStyle(.secondary) }
-                row("") { Text("效果是近似的；分区调整不带过去，有移除杂物或 AI 改图的照片请用 PSD").foregroundStyle(.secondary) }
+                row("说明") { Text("拷贝原始 RAW，同名 XMP 保存部分全局调色、曲线与锐化").foregroundStyle(.secondary) }
+                row("") { Text("跨软件的调色为近似对应。局部调整、修补和 AI 改图的效果可用 PSD 保存").foregroundStyle(.secondary) }
             }
             if isJPEG {
                 row("品质") {
