@@ -106,6 +106,7 @@ extension WorkspaceStore {
         // 换了底图（移除杂物、AI 生成版本）才需要重认区域；只是调色不用，参数不影响识别。
         let rebased = currentID == prepared.id && photos[i].assetID != prepared.assetID
         if rebased {
+            stopSharpDetail()
             clearAnalysis("换了底图"); overlay = ""; styleTiles = [:]; selectionBox = nil; repairMaskOverlay = nil
         }
         photos[i].assetID = prepared.assetID; photos[i].parameters = prepared.parameters

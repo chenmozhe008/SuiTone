@@ -59,6 +59,8 @@ struct ContentView: View {
         }
         // ←/→ 换照片、⌫ 删掉最后一笔选区：只在光标不在输入框时接管。
         .background(WorkspaceKeyCatcher(store: store))
+        .onChange(of: store.sharpDetailInput) { _, _ in store.refreshSharpDetail() }
+        .onChange(of: store.grid) { _, grid in if grid { store.stopSharpDetail() } }
         .alert("操作未完成", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("好") { store.error = nil }
         } message: { Text(store.error ?? "") }

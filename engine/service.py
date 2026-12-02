@@ -703,20 +703,35 @@ class Engine:
         self.analyses.pop(key,None)
         return dict(id=new_key,width=baked.width,height=baked.height,operation=operation)
 
-    def render_full_png(self,key,raw,quality=None):
+    def render_full_png(self,key,raw,quality=None,detail=None):
         """按原尺寸渲染调色、修复和画质后的成品，存成会话内临时 PNG（抠图等后续处理用，不是导出）。"""
-        asset=self.asset(key);p=parameters(raw);q=quality_settings(quality)
+        from render import render_full
+        import geometry
+        p=parameters(raw);q=quality_settings(quality)
+        with self.lock:
+            asset=self.asset(key)
+            preview=copy(self.quality_analysis(asset.id,q)[0])
         image,pixels=replay_operations(asset)
-        preview,_=self.quality_analysis(asset.id,q)
         if q['denoise'] or q['scale']!=1:
             from enhance import prepare_quality
             image,pixels=prepare_quality(image,pixels,**q)
-        from render import render_full
-        result=render_full(image,p,preview,pixels=pixels)
-        import geometry as geometry_module
-        result=geometry_module.apply(result,p)
-        path=self.folder/(uuid4().hex+'-full.png');save_new(result,path)
+        if detail is not None and geometry.is_neutral(p):
+            result=render_full(image,p,preview,pixels=pixels,box=self.detail_box(image.size,detail))
+        else:
+            result=geometry.apply(render_full(image,p,preview,pixels=pixels),p)
+            if detail is not None: result=result.crop(self.detail_box(result.size,detail))
+        suffix='-detail.png' if detail is not None else '-full.png'
+        path=self.folder/(uuid4().hex+suffix);save_new(result,path)
         return dict(path=str(path),width=result.width,height=result.height)
+
+    @staticmethod
+    def detail_box(size,detail):
+        width,height=size
+        x,y,target_width,target_height=detail
+        w,h=min(width,target_width),min(height,target_height)
+        left=min(max(0,round(x*width-w/2)),width-w)
+        top=min(max(0,round(y*height-h/2)),height-h)
+        return left,top,left+w,top+h
 
     def export(self, items, destination, options):
         if not items: raise ValueError('没有可导出的照片')
@@ -980,6 +995,14 @@ def serve(root, token, watch_stdin=True):
                 data=json.loads(self.rfile.read(length))
                 if self.path=='/image-edit-start':return self.response(200,engine.image_edit.start(data))
                 if self.path=='/image-edit-cancel':return self.response(200,engine.image_edit.cancel(data['id']))
+                if self.path=='/sharp-detail':
+                    point=(data['x'],data['y'])
+                    if not all(_coordinate(value) for value in point):raise ValueError('细节预览位置无效')
+                    size=(data['width'],data['height'])
+                    if not all(type(v) is int and 1<=v<=limit for v,limit in zip(size,(1280,896))):
+                        raise ValueError('细节预览尺寸无效')
+                    result=engine.render_full_png(data['id'],data.get('params',{}),data.get('quality'),detail=point+size)
+                    return self.response(200,result)
                 if self.path=='/assistant-vision-check':
                     from api_providers import vision_check
                     return self.response(200,vision_check(data))

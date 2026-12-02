@@ -15,7 +15,7 @@ def rows(field, width, height, top, bottom):
                           flags=cv2.INTER_LINEAR|cv2.WARP_INVERSE_MAP,borderMode=cv2.BORDER_REPLICATE)
 
 
-def render_full(image,params,preview,pixels=None,band=384):
+def render_full(image,params,preview,pixels=None,band=384,box=None):
     # 裁切旋转由调用方在最后套用，这里只算颜色。
     params=color_params(dict(params))
     if params.get('auto_dehaze'):
@@ -25,15 +25,19 @@ def render_full(image,params,preview,pixels=None,band=384):
     preview.local_masks={}
     grade_array(preview.image,analysis=preview,**params)
     width,height=image.size
-    output=Image.new('RGB',image.size)
+    left,first_y,right,last_y=box or (0,0,width,height)
+    output=Image.new('RGB',(right-left,last_y-first_y))
     rng=np.random.default_rng(0)
+    first_band=first_y//band*band
+    # 保留导出使用的条带、边缘和抖动序列，局部像素才能逐个对齐。
+    rng.bit_generator.advance(first_band*width*3)
     margin=max(16,width//250*2+4)
     if params.get('sharpen_amount'):
         margin=max(margin,int(np.ceil(4*sharpen_sigma(params.get('sharpen_radius',1),max(width,height))))+2)
     active_water=bool(preview.water.mean()>.01)
     active_sky=bool(preview.sky.mean()>.01)
     enabled=params.get('enabled',{})
-    for core_top in range(0,height,band):
+    for core_top in range(first_band,last_y,band):
         core_bottom=min(height,core_top+band)
         top,bottom=max(0,core_top-margin),min(height,core_bottom+margin)
         tile=image.crop((0,top,width,bottom))
@@ -62,5 +66,8 @@ def render_full(image,params,preview,pixels=None,band=384):
         if params.get('texture'):context.glow_field=rows(preview.glow_field,width,height,top,bottom)
         rgb_out=grade_array(tile,analysis=context,**params)
         rendered=quantize(rgb_out[core_top-top:core_bottom-top],rng=rng)
-        output.paste(rendered,(0,core_top))
+        visible_top,visible_bottom=max(first_y,core_top),min(last_y,core_bottom)
+        if box is not None:
+            rendered=rendered.crop((left,visible_top-core_top,right,visible_bottom-core_top))
+        output.paste(rendered,(0,visible_top-first_y))
     return output

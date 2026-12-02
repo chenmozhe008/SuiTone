@@ -3,6 +3,7 @@ import SwiftUI
 
 struct PhotoCanvas: View {
     @Bindable var store: WorkspaceStore
+    @Environment(\.displayScale) private var displayScale
     @State private var drawing = false
     @State private var draggingMix = false
     @State private var drawingChatSelection = false
@@ -26,7 +27,9 @@ struct PhotoCanvas: View {
     @State private var textMouseDownCaptured = false
     var body: some View {
         GeometryReader {geometry in
-            if let photo=store.current {
+            if let photo = store.current, let point = store.sharpDetailPoint {
+                SharpDetailView(store: store, navigatorPath: displayPath(photo), ratio: displayRatio(photo), point: point)
+            } else if let photo=store.current {
                 let ratio=displayRatio(photo)
                 let w=max(1,min(geometry.size.width-48,(geometry.size.height-48)*ratio))
                 let h=w/ratio
@@ -342,6 +345,9 @@ struct PhotoCanvas: View {
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
+        .onGeometryChange(for: SharpDetailSize.self) { geometry in
+            SharpDetailSize(canvas: geometry.size, scale: displayScale)
+        } action: { store.sharpDetailSize = $0 }
         .onChange(of: store.targetedMixChannel) { _, _ in draggingMix = false }
         .onChange(of: store.cropEditing) { _, _ in cropViewOffset = .zero }
         .onChange(of: store.activeAnnotationIndex) { _, index in

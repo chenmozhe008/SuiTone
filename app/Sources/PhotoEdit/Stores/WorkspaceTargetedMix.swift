@@ -41,6 +41,7 @@ extension WorkspaceStore {
     func startTargetedMix(_ channel: HSLMixChannel) {
         stopTargetedMix()
         guard current?.isMissing == false, !controlsBlocked, !grid else { return }
+        stopSharpDetail()
         selectLocalRegion(nil)
         showOriginal = false
         splitCompare = false
