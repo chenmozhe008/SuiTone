@@ -71,6 +71,7 @@ final class WorkspaceStore {
         if targets.count != 1 { selectPhoto(photo.id, modifiers: []) }
         selectLocalRegion(nil)
         portraitEditingPhotoID = photo.id
+        if analysis == nil { loadAnalysis() }
         inspectorTab = "adjust"
         grid = false
     }

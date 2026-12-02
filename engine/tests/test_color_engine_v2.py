@@ -147,6 +147,25 @@ class ColorEngineV2Tests(unittest.TestCase):
         followup, _ = apply_operations(p, [dict(parameter='temperature', mode='add', value=.2)], an)
         self.assertEqual(followup['face_light'], .25)
 
+    def test_small_face_crop_maps_back_once_and_rejects_other_faces(self):
+        from masks_v2 import _refine_face_landmarks
+        image = Image.new('RGB', (400, 300))
+        calls = []
+        def points(x, y):
+            return np.tile([x, y], (478, 1))
+
+        def detect(view):
+            calls.append(view.size)
+            if len(calls) <= 2:
+                return []
+            return [points(0, 0), points(view.width // 2, view.height // 2)]
+
+        box = (.1, .1, .2, .2)
+        found = _refine_face_landmarks(image, detect, [box, box])
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(found), 1)
+        np.testing.assert_allclose(found[0][1], [60, 45], atol=1)
+
     def test_apply_operations_supports_hsl_and_new_parameters(self):
         img = _color_blocks()
         an = _StubAnalysis(img)

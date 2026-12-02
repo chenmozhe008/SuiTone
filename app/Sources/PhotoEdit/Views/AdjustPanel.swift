@@ -63,7 +63,8 @@ struct AdjustPanel: View {
     }
 
     private var portraitSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let noFace = store.analysis?.regions["face-light"]?.available == false
+        return VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text("人脸补光").font(.headline)
                 Spacer()
@@ -80,12 +81,14 @@ struct AdjustPanel: View {
                 store.beginEditing("人脸补光")
                 store.update { $0.faceLight = value; $0.enabled["portrait"] = true }
             }), range: -1...1, reset: 0, display: { String(format: "%+.0f%%", $0 * 100) }, onEnd: store.finishEditing)
+            .disabled(noFace)
             Toggle("显示作用区域", isOn: Binding(get: { store.overlay == "face-light" }, set: { visible in
                 store.showOriginal = false
                 store.splitCompare = false
                 store.showLocalOverlay(visible ? "face-light" : nil)
             }))
-            Text("蓝色标出实际作用范围。没有识别到清晰人脸时，使用人物肤色区域。")
+            .disabled(noFace)
+            Text(noFace ? "没有识别到可单独补光的脸。可以用选区工具手动框选。" : "蓝色标出实际作用范围。")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

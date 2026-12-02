@@ -410,7 +410,10 @@ class Engine:
             path=self.folder/(key+'-'+name+'.png')
             if not path.exists(): save_new(a.overlay(name),path)
             overlays[name]=str(path)
-        return dict(regions=a.summary(),overlays=overlays,cache_hit=cached,
+        regions = a.summary()
+        face_area = float(np.count_nonzero(a.face_light_mask) / a.face_light_mask.size)
+        regions['face-light'] = dict(area=face_area, confidence=float(a.face_light_mask.max()), available=face_area > 0)
+        return dict(regions=regions,overlays=overlays,cache_hit=cached,
                     analysis_ms=(perf_counter()-start)*1000,inference_count=segmentation.inference_count)
 
     def region_at(self, key, x, y):

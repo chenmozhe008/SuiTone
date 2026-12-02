@@ -28,12 +28,12 @@ class Analysis:
 
         # 高精度遮罩增强（Vision 发丝人像/主体 + MediaPipe 478点挖空五官皮肤 + 天空保边精修）。
         # 合成小测试图（<128px）跳过外部推理，保持测试秒级且确定。
-        face_skin = None
+        face_skin, face_boxes = None, None
         if max(image.size) >= 128:
             try:
                 import masks_v2
                 self.sky = masks_v2.refine_sky_mask(self.sky, self.lab)
-                v_person, v_subject = masks_v2.vision_masks(image)
+                v_person, v_subject, face_boxes = masks_v2.vision_masks_and_faces(image)
                 if v_person is not None and v_person.max() > 0.2:
                     # Vision 人像精度远高于 128×128 SegFormer；只在 Vision 或 SegFormer 有明确人物时采用
                     if v_person.mean() > 0.004 or self.person.mean() > 0.004:
@@ -42,8 +42,8 @@ class Analysis:
                     self.subject = v_subject.astype(np.float64)
                 elif self.person.max() > 0.2:
                     self.subject = self.person.copy()
-                if self.person.mean() > 0.002:
-                    face_skin, self.faces = masks_v2.face_skin_and_stats(image, self.lab)
+                if face_boxes or self.person.mean() > 0.002:
+                    face_skin, self.faces = masks_v2.face_skin_and_stats(image, self.lab, face_boxes)
             except Exception:
                 pass
         if not self.subject.any() and self.person.any():
@@ -64,7 +64,13 @@ class Analysis:
             self.skin = np.clip(np.maximum(face_skin.astype(np.float64), ycrcb_skin * 0.85), 0, 1)
         else:
             self.skin = ycrcb_skin
-        self.face_light_mask = face_skin if face_skin is not None else self.skin
+        if face_skin is not None:
+            self.face_light_mask = face_skin
+        elif face_boxes is not None:
+            # 有系统检测结果却没有确认的人脸时，别让补光扩散到手臂、观众席或大屏。
+            self.face_light_mask = np.zeros_like(self.skin)
+        else:
+            self.face_light_mask = self.skin
         self.dehazed = None
 
     def region(self, name):

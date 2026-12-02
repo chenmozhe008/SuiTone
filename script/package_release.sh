@@ -69,10 +69,8 @@ done
 if [[ -d "${ASSETS}/face" ]]; then
   ditto "${ASSETS}/face" "${RES}/models/face"
 fi
-if [[ -x "${ASSETS}/vision_mask" ]]; then
-  cp "${ASSETS}/vision_mask" "${RES}/models/vision_mask"
-  chmod +x "${RES}/models/vision_mask"
-fi
+swiftc -O -target "${ARCH}-apple-macos14.0" "${ROOT}/engine/vision_mask.swift" -o "${RES}/models/vision_mask" \
+  || die "Vision 遮罩组件编译失败。"
 info "模型：$(du -sh "${RES}/models" | cut -f1)"
 
 # 发行包里不再指向本机源码目录，改由包内引擎和模型提供
