@@ -534,8 +534,8 @@ extension WorkspaceStore {
                 ? "本次没有执行调整。请确认操作条件或补充需要的修改。" : advice
         }
         else if affectedPhotos.isEmpty {
-            if details.count == 1 {
-                reply = details.removeFirst()
+            if details.count == 1, let reason = details.first {
+                reply = "本次没有应用调整。\n" + reason
             } else {
                 reply = "本次没有应用调整，请查看原因。"
             }
