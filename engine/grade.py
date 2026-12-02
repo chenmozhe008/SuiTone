@@ -122,7 +122,8 @@ def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
                 midtone_hue=0.,midtone_chroma=0.,color_balance=0.,clarity=0.,
                 skin_deyellow=0.,skin_rosy=0.,face_light=0.,hsl=None,
                 whites=0.,blacks=0.,light=0.,vibrance=0.,texture=0.,local=None,manual_masks=None,
-                rotation=None,angle=None,flip=None,crop=None,rotation_expanded=None):
+                rotation=None,angle=None,flip=None,crop=None,rotation_expanded=None,curves=None,
+                sharpen_amount=0.,sharpen_radius=1.,sharpen_detail=.25,sharpen_mask=0.):
     # 裁切、旋转、拉直和翻转在渲染之后单独套用，调色这里不参与。
     if auto_dehaze:
         if analysis is None:
@@ -210,6 +211,8 @@ def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
         C=np.hypot(lab[...,1],lab[...,2])
         f=1+vibrance*(.8*(1-ss(C,10,60)) if vibrance>0 else .7)
         lab[...,1]*=f;lab[...,2]*=f
+    if curves:
+        lab=apply_tone_curves(lab,curves)
     if regions and on('match'):
         from match import apply_regions
         if analysis is None:
@@ -231,10 +234,48 @@ def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
                            face_light=face_light,skin_deyellow=skin_deyellow,skin_rosy=skin_rosy,
                            face_mask=getattr(analysis,"face_light_mask",None))
     if texture:lab=apply_texture(lab,analysis,texture,W,H)
+    if sharpen_amount:
+        frame=getattr(analysis,'frame',None)
+        edge=max(frame[1:]) if frame else max(W,H)
+        lab[...,0]=sharpen_luminance(lab[...,0],sharpen_amount,sharpen_sigma(sharpen_radius,edge),
+                                     sharpen_detail,sharpen_mask)
     if effect_strength<1:
         original=analysis.lab if analysis is not None else rgb2lab(np.asarray(img,np.float64)/255)
         lab=original+(lab-original)*effect_strength
     return lab2rgb(lab)
+
+
+def apply_tone_curves(lab, curves):
+    def active(channel):
+        return any(x != y for x,y in curves.get(channel, ()))
+
+    def map_values(channel, values):
+        x,y=np.asarray(curves[channel]).T
+        return np.interp(values,x,y)
+
+    if active('luma'):
+        lab=lab.copy()
+        lab[...,0]=100*map_values('luma',lab[...,0]/100)
+    channels=[(i,key) for i,key in enumerate(('red','green','blue')) if active(key)]
+    if channels:
+        rgb=np.clip(lab2rgb(lab),0,1)
+        for i,key in channels:
+            rgb[...,i]=map_values(key,rgb[...,i])
+        lab=rgb2lab(rgb)
+    return lab
+
+
+def sharpen_sigma(radius, edge):
+    return max(.4,radius*edge/1200)
+
+
+def sharpen_luminance(luma, amount, sigma, detail, masking):
+    coarse=cv2.GaussianBlur(luma,(0,0),sigma)
+    fine=cv2.GaussianBlur(luma,(0,0),max(.35,sigma*.45))
+    high=(1-detail)*(luma-coarse)+detail*(luma-fine)
+    if masking:
+        high=high*ss(np.abs(luma-coarse),masking*2.5,masking*9)
+    return np.clip(luma+amount*np.clip(high,-12,12),0,100)
 
 
 HSL_BANDS=('red','orange','yellow','green','aqua','blue','purple','magenta')

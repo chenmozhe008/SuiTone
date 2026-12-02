@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 import numpy as np
 from PIL import Image
-from grade import grade_array,quantize,rgb2lab
+from grade import grade_array,quantize,rgb2lab,sharpen_sigma
 from geometry import color_params
 
 
@@ -28,6 +28,8 @@ def render_full(image,params,preview,pixels=None,band=384):
     output=Image.new('RGB',image.size)
     rng=np.random.default_rng(0)
     margin=max(16,width//250*2+4)
+    if params.get('sharpen_amount'):
+        margin=max(margin,int(np.ceil(4*sharpen_sigma(params.get('sharpen_radius',1),max(width,height))))+2)
     active_water=bool(preview.water.mean()>.01)
     active_sky=bool(preview.sky.mean()>.01)
     enabled=params.get('enabled',{})

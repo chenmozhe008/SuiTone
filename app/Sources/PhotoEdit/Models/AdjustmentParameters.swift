@@ -60,6 +60,11 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
     var midtoneChroma = 0.0
     var colorBalance = 0.0
     var clarity = 0.0
+    var curves: [String: [[Double]]] = [:]
+    var sharpenAmount = 0.0
+    var sharpenRadius = 1.0
+    var sharpenDetail = 0.25
+    var sharpenMask = 0.0
     var fade = 0.0
     var skinProtect = true
     var smooth = 0.0
@@ -100,6 +105,7 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
         case temperature,tint,highlights,shadows,effectStrength,skinProtect,smooth,bright,faceLight,skinDeyellow,skinRosy,matchStrength,enabled,regions
         case shadowHue,shadowChroma,highlightHue,highlightChroma,midtoneHue,midtoneChroma,colorBalance,clarity,fade,hsl
         case whites,blacks,light,vibrance,texture,local,manualMasks
+        case curves,sharpenAmount,sharpenRadius,sharpenDetail,sharpenMask
         case rotation,angle,flip,crop,rotationExpanded
     }
     init(from decoder:Decoder) throws {
@@ -131,6 +137,11 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
         midtoneChroma=try c.decodeIfPresent(Double.self,forKey:.midtoneChroma) ?? 0
         colorBalance=try c.decodeIfPresent(Double.self,forKey:.colorBalance) ?? 0
         clarity=try c.decodeIfPresent(Double.self,forKey:.clarity) ?? 0
+        curves=try c.decodeIfPresent([String:[[Double]]].self,forKey:.curves) ?? [:]
+        sharpenAmount=try c.decodeIfPresent(Double.self,forKey:.sharpenAmount) ?? 0
+        sharpenRadius=try c.decodeIfPresent(Double.self,forKey:.sharpenRadius) ?? 1
+        sharpenDetail=try c.decodeIfPresent(Double.self,forKey:.sharpenDetail) ?? 0.25
+        sharpenMask=try c.decodeIfPresent(Double.self,forKey:.sharpenMask) ?? 0
         fade=try c.decodeIfPresent(Double.self,forKey:.fade) ?? fade
         smooth=try c.decodeIfPresent(Double.self,forKey:.smooth) ?? smooth
         bright=try c.decodeIfPresent(Double.self,forKey:.bright) ?? bright

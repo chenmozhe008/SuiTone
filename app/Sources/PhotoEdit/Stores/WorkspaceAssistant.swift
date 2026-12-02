@@ -393,6 +393,9 @@ extension WorkspaceStore {
         out.faceLight = src.faceLight; out.skinDeyellow = src.skinDeyellow; out.skinRosy = src.skinRosy
         out.whites = src.whites; out.blacks = src.blacks; out.light = src.light
         out.vibrance = src.vibrance; out.texture = src.texture; out.hsl = src.hsl
+        out.curves = src.curves
+        out.sharpenAmount = src.sharpenAmount; out.sharpenRadius = src.sharpenRadius
+        out.sharpenDetail = src.sharpenDetail; out.sharpenMask = src.sharpenMask
         out.enabled = src.enabled
         return out
     }
