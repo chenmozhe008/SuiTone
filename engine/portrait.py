@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image
 from grade import seg_classes, rgb2lab, lab2rgb, blur, _guided
 def adjust_lab(original, lab, mask, protect=False, smooth=0.0, bright=0.0,
-               face_light=0.0, skin_deyellow=0.0, skin_rosy=0.0):
+               face_light=0.0, skin_deyellow=0.0, skin_rosy=0.0, face_mask=None):
     out=lab.copy()
     if protect:
         w=(mask*.85)[...,None]
@@ -15,11 +15,12 @@ def adjust_lab(original, lab, mask, protect=False, smooth=0.0, bright=0.0,
     if smooth or bright or face_light:
         L=out[...,0]/100; base=_guided(L,L,max(L.shape[1]//250,4),eps=2e-3)
         adjusted=base+(L-base)*(1-.6*smooth)+bright*.04*(1-L)
+        out[...,0]=100*(L*(1-mask)+adjusted*mask)
         if face_light:
             # 脸部独立补光：主推暗部到中间调，保留高光不过曝。
             lift=face_light*.14*(1-L)*np.clip((L-.02)/.16,0,1)
-            adjusted=np.clip(adjusted+lift,0,1)
-        out[...,0]=100*(L*(1-mask)+adjusted*mask)
+            weight = mask if face_mask is None else face_mask
+            out[...,0]=np.clip(out[...,0]+100*lift*weight,0,100)
     if skin_deyellow:
         # 去黄去暗沉：只把偏黄(b*>18)和偏绿(a*<9)的肤色温柔拉回干净通透，不动正常红润。
         A,B=out[...,1],out[...,2]

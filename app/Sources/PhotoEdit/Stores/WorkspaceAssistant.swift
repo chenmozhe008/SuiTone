@@ -335,10 +335,9 @@ extension WorkspaceStore {
             var before: [String: EditSnapshot] = [:]
             var updatedParamsByID: [String: AdjustmentParameters] = [:]
             for p in targetPhotos {
-                before[p.id] = p.snapshot
                 updatedParamsByID[p.id] = Self.copyToneParameters(from: sourceParams, onto: p.parameters)
             }
-            // 按每张自身亮度自动微调曝光与白平衡，避免整组过暗或过曝
+            var matchedIDs = Set<String>()
             do {
                 struct Matched: Decodable { var id: String; var exposure: Double; var temperature: Double; var tint: Double }
                 struct MatchResp: Decodable { var results: [Matched] }
@@ -350,6 +349,7 @@ extension WorkspaceStore {
                 let byAsset = Dictionary(uniqueKeysWithValues: targetPhotos.map { ($0.assetID, $0.id) })
                 for m in matched.results {
                     guard let pid = byAsset[m.id], var p = updatedParamsByID[pid] else { continue }
+                    matchedIDs.insert(pid)
                     p.exposure = m.exposure
                     updatedParamsByID[pid] = p
                 }
@@ -359,18 +359,21 @@ extension WorkspaceStore {
             for p in targetPhotos {
                 guard let idx = photos.firstIndex(where: { $0.id == p.id }),
                       let next = updatedParamsByID[p.id] else { continue }
-                var prepared = prepareParameters(next, name: "统一色调", notes: ["统一色调（自动匹配曝光）"], on: photos[idx])
+                before[p.id] = photos[idx].snapshot
+                let note = matchedIDs.contains(p.id) ? "统一色调（自动匹配曝光）" : "统一色调（未匹配曝光）"
+                var prepared = prepareParameters(next, name: "统一色调", notes: [note], on: photos[idx])
                 prepared.ready = false
                 photos[idx] = prepared
             }
-            let changeID = recordChange("统一色调（\(targetPhotos.count) 张）", before: before)
+            let changeID = recordChange("统一色调（\(before.count) 张）", before: before)
             if let i = chatMessages.firstIndex(where: { $0.id == messageID }) {
                 chatMessages[i].batchTone?.state = "done"
-                chatMessages[i].batchTone?.appliedCount = targetPhotos.count
+                chatMessages[i].batchTone?.appliedCount = before.count
+                chatMessages[i].batchTone?.exposureMatchedCount = matchedIDs.intersection(before.keys).count
+                if let summary = chatMessages[i].batchTone?.resultSummary { status = summary }
                 chatMessages[i].changeID = changeID
                 chatMessages[i].wasUndone = false
             }
-            status = "已统一色调到 \(targetPhotos.count) 张照片（可撤销）"
             refreshGrid()
         }
     }

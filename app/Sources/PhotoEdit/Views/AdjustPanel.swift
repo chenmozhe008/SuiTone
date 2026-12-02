@@ -25,6 +25,8 @@ struct AdjustPanel: View {
             VStack(alignment: .leading, spacing: 20) {
                 if store.current == nil {
                     Text("导入照片后可在这里调整。").font(.callout).foregroundStyle(.secondary)
+                } else if store.portraitEditingPhotoID == store.currentID {
+                    portraitSection
                 } else if let region = store.localRegion {
                     localSection(region)
                 } else {
@@ -34,6 +36,7 @@ struct AdjustPanel: View {
                             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.blue.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
                     }
+                    Button("人脸补光", systemImage: "person.crop.circle") { store.openPortraitControls() }
                     styleSection
                     group("light", "光线", master: \.light, auto: true) {
                         slider("曝光", \.exposure, -3...3, reset: 0) { String(format: "%+.1f", $0) }
@@ -56,6 +59,34 @@ struct AdjustPanel: View {
                     ReferencePanel(store: store)
                 }
             }.padding(16).disabled(store.controlsBlocked)
+        }
+    }
+
+    private var portraitSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("人脸补光").font(.headline)
+                Spacer()
+                Button("完成") {
+                    store.finishEditing()
+                    store.showLocalOverlay(nil)
+                    store.portraitEditingPhotoID = nil
+                }
+            }
+            ValueSlider(title: "补光强度", value: Binding(get: {
+                store.current?.parameters.faceLight ?? 0
+            }, set: { value in
+                if !store.overlay.isEmpty { store.showLocalOverlay(nil) }
+                store.beginEditing("人脸补光")
+                store.update { $0.faceLight = value; $0.enabled["portrait"] = true }
+            }), range: -1...1, reset: 0, display: { String(format: "%+.0f%%", $0 * 100) }, onEnd: store.finishEditing)
+            Toggle("显示作用区域", isOn: Binding(get: { store.overlay == "face-light" }, set: { visible in
+                store.showOriginal = false
+                store.splitCompare = false
+                store.showLocalOverlay(visible ? "face-light" : nil)
+            }))
+            Text("蓝色标出实际作用范围。没有识别到清晰人脸时，使用人物肤色区域。")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 

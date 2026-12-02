@@ -38,7 +38,7 @@ def render_full(image,params,preview,pixels=None,band=384):
         rgb=np.asarray(tile,np.float32)/255 if pixels is None else pixels[top:bottom].astype(np.float32)
         context=SimpleNamespace(image=tile,rgb=rgb,global_fields=True,
                                 level_points=preview.level_points,water_active=active_water,sky_active=active_sky)
-        for name in ['water','sky','land','person','skin','subject','background']:
+        for name in ['water','sky','land','person','skin','face_light_mask','subject','background']:
             if hasattr(preview,name):
                 setattr(context,name,rows(getattr(preview,name),width,height,top,bottom))
         context.sky_blurred=rows(preview.sky_blurred,width,height,top,bottom)

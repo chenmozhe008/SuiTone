@@ -64,6 +64,7 @@ class Analysis:
             self.skin = np.clip(np.maximum(face_skin.astype(np.float64), ycrcb_skin * 0.85), 0, 1)
         else:
             self.skin = ycrcb_skin
+        self.face_light_mask = face_skin if face_skin is not None else self.skin
         self.dehazed = None
 
     def region(self, name):

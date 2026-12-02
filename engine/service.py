@@ -616,8 +616,16 @@ class Engine:
     def manual_mask_overlay(self,key,raw,name):
         from grade import local_mask
         p=parameters(raw)
-        if name not in p['manual_masks']:raise ValueError('选区不存在')
         context,_=self.analysis(key)
+        if name == 'face-light':
+            from geometry import apply
+            weight=context.face_light_mask[...,None]*.55
+            image=context.rgb*(1-weight)+np.array([.22,.67,1.])*weight
+            overlay=Image.fromarray(np.uint8(np.clip(image,0,1)*255+.5))
+            path=self.folder/(uuid4().hex+'-face-overlay.png')
+            save_new(apply(overlay,p),path)
+            return dict(overlay=str(path))
+        if name not in p['manual_masks']:raise ValueError('选区不存在')
         feather=p['local'].get(name,{}).get('feather',.5)
         mask=local_mask(context,name,feather,context.image.width,p['manual_masks'])*.45
         rgb=context.rgb
