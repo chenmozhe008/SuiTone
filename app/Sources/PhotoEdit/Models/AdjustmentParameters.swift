@@ -92,6 +92,9 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
     var hasGeometry: Bool {
         (Int(rotation) % 360 != 0) || abs(angle) >= 0.01 || !flip.isEmpty || crop != nil
     }
+    var geometryAdjustment: GeometryAdjustment {
+        GeometryAdjustment(rotation: rotation, angle: angle, rotationExpanded: rotationExpanded, flip: flip, crop: crop)
+    }
     var hasColorAdjustments: Bool {
         var clean = self
         clean.rotation = 0; clean.angle = 0; clean.flip = ""; clean.crop = nil; clean.rotationExpanded = false
@@ -251,7 +254,7 @@ struct RemovalOperation: Codable, Equatable, Sendable {
     var generated: String? = nil
     /// 多笔选区（按顺序加减）；有它时忽略上面的单笔字段
     var parts: [SelectionPart]? = nil
-    /// 已经应用过的裁切旋转（烘焙成新版本时记下，重新打开照片要照它重现）
+    /// 新底图的裁切记录，或手动局部选区绘制时的构图。
     var geometry: GeometryAdjustment? = nil
 }
 

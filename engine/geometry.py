@@ -24,41 +24,50 @@ def _largest_inside(width, height, angle):
     return max(1, int(width / scale) - 1), max(1, int(height / scale) - 1)
 
 
-def straighten(image, angle):
+def _rotate(image, angle, trace):
+    if trace is not None:trace.append(('rotate',angle,image.size))
+    return image.rotate(angle,resample=Image.BICUBIC,expand=True)
+
+
+def _crop(image, box, trace):
+    if trace is not None:trace.append(('crop',box,image.size))
+    return image.crop(box)
+
+
+def straighten(image, angle, trace=None):
     """小角度拉直：转完按内接矩形裁掉空白。"""
     if abs(angle) < 0.01:
         return image
-    rotated = image.rotate(angle, resample=Image.BICUBIC, expand=True)
+    rotated = _rotate(image,angle,trace)
     w, h = _largest_inside(image.width, image.height, angle)
     left = (rotated.width - w) // 2
     top = (rotated.height - h) // 2
-    return rotated.crop((left, top, left + w, top + h))
+    return _crop(rotated,(left,top,left+w,top+h),trace)
 
 
-def apply(image, params):
+def apply(image, params, trace=None):
     """按旋转 → 拉直 → 翻转 → 裁切的顺序套用几何调整。"""
     rotation = int(params.get('rotation') or 0) % 360
     angle = float(params.get('angle') or 0)
     flip = params.get('flip') or ''
     crop = params.get('crop')
     if rotation:
-        image = image.rotate(-rotation, resample=Image.BICUBIC, expand=True)
+        image = _rotate(image,-rotation,trace)
     if params.get('rotation_expanded'):
         if abs(angle) >= 0.01:
-            image = image.rotate(angle, resample=Image.BICUBIC, expand=True)
+            image = _rotate(image,angle,trace)
     else:
-        image = straighten(image, angle)
-    if flip == 'h':
-        image = ImageOps.mirror(image)
-    elif flip == 'v':
-        image = ImageOps.flip(image)
+        image = straighten(image,angle,trace)
+    if flip in ('h','v'):
+        if trace is not None:trace.append(('flip',flip,image.size))
+        image = ImageOps.mirror(image) if flip=='h' else ImageOps.flip(image)
     if crop:
         x, y, w, h = crop
         box = (round(x * image.width), round(y * image.height),
                round((x + w) * image.width), round((y + h) * image.height))
         box = (max(0, box[0]), max(0, box[1]), min(image.width, box[2]), min(image.height, box[3]))
         if box[2] - box[0] >= 8 and box[3] - box[1] >= 8:
-            image = image.crop(box)
+            image = _crop(image,box,trace)
     return image
 
 
@@ -73,3 +82,32 @@ def color_params(params):
 def is_neutral(params):
     return not (int(params.get('rotation') or 0) % 360 or abs(float(params.get('angle') or 0)) >= 0.01
                 or params.get('flip') or params.get('crop'))
+
+
+def project_mask(mask, params):
+    """选区随显示构图变换，保留蒙版精度，旋转填充区域权重为零。"""
+    if is_neutral(params):
+        return mask
+    import numpy as np
+    image=Image.fromarray(np.asarray(mask,dtype=np.float32))
+    return np.clip(np.asarray(apply(image,params)),0,1)
+
+
+def recover_mask(mask, trace):
+    """把当前构图中画的蒙版映回底图，裁掉的区域补零。"""
+    import numpy as np
+    image=Image.fromarray(np.asarray(mask,dtype=np.float32))
+    for action,value,size in reversed(trace):
+        if action=='crop':
+            restored=Image.new('F',size)
+            restored.paste(image,value[:2])
+            image=restored
+        elif action=='flip':
+            image=ImageOps.mirror(image) if value=='h' else ImageOps.flip(image)
+        else:
+            angle=math.radians(value)
+            c,s=round(math.cos(angle),15),round(math.sin(angle),15)
+            x,y=size[0]/2,size[1]/2
+            transform=(c,s,image.width/2-c*x-s*y,-s,c,image.height/2+s*x-c*y)
+            image=image.transform(size,Image.Transform.AFFINE,transform,resample=Image.Resampling.BILINEAR)
+    return np.clip(np.asarray(image),0,1)

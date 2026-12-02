@@ -652,8 +652,8 @@ struct PhotoCanvas: View {
         }
         if store.inspectorTab == "cutout", let path=store.cutoutPreview {return path}
         if store.repairEnabled,let path=store.repairMaskOverlay {return path}
-        if store.overlay.hasPrefix("selection-") || store.overlay == "face-light", let path=store.manualOverlay {return path}
-        if let overlay=store.analysis?.overlays[store.overlay] {return overlay}
+        if !store.overlay.isEmpty, let path=store.manualOverlay {return path}
+        if !photo.parameters.hasGeometry, let overlay=store.analysis?.overlays[store.overlay] {return overlay}
         return photo.previewPath ?? photo.imported.original
     }
 }

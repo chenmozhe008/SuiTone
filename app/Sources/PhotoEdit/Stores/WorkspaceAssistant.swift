@@ -410,8 +410,8 @@ extension WorkspaceStore {
                 + (reviewFailure.map { "\n" + $0 } ?? "")
         }
         chatMessages.append(ChatMessage(role: "assistant", text: reply, notes: details, affectedPhotos: affectedPhotos, changeID: changeID))
-        if let selection = result.selection, selection != "none" { overlay = selection; loadAnalysis() }
-        else { overlay = ""; showOriginal = false }
+        if let selection = result.selection, selection != "none" { showLocalOverlay(selection); loadAnalysis() }
+        else { showLocalOverlay(nil); showOriginal = false }
         schedulePreview(); refreshGrid()
         status = appliedBefore.isEmpty ? "AI 已回复" : "AI 已调整 \(appliedBefore.count) 张 · 可整批撤销"
     }

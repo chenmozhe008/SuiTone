@@ -19,6 +19,57 @@ from lut import base_lut,write_cube,read_cube,apply
 
 
 class EngineTests(unittest.TestCase):
+    def test_region_hit_outline_and_overlay_follow_display_geometry(self):
+        image=Image.new('RGB',(200,100),(70,70,70))
+        context=self.context(image)
+        context.sky[:50,:]=1
+        context.land[50:,:]=1
+        geometry=dict(rotation=90,flip='h',crop=[0,.25,.8,.5])
+        with TemporaryDirectory() as directory:
+            engine=SimpleNamespace(analysis=lambda key:(context,True),folder=Path(directory))
+            self.assertEqual(Engine.region_at(engine,'photo',.25,.55,geometry)['region'],'sky')
+            self.assertEqual(Engine.region_at(engine,'photo',.90,.55,geometry)['region'],'land')
+            self.assertEqual(Engine.region_at(engine,'photo',.25,.55)['region'],'land')
+            outline=Engine.region_outline(engine,'photo',geometry,'sky')['outline']
+            overlay=Engine.manual_mask_overlay(engine,'photo',geometry,'sky')['overlay']
+            with Image.open(outline) as edge, Image.open(overlay) as tint:
+                self.assertEqual(edge.size,(80,100))
+                self.assertEqual(tint.size,edge.size)
+                self.assertGreater(edge.getpixel((49,50))[3],180)
+                self.assertEqual(edge.getpixel((20,50))[3],0)
+                self.assertGreater(tint.getpixel((20,50))[2],130)
+                self.assertEqual(tint.getpixel((70,50)),(70,70,70))
+
+    def test_manual_mask_drawn_on_transformed_view_tracks_its_original_pixels(self):
+        from geometry import apply,project_mask
+        from grade import local_mask
+        from PIL import ImageDraw
+        image=Image.new('RGB',(367,219),(110,120,130))
+        context=self.context(image)
+        view=dict(rotation=90,angle=13,flip='h',crop=[.1,.07,.78,.84])
+        name='selection-0123456789ab'
+        box=[.12,.2,.44,.7]
+        raw=dict(manual_masks={name:dict(box=box,geometry=view)})
+        params=parameters(raw)
+        base=local_mask(context,name,0,image.width,params['manual_masks'])
+        self.assertEqual(base.shape,(219,367))
+        display=project_mask(base,view)>.5
+        reference=Image.new('L',apply(image,view).size)
+        width,height=reference.size
+        ImageDraw.Draw(reference).rectangle([int(box[0]*width),int(box[1]*height),
+                                             int(box[2]*width),int(box[3]*height)],fill=255)
+        expected=np.asarray(reference)>0
+        self.assertGreater(np.count_nonzero(display & expected)/np.count_nonzero(display | expected),.97)
+        self.assertEqual(parameters(raw)['manual_masks'][name]['geometry'],view)
+        with self.assertRaises(ValueError):
+            parameters(dict(manual_masks={name:dict(box=box,geometry={'angle':181})}))
+        neutral=self.neutral_params()
+        tuned=dict(neutral,manual_masks=params['manual_masks'],local={name:dict(exposure=.8,feather=0)})
+        normal=grade_array(image,analysis=context,**neutral)
+        edited=grade_array(image,analysis=context,**tuned)
+        np.testing.assert_array_equal(edited[base==0],normal[base==0])
+        self.assertGreater(float((edited[base>.95] - normal[base>.95]).mean()),.04)
+
     def test_scene_check_distinguishes_a_portrait_from_a_similarly_bright_landscape(self):
         from smart import classify_batch_fit
         def scene(brightness,person,has_face=False):
