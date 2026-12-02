@@ -17,11 +17,7 @@ class Analysis:
         self.image = image
         self.rgb = np.asarray(image, np.float64) / 255 if rgb is None else rgb
         self.lab = rgb2lab(self.rgb)
-        # 纯色图没有可识别的结构，使用无类别结果，避免分割模型误认整张画布。
-        flat = all(low == high for low, high in image.getextrema())
-        p = probability_result
-        if p is None:
-            p = (np.zeros((1, 1, 1), np.float32), {}) if flat else segmentation.probabilities(image)
+        p = probability_result if probability_result is not None else segmentation.probabilities(image)
         self.indoor_share = segmentation.dominant_share(image, segmentation.INDOOR, p)
         water = segmentation.mask(image, ['water', 'sea', 'river', 'lake', 'swimming pool'], p)
         sky = segmentation.mask(image, ['sky'], p)
@@ -33,7 +29,7 @@ class Analysis:
         # 高精度遮罩增强（Vision 发丝人像/主体 + MediaPipe 478点挖空五官皮肤 + 天空保边精修）。
         # 纯色图没有可识别的结构。小图和纯色图都不启动外部推理。
         face_skin, face_boxes = None, None
-        if max(image.size) >= 128 and not flat:
+        if max(image.size) >= 128 and any(low != high for low, high in image.getextrema()):
             try:
                 import masks_v2
                 self.sky = masks_v2.refine_sky_mask(self.sky, self.lab)
