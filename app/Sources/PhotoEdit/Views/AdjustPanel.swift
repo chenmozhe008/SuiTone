@@ -50,10 +50,12 @@ struct AdjustPanel: View {
                         slider("色温", \.temperature, -1...1, reset: 0)
                         slider("色调", \.tint, -1...1, reset: 0)
                         slider("饱和", \.saturation, 0...2, reset: 1) { String(format: "%+.0f", ($0 - 1) * 100) }
+                        ColorAdjustmentTools(store: store)
                     }
                     group("texture", "质感", master: \.texture, auto: false, detail: "暗角、柔光、颗粒") {
                         slider("去雾", \.dehazeAmt, 0...1, reset: 0) { String(format: "%.0f", $0 * 100) }
                         slider("褪黑", \.fade, 0...1, reset: 0) { String(format: "%.0f", $0 * 100) }
+                        slider("清晰度", \.clarity, -1...1, reset: 0)
                     }
                     regionSection
                     ReferencePanel(store: store)
