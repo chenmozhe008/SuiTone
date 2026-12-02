@@ -27,9 +27,9 @@ class Analysis:
         self.faces = []
 
         # 高精度遮罩增强（Vision 发丝人像/主体 + MediaPipe 478点挖空五官皮肤 + 天空保边精修）。
-        # 合成小测试图（<128px）跳过外部推理，保持测试秒级且确定。
+        # 纯色图没有可识别的结构。小图和纯色图都不启动外部推理。
         face_skin, face_boxes = None, None
-        if max(image.size) >= 128:
+        if max(image.size) >= 128 and any(low != high for low, high in image.getextrema()):
             try:
                 import masks_v2
                 self.sky = masks_v2.refine_sky_mask(self.sky, self.lab)
