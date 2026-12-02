@@ -19,6 +19,33 @@ from lut import base_lut,write_cube,read_cube,apply
 
 
 class EngineTests(unittest.TestCase):
+    def test_sharp_detail_matches_export_at_original_pixel_coordinates(self):
+        with TemporaryDirectory() as directory:
+            root=Path(directory)
+            source=root/'photo.png'
+            rng=np.random.default_rng(21)
+            Image.fromarray(rng.integers(0,256,(1249,1011,3),dtype=np.uint8)).save(source)
+            engine=Engine(root)
+            key=engine.import_one(source).id
+            output=root/'output'
+            output.mkdir()
+            sharp=dict(sharpen_amount=1.2,sharpen_radius=2.8,sharpen_detail=.8,clarity=.3,texture=.2)
+            for geometry,detail in [
+                ({},(.94,.91,325,279)),
+                (dict(rotation=90,angle=8,flip='v',crop=[.12,.17,.68,.59]),(.27,.71,199,235)),
+            ]:
+                with self.subTest(geometry=geometry):
+                    params=dict(sharp,**geometry)
+                    preview=engine.render_full_png(key,params,detail=detail)
+                    engine.export([dict(id=key,params=params)],str(output),dict(format='png'))
+                    export=max(output.glob('*.png'),key=lambda path:path.stat().st_mtime_ns)
+                    with Image.open(export) as full, Image.open(preview['path']) as tile:
+                        region=engine.detail_box(full.size,detail)
+                        self.assertEqual(tile.size,detail[2:])
+                        self.assertTrue(tile.info.get('icc_profile'))
+                        np.testing.assert_array_equal(np.asarray(tile),np.asarray(full.crop(region)))
+                    export.unlink()
+
     def test_contrast_preserves_continuous_gray_gradient_order(self):
         from smart import neutral
         values=np.linspace(0,1,4096)

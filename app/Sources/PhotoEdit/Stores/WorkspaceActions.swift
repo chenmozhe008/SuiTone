@@ -175,7 +175,7 @@ extension WorkspaceStore {
 
     /// 选中局部区域：照片上常驻一圈细轮廓（不遮挡颜色），整片染色只在点「显示选区」时出现。
     func selectLocalRegion(_ region: String?) {
-        if region != nil { portraitEditingPhotoID = nil }
+        if region != nil { portraitEditingPhotoID = nil; stopSharpDetail() }
         localRegion = region; localOutline = nil
         showLocalOverlay(nil)
         if region != nil && analysis == nil { loadAnalysis() }

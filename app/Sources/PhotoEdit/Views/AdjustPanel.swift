@@ -5,6 +5,7 @@ struct AdjustPanel: View {
     @Bindable var store: WorkspaceStore
     @State private var expandedStyles = false
     @State private var expanded: Set<String> = []
+    @State private var sharpExpanded = false
 
     private var styles: [StylePreset] {
         store.styleOrder(for: store.styleFamily)
@@ -58,14 +59,18 @@ struct AdjustPanel: View {
                         slider("褪黑", \.fade, 0...1, reset: 0) { String(format: "%.0f", $0 * 100) }
                         slider("清晰度", \.clarity, -1...1, reset: 0)
                         Divider()
-                        DisclosureGroup("锐化") {
-                            VStack(spacing: 10) {
-                                slider("数量", \.sharpenAmount, 0...1.5, reset: 0) { String(format: "%.0f", $0 * 100) }
-                                slider("半径", \.sharpenRadius, 0.5...3, reset: 1) { String(format: "%.1f", $0) }
-                                slider("细节", \.sharpenDetail, 0...1, reset: 0.25) { String(format: "%.0f", $0 * 100) }
-                                slider("边缘", \.sharpenMask, 0...1, reset: 0) { String(format: "%.0f", $0 * 100) }
+                        DisclosureGroup("锐化", isExpanded: $sharpExpanded) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Button(store.sharpDetailPoint == nil ? "100% 预览" : "返回整图", systemImage: "magnifyingglass") {
+                                    if store.sharpDetailPoint == nil { store.startSharpDetail() }
+                                    else { store.stopSharpDetail() }
+                                }.controlSize(.small).disabled(store.current?.ready != true)
+                                slider("数量", \.sharpenAmount, 0...1.5, reset: 0, inspectDetail: true) { String(format: "%.0f", $0 * 100) }
+                                slider("半径", \.sharpenRadius, 0.5...3, reset: 1, inspectDetail: true) { String(format: "%.1f", $0) }
+                                slider("细节", \.sharpenDetail, 0...1, reset: 0.25, inspectDetail: true) { String(format: "%.0f", $0 * 100) }
+                                slider("边缘", \.sharpenMask, 0...1, reset: 0, inspectDetail: true) { String(format: "%.0f", $0 * 100) }
                             }.padding(.top, 8)
-                        }
+                        }.onChange(of: sharpExpanded) { _, open in if !open { store.stopSharpDetail() } }
                     }
                     regionSection
                     ReferencePanel(store: store)
@@ -202,7 +207,10 @@ struct AdjustPanel: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Button {
-                    if open { expanded.remove(key) } else { expanded.insert(key) }
+                    if open {
+                        expanded.remove(key)
+                        if key == "texture" { store.stopSharpDetail() }
+                    } else { expanded.insert(key) }
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -222,8 +230,9 @@ struct AdjustPanel: View {
     }
 
     private func slider(_ title: String, _ key: WritableKeyPath<AdjustmentParameters, Double>, _ range: ClosedRange<Double>,
-                        reset: Double, display: ((Double) -> String)? = nil) -> some View {
+                        reset: Double, inspectDetail: Bool = false, display: ((Double) -> String)? = nil) -> some View {
         ValueSlider(title: title, value: Binding(get: { store.current?.parameters[keyPath: key] ?? reset }, set: { value in
+            if inspectDetail { store.startSharpDetail() }
             store.beginEditing(title); store.update { $0[keyPath: key] = value }
         }), range: range, reset: reset, display: display ?? { String(format: "%+.0f", $0 * 100) }, onEnd: store.finishEditing)
     }

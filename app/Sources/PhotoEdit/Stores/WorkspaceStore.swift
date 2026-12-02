@@ -30,6 +30,12 @@ final class WorkspaceStore {
     var targetedMixHint = ""
     @ObservationIgnored var targetedMixDrag: TargetedMixDrag?
     @ObservationIgnored var targetedMixTask: Task<Void, Never>?
+    var sharpDetailPoint: CGPoint?
+    var sharpDetailSize: SharpDetailSize?
+    var sharpDetailFrame: CGImage?
+    var sharpDetailLoading = false
+    var sharpDetailFailed = false
+    @ObservationIgnored var sharpDetailTask: Task<Void, Never>?
     var overlay = ""
     var manualOverlay: String?
     /// 局部区域的轮廓图（透明底，只画边缘），选中区域时常驻显示
@@ -44,12 +50,14 @@ final class WorkspaceStore {
             && !(inspectorTab == "aiedit" && !selectionParts.isEmpty)
     }
     func toggleOriginal() {
+        stopSharpDetail()
         stopTargetedMix()
         showOriginal.toggle()
         if showOriginal { splitCompare = false }
     }
     func toggleCompare() {
         guard compareAvailable else { return }
+        stopSharpDetail()
         stopTargetedMix()
         if showOriginal || !overlay.isEmpty {
             showOriginal = false
@@ -73,6 +81,7 @@ final class WorkspaceStore {
 
     func openPortraitControls() {
         guard let photo = current, !chatting, !controlsBlocked else { return }
+        stopSharpDetail()
         finishEditing()
         if targets.count != 1 { selectPhoto(photo.id, modifiers: []) }
         selectLocalRegion(nil)
@@ -658,6 +667,7 @@ final class WorkspaceStore {
 
     /// 真的换照片：清临时状态、换 currentID、按新照片重算预览。
     func performActivate(_ id: String?) {
+        stopSharpDetail()
         stopTargetedMix()
         finishEditing()
         repairRevision += 1; repairDraft = nil; repairShowingBefore = false
@@ -821,6 +831,7 @@ final class WorkspaceStore {
     }
 
     func applyStates(_ states: [String: EditSnapshot]) {
+        if let current, let next = states[current.id], next.assetID != current.assetID { stopSharpDetail() }
         for i in photos.indices {
             guard let snapshot = states[photos[i].id] else { continue }
             photos[i].assetID = snapshot.assetID; photos[i].parameters = snapshot.parameters
@@ -869,6 +880,7 @@ final class WorkspaceStore {
     func escapeCurrent() -> Bool {
         // 正在写文字：Esc 先收这一段输入，别一下把人弹出这一页。
         if editingAnnotationIndex != nil { finishAnnotationText(); return true }
+        if sharpDetailPoint != nil { stopSharpDetail(); return true }
         if inspectorTab == "selection" && selectionForAI { finishAISelection(); return true }
         if localRegion != nil { selectLocalRegion(nil); return true }
         return false

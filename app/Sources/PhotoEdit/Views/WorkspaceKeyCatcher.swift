@@ -53,7 +53,14 @@ struct WorkspaceKeyCatcher: NSViewRepresentable {
             case 5: store.grid = true; return true                                              // G
             case 2, 14: store.grid = false; return true                                         // D、E
             case 16:                                                                            // Y
-                if store.compareAvailable { store.grid = false; store.splitCompare.toggle() }
+                if store.compareAvailable {
+                    store.stopSharpDetail()
+                    store.grid = false; store.splitCompare.toggle()
+                }
+                return true
+            case 49:                                                                            // 空格
+                guard store.sharpDetailPoint != nil else { return nil }
+                store.stopSharpDetail()
                 return true
             default: return nil
             }
