@@ -59,6 +59,7 @@ struct InspectorView: View {
         }.background(Color(white: 0.15))
             .onChange(of: store.inspectorTab) { old, tab in
                 store.finishRepairTransition(to: tab)
+                if old == "adjust" { store.portraitEditingPhotoID = nil }
                 if old == "cutout" { store.clearRepairSelection() }
                 store.repairEnabled = ["repair", "cutout", "selection"].contains(tab)
                 if !store.compareAvailable { store.splitCompare = false }

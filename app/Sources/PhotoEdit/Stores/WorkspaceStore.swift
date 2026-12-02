@@ -63,6 +63,24 @@ final class WorkspaceStore {
     /// 右栏：chat / adjust 两页常驻；repair / quality 由画布工具栏进入，完成后回到 lastMainTab。
     var inspectorTab = "adjust"
     var lastMainTab = "adjust"
+    var portraitEditingPhotoID: String?
+
+    func openPortraitControls() {
+        guard let photo = current, !chatting, !controlsBlocked else { return }
+        finishEditing()
+        if targets.count != 1 { selectPhoto(photo.id, modifiers: []) }
+        selectLocalRegion(nil)
+        portraitEditingPhotoID = photo.id
+        inspectorTab = "adjust"
+        grid = false
+    }
+
+    func portraitChange(for message: ChatMessage) -> Bool {
+        guard !message.wasUndone, let id = currentID,
+              let change = undoChanges.last(where: { $0.id == message.changeID }),
+              let before = change.before[id], let after = change.after[id] else { return false }
+        return before.parameters.faceLight != after.parameters.faceLight
+    }
     /// 调整页「局部」里选中的区域（water / sky / land / person）。
     var localRegion: String?
     var myStyles: [MyStyle] = {
@@ -640,6 +658,7 @@ final class WorkspaceStore {
         versionPreview = nil
         let firstSelected = selected.count > 1 && id.map { selectedIDs.contains($0) } == true ? selected.first?.id : id
         let changedPhoto = currentID != firstSelected
+        if changedPhoto || selected.count > 1 { portraitEditingPhotoID = nil }
         if changedPhoto && inspectorTab == "crop" {
             cropEditing = false
             cropDraft = nil

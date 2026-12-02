@@ -132,6 +132,21 @@ class ColorEngineV2Tests(unittest.TestCase):
         bg_de = np.linalg.norm(out[:, 45:75] - base[:, 45:75], axis=-1).mean()
         self.assertLess(bg_de, 0.2)
 
+    def test_face_light_keeps_other_skin_and_survives_followup(self):
+        img = Image.new('RGB', (80, 80), (155, 130, 82))
+        an = _StubAnalysis(img, skin=np.ones((80, 80)))
+        an.face_light_mask = np.zeros((80, 80))
+        an.face_light_mask[10:30, 10:30] = 1
+        p = neutral()
+        base = grade_array(img, analysis=an, **p)
+        p['face_light'] = .7
+        out = grade_array(img, analysis=an, **p)
+        np.testing.assert_allclose(out[35:], base[35:], atol=1e-7)
+        self.assertGreater(out[15:25, 15:25].mean(), base[15:25, 15:25].mean())
+        p['face_light'] = .25
+        followup, _ = apply_operations(p, [dict(parameter='temperature', mode='add', value=.2)], an)
+        self.assertEqual(followup['face_light'], .25)
+
     def test_apply_operations_supports_hsl_and_new_parameters(self):
         img = _color_blocks()
         an = _StubAnalysis(img)

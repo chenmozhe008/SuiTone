@@ -154,6 +154,14 @@ struct BatchToneCard {
     var mismatchItems: [BatchToneMismatch]
     var state = "proposed" // proposed / applying / done / dismissed
     var appliedCount = 0
+    var exposureMatchedCount = 0
+
+    var resultSummary: String {
+        let summary = "已统一色调到 \(appliedCount) 张照片"
+        if appliedCount == 0 { return "没有照片被修改" }
+        if exposureMatchedCount == appliedCount { return summary + "（已自动匹配曝光）" }
+        return summary + "，其中 \(appliedCount - exposureMatchedCount) 张未匹配曝光"
+    }
 }
 
 /// 生成新图的确认卡状态：proposed 待确认 / running 生成中 / done 已采用 / failed 失败 / cancelled 已取消 / dismissed 不用了

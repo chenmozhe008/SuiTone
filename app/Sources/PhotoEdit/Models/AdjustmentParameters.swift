@@ -460,6 +460,6 @@ enum RegionNames {
     static let all = ["water", "sky", "land", "person"]
     static func title(_ key: String) -> String {
         if key.hasPrefix("selection-") { return "选区" }
-        return ["water": "水面", "sky": "天空", "land": "地面", "person": "人物", "skin": "肤色"][key] ?? key
+        return ["water": "水面", "sky": "天空", "land": "地面", "person": "人物", "skin": "肤色", "face-light": "人脸补光"][key] ?? key
     }
 }

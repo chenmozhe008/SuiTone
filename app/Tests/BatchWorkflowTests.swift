@@ -5,6 +5,36 @@ import Testing
 
 /// 标记、筛选和分组同步。
 @MainActor @Suite struct BatchWorkflowTests {
+    @Test func batchToneSummaryReportsMissingExposureMatches() {
+        var card = BatchToneCard(sourcePhotoID: "a", sourceName: "a", sourceParams: .init(), fitIDs: [], mismatchItems: [])
+        #expect(card.resultSummary == "没有照片被修改")
+        card.appliedCount = 3
+        for missing in 1...3 {
+            card.exposureMatchedCount = 3 - missing
+            #expect(card.resultSummary.contains("\(missing) 张未匹配曝光"))
+        }
+        card.exposureMatchedCount = 3
+        #expect(card.resultSummary.contains("已自动匹配曝光"))
+    }
+
+    @Test func portraitHandoffTracksTheEditedPhotoAndSupportsUndo() {
+        let s = store(["a", "b"])
+        let original = s.photos[0].snapshot
+        s.photos[0].parameters.faceLight = 0.75
+        let change = s.recordChange("人脸补光", before: ["a": original])
+        let message = ChatMessage(role: "assistant", text: "", changeID: change)
+        #expect(s.portraitChange(for: message))
+        s.openPortraitControls()
+        #expect(s.portraitEditingPhotoID == "a" && s.inspectorTab == "adjust")
+        s.change("手动补光") { $0.faceLight = 0.25 }
+        s.change("色温") { $0.temperature = 0.2 }
+        #expect(s.current?.parameters.faceLight == 0.25)
+        s.undo()
+        #expect(s.current?.parameters.faceLight == 0.25 && s.current?.parameters.temperature == 0)
+        s.selectPhoto("b", modifiers: [])
+        #expect(!s.portraitChange(for: message) && s.portraitEditingPhotoID == nil)
+    }
+
     private func store(_ names: [String]) -> WorkspaceStore {
         let store = WorkspaceStore(engine: EngineClient(root: URL(fileURLWithPath: NSTemporaryDirectory())))
         store.libraryDirectory = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("batch-\(UUID().uuidString)")

@@ -175,6 +175,7 @@ extension WorkspaceStore {
 
     /// 选中局部区域：照片上常驻一圈细轮廓（不遮挡颜色），整片染色只在点「显示选区」时出现。
     func selectLocalRegion(_ region: String?) {
+        if region != nil { portraitEditingPhotoID = nil }
         localRegion = region; localOutline = nil
         showLocalOverlay(nil)
         if region != nil && analysis == nil { loadAnalysis() }
@@ -194,15 +195,15 @@ extension WorkspaceStore {
     func showLocalOverlay(_ region: String?) {
         overlayPreviewTask?.cancel(); overlayPreviewTask = nil
         overlay = region ?? ""; manualOverlay = nil
-        guard let region, region.hasPrefix("selection-"), let photo = current else { return }
-        Task {
+        guard let region, region.hasPrefix("selection-") || region == "face-light", let photo = current else { return }
+        overlayPreviewTask = Task {
             do {
                 struct Result: Decodable { var overlay: String }
                 let result: Result = try await engine.request("manual-mask-overlay", body: ["id": photo.assetID,
                     "params": try EngineClient.object(photo.parameters), "name": region])
-                guard current?.assetID == photo.assetID, current?.parameters == photo.parameters, overlay == region else { return }
+                guard !Task.isCancelled, current?.assetID == photo.assetID, current?.parameters == photo.parameters, overlay == region else { return }
                 manualOverlay = result.overlay
-            } catch { if overlay == region { self.error = error.localizedDescription } }
+            } catch { if !Task.isCancelled && overlay == region { self.error = error.localizedDescription } }
         }
     }
 

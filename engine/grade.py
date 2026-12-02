@@ -228,7 +228,8 @@ def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
         if analysis.skin.any():
             from portrait import adjust_lab
             lab=adjust_lab(analysis.lab,lab,analysis.skin,skin_protect,smooth,bright,
-                           face_light=face_light,skin_deyellow=skin_deyellow,skin_rosy=skin_rosy)
+                           face_light=face_light,skin_deyellow=skin_deyellow,skin_rosy=skin_rosy,
+                           face_mask=getattr(analysis,"face_light_mask",None))
     if texture:lab=apply_texture(lab,analysis,texture,W,H)
     if effect_strength<1:
         original=analysis.lab if analysis is not None else rgb2lab(np.asarray(img,np.float64)/255)

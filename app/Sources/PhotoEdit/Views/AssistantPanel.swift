@@ -187,6 +187,10 @@ struct AssistantPanel: View {
             }
             bubbleFooter(message, isLatestAssistant: isLatestAssistant)
             if isLatestAssistant && message.changeID != nil && !message.wasUndone && store.current != nil {
+                if store.portraitChange(for: message) {
+                    Button("去微调人脸补光", systemImage: "slider.horizontal.3") { store.openPortraitControls() }
+                        .disabled(store.controlsBlocked || store.chatting)
+                }
                 latestGradingControls
             }
         }
@@ -681,7 +685,7 @@ private struct BatchToneCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if card.state == "done" {
-                Label("已统一色调到 \(card.appliedCount) 张照片（已自动匹配曝光）", systemImage: "checkmark.circle.fill")
+                Label(card.resultSummary, systemImage: "checkmark.circle.fill")
                     .font(.callout.weight(.medium)).foregroundStyle(.green)
             } else if card.state == "dismissed" {
                 Text("已取消批量统一。").font(.callout).foregroundStyle(.secondary)
