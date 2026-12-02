@@ -19,6 +19,41 @@ from lut import base_lut,write_cube,read_cube,apply
 
 
 class EngineTests(unittest.TestCase):
+    def test_scene_check_distinguishes_a_portrait_from_a_similarly_bright_landscape(self):
+        from smart import classify_batch_fit
+        def scene(brightness,person,has_face=False):
+            return dict(luma_median=brightness,
+                        regions=dict(person=dict(available=person>0,area=person),sky=dict(available=not has_face)),
+                        faces=dict(count=1,backlit=0) if has_face else None)
+        sample=scene(65,0)
+        similar=scene(56,0)
+        portrait=scene(55,.43,True)
+        with patch('smart.describe',side_effect=lambda summary:summary):
+            result=classify_batch_fit(sample,[('similar',similar),('portrait',portrait)])
+            self.assertTrue(result[0]['fit'])
+            self.assertFalse(result[1]['fit'])
+            self.assertIn('人像',result[1]['reason'])
+
+    def test_batch_scene_and_exposure_continue_past_an_unreadable_target(self):
+        def asset(key):
+            if key == 'missing': raise FileNotFoundError('原图已移开')
+            return SimpleNamespace(path=Path(key))
+        engine=SimpleNamespace(asset=asset,analysis=lambda key:(object(),True))
+        ids=['first','missing','last']
+        reference=dict(id='sample')
+        items=[dict(id=key) for key in ids]
+        with patch('tuning.proxy'), patch('tuning.match_exposure',return_value=dict(exposure=.25)), \
+             patch('smart.classify_batch_fit',side_effect=lambda source,targets:[
+                 dict(id=key,fit=True,reason='') for key,context in targets
+             ]):
+            fit=Engine.batch_tone_check(engine,'sample',ids)['results']
+            self.assertEqual({item['id']:item['fit'] for item in fit},{'first':True,'missing':False,'last':True})
+            result=Engine.match_exposure(engine,reference,items,allow_partial=True)
+            self.assertEqual([item['id'] for item in result['results']],['first','last'])
+            self.assertEqual(result['failed'],[dict(id='missing',error='原图已移开')])
+            with self.assertRaisesRegex(FileNotFoundError,'原图已移开'):
+                Engine.match_exposure(engine,reference,items)
+
     def test_sharp_detail_matches_export_at_original_pixel_coordinates(self):
         with TemporaryDirectory() as directory:
             root=Path(directory)

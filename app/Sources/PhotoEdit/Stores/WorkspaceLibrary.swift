@@ -252,7 +252,7 @@ extension WorkspaceStore {
                     record.parameters = restored?.params ?? saved.parameters
                     record.operations = saved.operations; record.quality = saved.quality
                     record.lookName = saved.lookName; record.starred = saved.starred; record.excluded = saved.excluded
-                    record.ready = false
+                    record.ready = true
                     records.append(record)
                 }
                 let missingPaths = Set(missing.map(\.path))
