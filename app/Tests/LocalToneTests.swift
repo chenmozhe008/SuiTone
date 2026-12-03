@@ -12,6 +12,19 @@ import Testing
         #expect(LocalToneCommand.interpret("不要把脸提亮一点") == nil)
     }
 
+    @Test func resultControlsFindOnlyTheChangedAdvancedPanels() {
+        let before = AdjustmentParameters()
+        var after = before
+        after.curves = ["green": [[0, 0], [0.5, 0.54], [1, 1]]]
+        after.hsl = ["blue": ["s": 0.2]]
+        after.sharpenRadius = 1.8
+        after.crop = [0.1, 0.1, 0.6, 0.6]
+        #expect(ToneControlDestination.changed(from: before, to: after) == [.curves, .hsl, .sharpen])
+        #expect(ToneControlDestination.curves.group == "light")
+        #expect(ToneControlDestination.hsl.group == "color")
+        #expect(ToneControlDestination.sharpen.group == "texture")
+    }
+
     @Test func localRequestUsesTheNormalHistoryAndUndoWithoutAProvider() async throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let fixture = root.appendingPathComponent("tmp/local-tone-\(UUID().uuidString)")
@@ -34,9 +47,16 @@ import Testing
         #expect(store.photos[1].parameters.shadows == 0)
         #expect(store.current?.lookName == "本机调色")
         #expect(store.chatMessages.last?.text == "已在本机完成调整。")
+        let result = try #require(store.chatMessages.last)
+        #expect(store.toneControls(for: result) == [.light])
+        store.openToneControl(.light)
+        #expect(store.inspectorTab == "adjust" && !store.grid)
+        #expect(store.toneControlFocus?.photoID == store.photos[0].id && store.toneControlFocus?.destination == .light)
         #expect(store.undoChanges.last?.label == "本机调色")
         store.undo()
         store.previewTask?.cancel()
         #expect(store.current?.parameters == original)
+        let undone = try #require(store.chatMessages.last)
+        #expect(store.toneControls(for: undone).isEmpty)
     }
 }

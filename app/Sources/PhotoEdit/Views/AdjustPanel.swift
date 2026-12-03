@@ -5,6 +5,9 @@ struct AdjustPanel: View {
     @Bindable var store: WorkspaceStore
     @State private var expandedStyles = false
     @State private var expanded: Set<String> = []
+    @State private var curvesExpanded = false
+    @State private var mixExpanded = false
+    @State private var wheelsExpanded = false
     @State private var sharpExpanded = false
 
     private var styles: [StylePreset] {
@@ -22,6 +25,27 @@ struct AdjustPanel: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            adjustmentScroll.onChange(of: store.toneControlFocus, initial: true) { _, focus in
+                guard let focus, store.currentID == focus.photoID else { return }
+                expanded.insert(focus.destination.group)
+                switch focus.destination {
+                case .curves: curvesExpanded = true
+                case .hsl: mixExpanded = true
+                case .wheels: wheelsExpanded = true
+                case .sharpen: sharpExpanded = true
+                default: break
+                }
+                Task { @MainActor in
+                    await Task.yield()
+                    guard store.toneControlFocus == focus, store.inspectorTab == "adjust" else { return }
+                    proxy.scrollTo(focus.destination, anchor: .top)
+                }
+            }
+        }
+    }
+
+    private var adjustmentScroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if store.current == nil {
@@ -46,14 +70,14 @@ struct AdjustPanel: View {
                         slider("阴影", \.shadows, -1...1, reset: 0)
                         slider("白色", \.whites, -1...1, reset: 0)
                         slider("黑色", \.blacks, -1...1, reset: 0)
-                        ToneCurveControl(store: store)
-                    }
+                        ToneCurveControl(store: store, expanded: $curvesExpanded).id(ToneControlDestination.curves)
+                    }.id(ToneControlDestination.light)
                     group("color", "颜色", master: \.vibrance, auto: true) {
                         slider("色温", \.temperature, -1...1, reset: 0)
                         slider("色调", \.tint, -1...1, reset: 0)
                         slider("饱和", \.saturation, 0...2, reset: 1) { String(format: "%+.0f", ($0 - 1) * 100) }
-                        ColorAdjustmentTools(store: store)
-                    }
+                        ColorAdjustmentTools(store: store, mixExpanded: $mixExpanded, wheelsExpanded: $wheelsExpanded)
+                    }.id(ToneControlDestination.color)
                     group("texture", "质感", master: \.texture, auto: false, detail: "暗角、柔光、颗粒") {
                         slider("去雾", \.dehazeAmt, 0...1, reset: 0) { String(format: "%.0f", $0 * 100) }
                         slider("褪黑", \.fade, 0...1, reset: 0) { String(format: "%.0f", $0 * 100) }
@@ -71,7 +95,8 @@ struct AdjustPanel: View {
                                 slider("边缘", \.sharpenMask, 0...1, reset: 0, inspectDetail: true) { String(format: "%.0f", $0 * 100) }
                             }.padding(.top, 8)
                         }.onChange(of: sharpExpanded) { _, open in if !open { store.stopSharpDetail() } }
-                    }
+                            .id(ToneControlDestination.sharpen)
+                    }.id(ToneControlDestination.texture)
                     regionSection
                     ReferencePanel(store: store)
                 }

@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ToneCurveControl: View {
     @Bindable var store: WorkspaceStore
-    @State private var expanded = false
+    @Binding var expanded: Bool
     @State private var channel: Channel = .luma
     @State private var selected: Int?
     @State private var dragging: Int?

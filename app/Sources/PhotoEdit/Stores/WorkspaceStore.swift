@@ -80,6 +80,7 @@ final class WorkspaceStore {
     var inspectorTab = "adjust"
     var lastMainTab = "adjust"
     var portraitEditingPhotoID: String?
+    var toneControlFocus: ToneControlFocus?
 
     func openPortraitControls() {
         guard let photo = current, !chatting, !controlsBlocked else { return }
@@ -108,6 +109,26 @@ final class WorkspaceStore {
         let regions = right.keys.filter { left[$0] != right[$0] && (RegionNames.all.contains($0)
             || photo.parameters.manualMasks[$0] != nil) }
         return regions.count == 1 ? regions.first : nil
+    }
+
+    func toneControls(for message: ChatMessage) -> [ToneControlDestination] {
+        guard !message.wasUndone, let id = currentID,
+              let change = undoChanges.last(where: { $0.id == message.changeID }),
+              let before = change.before[id], let after = change.after[id] else { return [] }
+        return ToneControlDestination.changed(from: before.parameters, to: after.parameters)
+    }
+
+    func openToneControl(_ destination: ToneControlDestination) {
+        guard let photo = current, !chatting, !controlsBlocked else { return }
+        stopSharpDetail()
+        finishEditing()
+        if targets.count != 1 { selectPhoto(photo.id, modifiers: []) }
+        guard currentID == photo.id else { return }
+        portraitEditingPhotoID = nil
+        selectLocalRegion(nil)
+        grid = false
+        inspectorTab = "adjust"
+        toneControlFocus = ToneControlFocus(photoID: photo.id, destination: destination)
     }
 
     func openAssistantLocalControls(_ region: String) {
@@ -693,6 +714,7 @@ final class WorkspaceStore {
 
     /// 真的换照片：清临时状态、换 currentID、按新照片重算预览。
     func performActivate(_ id: String?) {
+        toneControlFocus = nil
         stopSharpDetail()
         stopTargetedMix()
         localPickTask?.cancel()

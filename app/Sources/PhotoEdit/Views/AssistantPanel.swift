@@ -203,6 +203,17 @@ struct AssistantPanel: View {
                         store.openAssistantLocalControls(region)
                     }.disabled(store.controlsBlocked || store.chatting)
                 }
+                let controls = store.toneControls(for: message)
+                if !controls.isEmpty {
+                    FlowLayout(spacing: 6) {
+                        ForEach(controls) { control in
+                            Button("微调" + control.title, systemImage: control.icon) { store.openToneControl(control) }
+                                .buttonStyle(.bordered).controlSize(.small)
+                                .disabled(store.controlsBlocked || store.chatting)
+                                .accessibilityIdentifier("tone-control-" + control.rawValue)
+                        }
+                    }
+                }
                 latestGradingControls
             }
         }
