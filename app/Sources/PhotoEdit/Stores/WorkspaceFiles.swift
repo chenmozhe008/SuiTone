@@ -91,18 +91,34 @@ extension WorkspaceStore {
     func export() {
         let items = targets
         guard !items.isEmpty else { return }
+        let options = exportOptions
         showExportOptions = false
-        Task { await performExport(items: items, options: exportOptions) }
+        Task { await performExport(items: items, options: options, trackFailures: true) }
     }
 
     @discardableResult
-    func performExport(items: [PhotoRecord], options: ExportOptions) async -> [String] {
-        let destination = URL(fileURLWithPath: exportFolder)
+    func performExport(items: [PhotoRecord], options: ExportOptions, trackFailures: Bool = false) async -> [String] {
+        let jobs = items.enumerated().map { ExportJob(index: $0.offset, photo: $0.element) }
+        return await performExport(jobs: jobs, destination: exportFolder, options: options, trackFailures: trackFailures)
+    }
+
+    @discardableResult
+    func retryFailedExport() async -> [String] {
+        guard !controlsBlocked, let report = exportFailureReport else { return [] }
+        var options = report.options
+        options.subfolder = ""
+        showExportFailures = false
+        return await performExport(jobs: report.issues.map(\.job), destination: report.directory,
+                                   options: options, trackFailures: true)
+    }
+
+    private func performExport(jobs: [ExportJob], destination: String, options: ExportOptions,
+                               trackFailures: Bool) async -> [String] {
         busy = true; status = "正在导出…"
         defer { busy = false }
         let progressTask = Task {
             while !Task.isCancelled {
-                if let (done,total,name) = try? await engine.progress(), total > 0 {
+                if let (done,total,name) = try? await engine.progress(), total > 0, !Task.isCancelled {
                     status = "导出 \(min(done + 1,total))/\(total) · \(name)"
                 }
                 try? await Task.sleep(for: .seconds(1))
@@ -111,16 +127,38 @@ extension WorkspaceStore {
         defer { progressTask.cancel() }
         do {
             var options = options; options.lut = false
-            let body: [String: Any] = ["items": try items.map { ["id": $0.assetID, "params": try EngineClient.object($0.parameters), "quality": try EngineClient.object($0.quality)] },
-                                       "destination": destination.path, "options": try EngineClient.object(options)]
+            let items: [[String: Any]] = try jobs.map { job in
+                ["id": job.photo.assetID, "output_index": job.index,
+                 "params": try EngineClient.object(job.photo.parameters), "quality": try EngineClient.object(job.photo.quality)]
+            }
+            let body: [String: Any] = ["items": items, "destination": destination,
+                                       "options": try EngineClient.object(options), "report_failures": trackFailures]
             let result: ExportResponse = try await engine.request("export", body: body)
             lastExport = result.directory
             status = Self.exportSummary(result)
-            if let failed = result.failed, !failed.isEmpty {
-                self.error = "有 \(failed.count) 张没有导出成功：" + failed.prefix(3).map(\.name).joined(separator: "、")
+            let failed = result.failed ?? []
+            if trackFailures {
+                let jobsByIndex = Dictionary(uniqueKeysWithValues: jobs.map { ($0.index, $0) })
+                let issues = failed.compactMap { failure -> ExportIssue? in
+                    guard let index = failure.outputIndex, let job = jobsByIndex[index] else { return nil }
+                    return ExportIssue(job: job, failure: failure)
+                }
+                exportFailureReport = issues.isEmpty ? nil : ExportFailureReport(directory: result.directory, options: options, issues: issues)
+                if issues.count != failed.count { setExportFailureAlert(failed) }
+            } else if !failed.isEmpty {
+                setExportFailureAlert(failed)
             }
             return result.files
-        } catch { self.error = error.localizedDescription; return [] }
+        } catch {
+            status = "导出失败"
+            self.error = error.localizedDescription
+            return []
+        }
+    }
+
+    private func setExportFailureAlert(_ failed: [ExportFailure]) {
+        let detail = failed.prefix(3).map { "\($0.name)\n\($0.error)" }.joined(separator: "\n\n")
+        error = "导出失败 \(failed.count) 张\n\n" + detail
     }
 
     func openInPhotoshop(_ path: String) {

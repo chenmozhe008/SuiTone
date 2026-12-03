@@ -1,5 +1,37 @@
 import SwiftUI
 
+struct ExportFailureSheet: View {
+    @Bindable var store: WorkspaceStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        if let report = store.exportFailureReport {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("导出失败 \(report.issues.count) 张").font(.title2.weight(.semibold))
+                Text(report.directory).font(.callout).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle).help(report.directory)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(report.issues) { issue in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(issue.failure.name).font(.callout.weight(.semibold))
+                                Text(issue.failure.error).font(.callout).foregroundStyle(.secondary)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }.textSelection(.enabled)
+                }.frame(minHeight: 70, maxHeight: 260)
+                HStack {
+                    Spacer()
+                    Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("重试失败照片") { Task { await store.retryFailedExport() } }
+                        .buttonStyle(.borderedProminent).disabled(store.controlsBlocked)
+                        .accessibilityIdentifier("export-retry-failed")
+                }
+            }.padding(22).frame(width: 500)
+        }
+    }
+}
+
 /// 导出：左边预设，右边按用途分组的设置。选预设只是填好右边，右边随时可改。
 struct ExportSheet: View {
     @Bindable var store: WorkspaceStore

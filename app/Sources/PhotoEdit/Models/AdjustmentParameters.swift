@@ -472,6 +472,24 @@ struct ExportResponse: Decodable, Sendable {
 struct ExportFailure: Decodable, Sendable {
     var name: String
     var error: String
+    var outputIndex: Int? = nil
+}
+
+struct ExportJob {
+    let index: Int
+    let photo: PhotoRecord
+}
+
+struct ExportIssue: Identifiable {
+    let job: ExportJob
+    let failure: ExportFailure
+    var id: Int { job.index }
+}
+
+struct ExportFailureReport {
+    let directory: String
+    let options: ExportOptions
+    let issues: [ExportIssue]
 }
 
 struct ProjectRecipe: Codable {

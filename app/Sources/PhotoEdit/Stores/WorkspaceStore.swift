@@ -292,6 +292,7 @@ final class WorkspaceStore {
     var repairRevision = 0
     var exportOptions = ExportOptions()
     var showExportOptions = false
+    var showExportFailures = false
     var showSyncOptions = false
     var showWebImport = false
     var showCull = false
@@ -321,6 +322,7 @@ final class WorkspaceStore {
     var syncGroups = WorkspaceStore.savedSyncGroups()
     var copiedSettings: CopiedSettings?
     var lastExport: String?
+    var exportFailureReport: ExportFailureReport?
     var undoChanges: [WorkspaceChange] = []
     var redoChanges: [WorkspaceChange] = []
     /// 历史面板里高亮「当前停在哪一步」；nil 表示还在原始导入状态（没做过任何改动）。

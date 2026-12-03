@@ -853,12 +853,15 @@ class Engine:
         top=min(max(0,round(y*height-h/2)),height-h)
         return left,top,left+w,top+h
 
-    def export(self, items, destination, options):
+    def export(self, items, destination, options, report_failures=False):
         if not items: raise ValueError('没有可导出的照片')
         output_format=options.get('format') or 'jpeg'
         if output_format not in ['jpeg','png','psd','raw_xmp']:raise ValueError('导出格式仅支持 JPEG、PNG、PSD 和 RAW 加 XMP')
         import export_output
         settings=export_output.parse(options)
+        positions=[item.get('output_index',index) for index,item in enumerate(items)]
+        if any(type(position) is not int or position<0 for position in positions) or len(set(positions))!=len(positions):
+            raise ValueError('导出编号位置无效')
         qualities=[quality_settings(i.get('quality',dict(denoise=options.get('denoise',False),scale=options.get('scale',1)))) for i in items]
         folder=Path(destination).expanduser().resolve(strict=True)
         if not folder.is_dir(): raise ValueError('请选择导出文件夹')
@@ -866,7 +869,7 @@ class Engine:
         self.progress=dict(done=0,total=len(items),name='准备导出')
         state=dict(done=0);lock=RLock();reserved=set()
         def one(job):
-            index,(item,quality)=job
+            index,item,quality=job
             known=self.assets.get(item['id'])
             name=known.path.name if known else f'照片 {index+1}'
             try:
@@ -875,12 +878,15 @@ class Engine:
                 with lock:self.progress=dict(done=state['done'],total=len(items),name=name)
                 return self.export_one(asset,item,quality,index,batch,output_format,settings,options,lock,reserved)
             except (OSError,ValueError,MemoryError) as error:
-                return dict(name=name,error=str(error))
+                message=str(error) or '渲染照片时内存不足'
+                if isinstance(error,FileNotFoundError) and known is not None and error.filename==str(known.path):
+                    message=f'找不到原片「{name}」。请将照片放回原位置后重试。'
+                return dict(name=name,error=message,output_index=index)
             finally:
                 with lock:
                     state['done']+=1
                     self.progress=dict(done=state['done'],total=len(items),name=name)
-        jobs=list(enumerate(zip(items,qualities)))
+        jobs=list(zip(positions,items,qualities))
         workers=1
         if output_format!='raw_xmp' and not (output_format=='psd' and settings['psd_depth']==16):
             try:workers=export_workers(self.asset(items[0]['id']),len(items))
@@ -891,7 +897,7 @@ class Engine:
         else:outcomes=[one(job) for job in jobs]
         files=[o for o in outcomes if isinstance(o,str)]
         failed=[o for o in outcomes if isinstance(o,dict)]
-        if failed and not files:raise ValueError(failed[0]['error'])
+        if failed and not files and not report_failures:raise ValueError(failed[0]['error'])
         return dict(directory=str(batch),files=files,failed=failed,skipped=sum(o is None for o in outcomes),
                     lut_note='LUT 只包含全局曝光、对比与饱和；分区、自动黑白点、去雾、修补和人像不包含在内。')
 
@@ -1236,7 +1242,8 @@ def serve(root, token, watch_stdin=True):
                     elif self.path=='/manual-mask-overlay': result=engine.manual_mask_overlay(data['id'],data['params'],data['name'])
                     elif self.path=='/adopt-generated': result=engine.adopt_generated(data['id'],data['path'])
                     elif self.path=='/render-full': result=engine.render_full_png(data['id'],data.get('params',{}),data.get('quality'))
-                    elif self.path=='/export': result=engine.export(data['items'],data['destination'],data.get('options',{}))
+                    elif self.path=='/export': result=engine.export(data['items'],data['destination'],data.get('options',{}),
+                                                                  report_failures=data.get('report_failures') is True)
                     elif self.path=='/restore':
                         p=parameters(data.get('params',{}))
                         asset=engine.import_one(Path(data['path']).resolve(strict=True))

@@ -72,6 +72,7 @@ struct ContentView: View {
         .sheet(isPresented: $store.showShortcuts) { ShortcutsSheet().preferredColorScheme(.dark) }
         .sheet(isPresented: $store.showAutoImport) { AutoImportSheet(store: store).preferredColorScheme(.dark) }
         .sheet(isPresented: $store.showExportOptions) { ExportSheet(store: store).preferredColorScheme(.dark) }
+        .sheet(isPresented: $store.showExportFailures) { ExportFailureSheet(store: store).preferredColorScheme(.dark) }
         .sheet(isPresented: Binding(get: { store.settingsTab != nil }, set: { if !$0 { store.settingsTab = nil } })) {
             SettingsSheet(store: store)
         }
@@ -288,6 +289,11 @@ private struct WorkspaceStatus: View {
             if let path = store.lastExport {
                 Button("显示导出") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path) }
                     .font(.caption).buttonStyle(.link)
+            }
+            if let report = store.exportFailureReport {
+                Button("查看 \(report.issues.count) 张失败照片") { store.showExportFailures = true }
+                    .font(.caption).buttonStyle(.link).disabled(store.controlsBlocked)
+                    .accessibilityIdentifier("export-failed-details")
             }
         }.padding(.horizontal, 16).frame(height: 44).background(Color(white: 0.12))
     }
