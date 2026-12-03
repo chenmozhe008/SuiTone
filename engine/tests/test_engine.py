@@ -19,6 +19,18 @@ from lut import base_lut,write_cube,read_cube,apply
 
 
 class EngineTests(unittest.TestCase):
+    def test_tone_representatives_use_each_scene_and_skip_bad_samples_when_possible(self):
+        from cull import tone_representatives
+        def metrics(scene,median,focus,shadow=0,highlight=0):
+            return dict(scene=scene,median=median,focus=focus,shadow=shadow,highlight=highlight)
+        result=tone_representatives([
+            ('blurred',metrics('portrait',115,1)),
+            ('clipped',metrics('portrait',114,100,highlight=.5)),
+            ('good',metrics('portrait',113,57)),
+            ('night',metrics('night',30,39,shadow=.43)),
+        ])
+        self.assertEqual(result,[dict(scene='portrait',count=3,asset_id='good'),dict(scene='night',count=1,asset_id='night')])
+
     def test_face_fill_leaves_pixels_outside_its_mask_exactly_unchanged(self):
         from portrait import adjust_lab
         rng=np.random.default_rng(541)

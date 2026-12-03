@@ -302,6 +302,20 @@ class AssistantBridge:
         targets=data.get('targets')
         if not isinstance(targets,list) or not 0<len(targets)<=100:raise ValueError('请选择 1–100 张照片')
         if len({t['id'] for t in targets})!=len(targets):raise ValueError('目标照片重复')
+        album=data.get('album_summary')
+        if album is not None:
+            counts={'total','selected','adjusted','unavailable'}
+            scenes={'portrait','group','landscape','night','scene'}
+            if len(targets)!=1 or not isinstance(album,dict) or set(album)!=counts|{'scenes'}:
+                raise ValueError('样片对话的图集摘要无效')
+            total=album['total']
+            if type(total) is not int or total<1 or any(type(album[field]) is not int or not 0<=album[field]<=total for field in counts):
+                raise ValueError('图集数量无效')
+            distribution=album['scenes']
+            if (not isinstance(distribution,dict) or set(distribution)-scenes
+                    or any(type(n) is not int or not 0<n<=album['total'] for n in distribution.values())
+                    or sum(distribution.values())>album['total']):
+                raise ValueError('图集场景数量无效')
         for item in targets:
             self.engine.asset(item['id']);item['params']=parameters(item['params'])
             item['quality']=quality_settings(item.get('quality'))
@@ -379,6 +393,9 @@ class AssistantBridge:
                 system=SYSTEM.replace('你拿到的是本地分析摘要和当前参数，没有看到照片本身，不得声称看过细节或把统计推断当成事实。',
                     '你能看到按顺序附带的预览图，图像标签在 images 列表中；只能依据可见内容和本地分析判断。')
             else:system=SYSTEM
+            if data.get('album_summary') is not None:
+                context['album_summary']=data['album_summary']
+                system+='\n这是为一批照片确定起始风格的样片定调。场景摘要仅用于说明背景，你只收到一张代表照片。请仅为这一张给出两到三个可比较的 variants，其他照片留给用户确认。'
             taste=str(data.get('taste_preference') or '').strip()
             if taste:
                 system+=f'\n用户的个人审美偏好（平时优先遵循，除非本次对话明确要求相反风格）：{taste[:300]}'

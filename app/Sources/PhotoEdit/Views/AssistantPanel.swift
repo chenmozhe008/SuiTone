@@ -221,7 +221,7 @@ struct AssistantPanel: View {
     }
 
     private func variantCard(_ variant: VariantPreview, isSelected: Bool) -> some View {
-        Button { store.applyVariant(variant) } label: {
+        Button { store.applyVariant(variant, checkBatch: true) } label: {
             VStack(alignment: .leading, spacing: 5) {
                 ZStack(alignment: .topTrailing) {
                     LocalPhoto(path: variant.preview, fill: true)
@@ -279,7 +279,7 @@ struct AssistantPanel: View {
                                 .contentShape(Capsule())
                         }.buttonStyle(.plain).disabled(store.chatting || store.controlsBlocked)
                             .help("把这次 AI 调出的色调存进「我的风格」，以后一键复用")
-                        let otherCount = store.photos.filter { $0.id != photo.id && !$0.isMissing }.count
+                        let otherCount = store.included.filter { $0.id != photo.id && !$0.isMissing }.count
                         if otherCount > 0 {
                             Button { store.proposeBatchToneSync(from: photo) } label: {
                                 Label("应用到其余 \(otherCount) 张", systemImage: "square.on.square")
@@ -693,6 +693,7 @@ private struct BatchToneCardView: View {
     @Bindable var store: WorkspaceStore
     let messageID: UUID
     let card: BatchToneCard
+    @State private var representativeID: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -705,11 +706,42 @@ private struct BatchToneCardView: View {
                         .buttonStyle(.bordered).disabled(store.chatting || store.controlsBlocked)
                 }
             } else if card.state == "chooseSample" {
+                if let overview = card.overview {
+                    Text("\(overview.total) 张 · \(overview.adjusted) 张已有调色"
+                         + (overview.unavailable == 0 ? "" : " · \(overview.unavailable) 张待复核"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if card.overviewPending {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在找各场景的代表样片").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(card.representatives) { item in
+                    Button {
+                        representativeID = representativeID == item.id ? nil : item.id
+                    } label: {
+                        HStack(spacing: 8) {
+                            LocalPhoto(path: item.thumbnail, fill: true).frame(width: 42, height: 32)
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(CullMetrics.sceneTitle(item.scene) + " · \(item.count) 张").font(.caption.weight(.medium))
+                                Text(item.name).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            if representativeID == item.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(.cyan) }
+                        }.padding(5).contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(store.chatting || store.controlsBlocked)
+                }
                 FlowLayout(spacing: 8) {
-                    Button("先调一张样片") { store.chooseBatchToneSample(messageID: messageID, makeNew: true) }
+                    Button(card.representatives.isEmpty ? "先调一张样片" : "生成样片方向") {
+                        store.chooseBatchToneSample(messageID: messageID, makeNew: true, representativeID: representativeID)
+                    }
                         .buttonStyle(.borderedProminent)
-                        .disabled(store.chatting || store.controlsBlocked || !store.assistantReady || !store.visionEnabled)
-                    Button("沿用当前样张") { store.chooseBatchToneSample(messageID: messageID, makeNew: false) }
+                        .disabled(card.overviewPending || store.chatting || store.controlsBlocked || !store.assistantReady || !store.visionEnabled)
+                    Button(representativeID == nil ? "沿用当前样张" : "沿用所选样张") {
+                        store.chooseBatchToneSample(messageID: messageID, makeNew: false, representativeID: representativeID)
+                    }
                         .buttonStyle(.bordered).disabled(store.chatting || store.controlsBlocked)
                 }
             } else if card.state == "dismissed" {

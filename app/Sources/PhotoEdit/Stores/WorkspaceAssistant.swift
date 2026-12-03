@@ -93,14 +93,17 @@ extension WorkspaceStore {
         sendAssistant(message, items: items)
     }
 
-    func sendAssistant(_ message: String, items: [PhotoRecord]) {
+    func sendAssistant(_ message: String, items: [PhotoRecord],
+                       overview: BatchToneOverview? = nil, sampleScope: BatchToneScope? = nil) {
         finishEditing()
+        let album = currentAlbumID
         let undoCandidate = undoChanges.last
         let undoAvailable = undoCandidate.map { Set($0.before.keys).isSubset(of: Set(items.map(\.id))) } ?? false
-        let referenceIDs = references.map(\.id), scopes = referenceScopes, only = matchOnly
+        let referenceIDs = sampleScope == nil ? references.map(\.id) : []
+        let scopes = referenceScopes, only = matchOnly
         let provider = assistantProvider, sendImages = visionEnabled, credentials = apiCredentials
         let repair: (id: String, operation: RemovalOperation)? = {
-            guard validRepairSelection, let photo = current, let box = selectionBox,
+            guard sampleScope == nil, validRepairSelection, let photo = current, let box = selectionBox,
                   items.contains(where: { $0.id == photo.id }) else { return nil }
             return (photo.assetID, removalOperation(box))
         }()
@@ -118,6 +121,7 @@ extension WorkspaceStore {
                                                  "quality": try EngineClient.object($0.quality)] },
                     "reference_ids": referenceIDs, "undo_available": undoAvailable, "image_consent": sendImages]
                 if !taste.isEmpty { body["taste_preference"] = taste }
+                if let overview { body["album_summary"] = try EngineClient.object(overview) }
                 if let repair {
                     var selection = try EngineClient.object(repair.operation)
                     selection.removeValue(forKey: "classes"); selection.removeValue(forKey: "keep")
@@ -130,12 +134,13 @@ extension WorkspaceStore {
                 if assistantCancellationRequested { await cancelAssistantJob(started.id) }
                 while !Task.isCancelled {
                     let result: AssistantJob = try await engine.get("assistant-status", query: [URLQueryItem(name: "id", value: started.id)])
+                    if sampleScope != nil, currentAlbumID != album { await cancelAssistantJob(started.id); return }
                     if assistantCancellationRequested {
                         chatMessages.append(ChatMessage(role: "assistant", text: "已取消，本次没有应用调整。"))
                         return
                     }
                     if result.state == "done" {
-                        if let generation = result.generation {
+                        if let generation = result.generation, sampleScope == nil {
                             let photo = items.first(where: { $0.id == currentID }) ?? items[0]
                             chatMessages.append(ChatMessage(role: "assistant", text: result.reply ?? "这个要求需要生成新图。",
                                 generation: GenerationCard(photoID: photo.id, prompt: generation.prompt)))
@@ -143,7 +148,11 @@ extension WorkspaceStore {
                         }
                         if let variants = result.variants, !variants.isEmpty {
                             assistantApplying = true; assistantPhase = "正在生成方案预览"
-                            await self.presentVariants(variants, reply: result.reply, items: items)
+                            await self.presentVariants(variants, reply: result.reply, items: items, sampleScope: sampleScope)
+                            return
+                        }
+                        if sampleScope != nil {
+                            chatMessages.append(ChatMessage(role: "assistant", text: "这次没有生成可对比的样片方向，可以重新生成。"))
                             return
                         }
                         assistantApplying = true; assistantPhase = "正在应用调整"
@@ -174,7 +183,9 @@ extension WorkspaceStore {
         }
     }
 
-    func presentVariants(_ variants: [AssistantVariant], reply: String?, items: [PhotoRecord]) async {
+    func presentVariants(_ variants: [AssistantVariant], reply: String?, items: [PhotoRecord],
+                         sampleScope: BatchToneScope? = nil) async {
+        let album = currentAlbumID
         var groups: [String: UUID] = [:]
         var previews: [VariantPreview] = [], failures: [String] = []
         for variant in variants {
@@ -197,14 +208,22 @@ extension WorkspaceStore {
         guard !assistantCancellationRequested, !Task.isCancelled else {
             chatMessages.append(ChatMessage(role: "assistant", text: "已取消，本次没有应用调整。")); return
         }
+        if sampleScope != nil {
+            guard currentAlbumID == album else { return }
+            guard previews.count >= 2 else {
+                chatMessages.append(ChatMessage(role: "assistant",
+                    text: "样片方向至少需要两张预览才能对照，可以重新生成。", notes: failures))
+                return
+            }
+        }
         let message = previews.isEmpty ? "没有生成可用的方案预览。" : "已生成 \(previews.count) 个方案，点击预览应用。"
         let explanation = reply?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         chatMessages.append(ChatMessage(role: "assistant", text: message + (explanation.isEmpty ? "" : "\n" + explanation),
-                                        notes: failures, variants: previews))
+                                        notes: failures, variants: previews, sampleBatchScope: sampleScope))
         status = previews.isEmpty ? "方案预览未完成" : "已生成方案，选择后应用"
     }
 
-    func applyVariant(_ variant: VariantPreview) {
+    func applyVariant(_ variant: VariantPreview, checkBatch: Bool = false) {
         guard !controlsBlocked, !chatting else { return }
         finishEditing()
         guard currentID == variant.photoID, let source = current else {
@@ -220,16 +239,25 @@ extension WorkspaceStore {
         variantApplied[variant.group, default: []].append(prepared.snapshot)
         let changeID = recordChange("应用方案：" + variant.title, before: [source.id: snapshot])
         // 原地更新该条多方案消息的选中态、参数明细和撤销按钮，不再每次点击都刷一条新气泡。
+        var batchScope: BatchToneScope?
         if let index = chatMessages.lastIndex(where: { $0.variants.contains(where: { $0.id == variant.id }) }) {
             chatMessages[index].selectedVariantID = variant.id
             chatMessages[index].notes = variant.notes
             chatMessages[index].changeID = changeID
             chatMessages[index].wasUndone = false
+            if checkBatch { batchScope = chatMessages[index].sampleBatchScope }
         }
         NSApp?.keyWindow?.makeFirstResponder(nil)
         syncAlbum()
         status = "正在预览并应用方案：" + variant.title
         refreshGrid()
+        if let batchScope {
+            for i in chatMessages.indices where chatMessages[i].batchTone?.sourcePhotoID == source.id
+                && chatMessages[i].batchTone?.state == "proposed" {
+                chatMessages[i].batchTone?.state = "dismissed"
+            }
+            proposeBatchToneSync(from: prepared, scope: batchScope)
+        }
     }
 
     /// 对话页有多套方案时，按 ←/→ 直接在方案间切换预览（单张照片或已点选过方案时优先切方案）。
