@@ -82,7 +82,13 @@ extension WorkspaceStore {
         if handleBatchToneRequest(message) { return }
         let items = BatchToneRequest.explicitlySelected(message) ? selected.filter { !$0.isMissing } : targets
         guard !items.isEmpty else { return }
-        guard assistantReady, visionEnabled else { return }
+        guard assistantReady, visionEnabled else {
+            if let command = LocalToneCommand.interpret(message) {
+                chatDraft = ""
+                sendLocalTone(command, message: message, items: items)
+            }
+            return
+        }
         chatDraft = ""
         sendAssistant(message, items: items)
     }
@@ -265,8 +271,9 @@ extension WorkspaceStore {
                               repair: (id: String, operation: RemovalOperation)? = nil, undoCandidate: UUID? = nil,
                               review: (([PhotoRecord]) async throws -> [AssistantChange])? = nil,
                               reviewFeedback: (() -> String?)? = nil,
-                              preserveExactValues: Bool = false) async {
+                              preserveExactValues: Bool = false, localTone: Bool = false) async {
         guard !assistantCancellationRequested else { return }
+        let look = localTone ? "本机调色" : "AI 调整"
         // 先结束正在拖动的滑块，让撤销目标与当前状态包含用户的最新手动编辑。
         if !(result.changes ?? []).isEmpty { finishEditing() }
         let requestedUndo = (result.changes ?? []).flatMap { $0.operations ?? [] }.contains { $0.kind == "undo" }
@@ -295,7 +302,7 @@ extension WorkspaceStore {
             do {
                 var prepared = source, notes = change.notes
                 if change.params != source.parameters {
-                    prepared = try await prepareOperation(.parameters(change.params, name: "AI 调整", notes: change.notes), on: prepared)
+                    prepared = try await prepareOperation(.parameters(change.params, name: look, notes: change.notes), on: prepared)
                 }
                 for operation in change.operations ?? [] {
                     let op: PhotoOperation
@@ -363,7 +370,7 @@ extension WorkspaceStore {
                             details.append(photo.imported.name + "：复看涉及未请求的参数，已跳过复看调整")
                             continue
                         }
-                        let updated = try await prepareOperation(.parameters(change.params, name: "AI 调整", notes: notes + change.notes), on: photo)
+                        let updated = try await prepareOperation(.parameters(change.params, name: look, notes: notes + change.notes), on: photo)
                         preparedResults[index] = (updated, origin, notes + change.notes)
                     }
                 }
@@ -386,7 +393,7 @@ extension WorkspaceStore {
             affectedPhotos.append(prepared.imported.name)
             details += [prepared.imported.name] + notes
         }
-        let changeID = recordChange("AI 对话调整", before: appliedBefore)
+        let changeID = recordChange(localTone ? look : "AI 对话调整", before: appliedBefore)
         let proposedChanges = result.changes?.count ?? 0
         let skipped = proposedChanges - affectedPhotos.count
         let reply: String
@@ -405,7 +412,7 @@ extension WorkspaceStore {
         }
         else {
             let feedback = reviewAccepted ? (reviewFeedback?()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") : ""
-            reply = "已完成调整。" + (skipped > 0 ? " \(skipped) 张未调整，请查看原因。" : "")
+            reply = (localTone ? "已在本机完成调整。" : "已完成调整。") + (skipped > 0 ? " \(skipped) 张未调整，请查看原因。" : "")
                 + (feedback.isEmpty ? "" : "\n复看时：" + feedback)
                 + (reviewFailure.map { "\n" + $0 } ?? "")
         }
@@ -413,7 +420,8 @@ extension WorkspaceStore {
         if let selection = result.selection, selection != "none" { showLocalOverlay(selection); loadAnalysis() }
         else { showLocalOverlay(nil); showOriginal = false }
         schedulePreview(); refreshGrid()
-        status = appliedBefore.isEmpty ? "AI 已回复" : "AI 已调整 \(appliedBefore.count) 张 · 可整批撤销"
+        let source = localTone ? "本机" : "AI"
+        status = appliedBefore.isEmpty ? source + "已回复" : "\(source)已调整 \(appliedBefore.count) 张 · 可整批撤销"
     }
 
     private func reviewKeepsRequestedParameters(original: AdjustmentParameters, first: AdjustmentParameters,

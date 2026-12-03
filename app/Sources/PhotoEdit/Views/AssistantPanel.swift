@@ -113,7 +113,7 @@ struct AssistantPanel: View {
                         Button { store.chooseImport(reference: true) } label: {
                             Label(store.references.isEmpty ? "参考图" : "参考图 \(store.references.count)", systemImage: "photo.badge.plus")
                         }.buttonStyle(.plain).foregroundStyle(.secondary).help("添加一张参考图，说“照参考图调”")
-                        Text("作用于\(store.scopeLabel)").foregroundStyle(.secondary)
+                        Text((usesLocalTone ? "本机 · " : "") + "作用于\(store.scopeLabel)").foregroundStyle(.secondary)
                         Spacer()
                         if store.chatting {
                             Button { store.cancelChat() } label: {
@@ -165,7 +165,12 @@ struct AssistantPanel: View {
         let message = store.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         return !store.chatting && !store.controlsBlocked && !store.targets.isEmpty && !message.isEmpty
             && ((store.assistantReady && store.visionEnabled)
+                || usesLocalTone
                 || (store.photos.count > 1 && BatchToneRequest.interpret(message) != nil))
+    }
+
+    private var usesLocalTone: Bool {
+        (!store.assistantReady || !store.visionEnabled) && LocalToneCommand.interpret(store.chatDraft) != nil
     }
 
     @ViewBuilder
@@ -192,6 +197,11 @@ struct AssistantPanel: View {
                 if store.portraitChange(for: message) {
                     Button("去微调人脸补光", systemImage: "slider.horizontal.3") { store.openPortraitControls() }
                         .disabled(store.controlsBlocked || store.chatting)
+                }
+                if let region = store.localChangeRegion(for: message) {
+                    Button("去微调" + RegionNames.title(region), systemImage: "slider.horizontal.3") {
+                        store.openAssistantLocalControls(region)
+                    }.disabled(store.controlsBlocked || store.chatting)
                 }
                 latestGradingControls
             }
