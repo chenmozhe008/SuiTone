@@ -58,7 +58,10 @@ struct InspectorView: View {
             }
         }.background(Color(white: 0.15))
             .onChange(of: store.inspectorTab) { old, tab in
-                if tab != "adjust" { store.stopTargetedMix(); store.stopSharpDetail() }
+                if tab != "adjust" {
+                    store.stopTargetedMix(); store.stopSharpDetail()
+                    store.toneControlFocus = nil
+                }
                 store.finishRepairTransition(to: tab)
                 if old == "adjust" { store.portraitEditingPhotoID = nil }
                 if old == "cutout" { store.clearRepairSelection() }

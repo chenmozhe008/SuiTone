@@ -2,6 +2,8 @@ import SwiftUI
 
 struct ColorAdjustmentTools: View {
     @Bindable var store: WorkspaceStore
+    @Binding var mixExpanded: Bool
+    @Binding var wheelsExpanded: Bool
     @State private var mixChannel: HSLMixChannel = .saturation
     @State private var tonalRange: TonalRange = .midtones
 
@@ -15,18 +17,18 @@ struct ColorAdjustmentTools: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Divider()
-            DisclosureGroup {
+            DisclosureGroup(isExpanded: $mixExpanded) {
                 mixingControls.padding(.top, 10)
             } label: {
                 toolLabel("八色混色", edited: parameters.hsl.values.contains { $0.values.contains { $0 != 0 } })
-            }
+            }.id(ToneControlDestination.hsl)
             Divider()
-            DisclosureGroup {
+            DisclosureGroup(isExpanded: $wheelsExpanded) {
                 wheelControls.padding(.top, 10)
             } label: {
                 toolLabel("色轮", edited: TonalRange.allCases.contains { parameters[keyPath: $0.chroma] > 0 }
                     || parameters.colorBalance != 0)
-            }
+            }.id(ToneControlDestination.wheels)
         }
     }
 
