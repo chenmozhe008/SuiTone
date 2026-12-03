@@ -30,7 +30,7 @@ DEFAULTS = dict(water=[54., -17., -7.], water_var=.6, dehaze_amt=1., sky_hue=-10
                 autumn=.25, black_white=.5, contrast=1., exposure=0., saturation=1.,
                 skin_protect=True, smooth=0., bright=0., face_light=0., skin_deyellow=0., skin_rosy=0.,
                 skin_spot_fade=0., group_face_balance=0.,
-                match_strength=1., enabled={}, regions={},auto_dehaze=True,
+                match_strength=1., skin_match=None, enabled={}, regions={},auto_dehaze=True,
                 temperature=0.,tint=0.,highlights=0.,shadows=0.,effect_strength=1.,
                 shadow_hue=-160.,shadow_chroma=0.,highlight_hue=65.,highlight_chroma=0.,fade=0.,
                 midtone_hue=0.,midtone_chroma=0.,color_balance=0.,clarity=0.,hsl={},
@@ -121,6 +121,15 @@ def parameters(raw):
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or not low <= value <= high:
             raise ValueError('参数超出可用范围')
     for key, limits in LIMITS.items(): number(p[key], *limits)
+    if p['skin_match'] is not None:
+        recipe = p['skin_match']
+        if not isinstance(recipe,dict) or set(recipe)-{'a_shift','b_shift','strength','geometry'}:
+            raise ValueError('肤色匹配参数格式无效')
+        number(recipe.get('a_shift'),-12,12)
+        number(recipe.get('b_shift'),-12,12)
+        number(recipe.get('strength'),0,1)
+        if 'geometry' in recipe:
+            checked_geometry(recipe['geometry'])
     if not isinstance(p['skin_protect'], bool): raise ValueError('肤色开关格式不正确')
     if not isinstance(p['auto_dehaze'], bool): raise ValueError('场景建议开关格式不正确')
     if not isinstance(p['water'], list) or len(p['water']) != 3: raise ValueError('水色需要三个 Lab 数值')
@@ -435,6 +444,7 @@ class Engine:
         return result, False
 
     def analyze(self, key):
+        from match import face_match_mask
         from portrait import facial_spot_correction,group_face_lift
         start=perf_counter(); a, cached=self.analysis(key)
         overlays={}
@@ -445,6 +455,10 @@ class Engine:
         regions = a.summary()
         face_area = float(np.count_nonzero(a.face_light_mask) / a.face_light_mask.size)
         regions['face-light'] = dict(area=face_area, confidence=float(a.face_light_mask.max()), available=face_area > 0)
+        skin_mask = face_match_mask(a)
+        selected_skin = skin_mask > .65
+        regions['skin'] = dict(area=float(selected_skin.mean()), confidence=float(skin_mask.max()),
+                               available=np.count_nonzero(selected_skin) >= 32)
         corrections=facial_spot_correction(a)
         spot_area=float((corrections[...,1]>.5).mean()) if corrections is not None else 0.
         regions['face-spots']=dict(area=spot_area, confidence=1. if spot_area else 0., available=spot_area>0)
@@ -615,7 +629,7 @@ class Engine:
         # 先保留对象引用；LRU 淘汰只释放缓存，不会改变正在使用的分析。
         refs=[self.analysis(k)[0] for k in references]
         scopes=reference_scopes or {}
-        if any(v not in ['water','sky','land','person','all'] for v in scopes.values()):
+        if any(v not in ['water','sky','land','person','skin','all'] for v in scopes.values()):
             raise ValueError('参考图适用区域无效')
         return match(target,refs,parameters(raw),only,
                      [None if scopes.get(k,'all')=='all' else scopes[k] for k in references])

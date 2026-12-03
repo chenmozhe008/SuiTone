@@ -28,6 +28,7 @@ extension WorkspaceStore {
         result.manualMasks = existing.manualMasks; result.local = existing.local
         result.skinSpotFade = existing.skinSpotFade
         result.groupFaceBalance = existing.groupFaceBalance
+        result.skinMatch = existing.skinMatch
         if (existing.skinSpotFade != 0 || existing.groupFaceBalance != 0), let portrait = existing.enabled["portrait"] {
             result.enabled["portrait"] = portrait
         }
@@ -78,8 +79,10 @@ extension WorkspaceStore {
                 throw EngineError(message: result.notes.first ?? "参考图和照片没有可匹配的共同区域")
             }
             prepared.parameters = result.params
-            prepared.lookName = result.learned.isEmpty ? photo.lookName : "参考匹配"
-            prepared.notes = result.notes + result.learned.map { "已学习" + RegionNames.title($0) + "的颜色与影调" }
+            prepared.lookName = "参考匹配"
+            prepared.notes = result.notes + result.learned.filter { $0 != "skin" }.map {
+                "已学习" + RegionNames.title($0) + "的颜色与影调"
+            }
             let rendered: PreviewResponse = try await engine.request("preview", body: ["id": photo.assetID,
                 "params": try EngineClient.object(prepared.parameters), "quality": try EngineClient.object(photo.quality)])
             prepared.previewPath = rendered.preview

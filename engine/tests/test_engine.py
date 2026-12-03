@@ -1642,6 +1642,53 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(result['params'],p)
         self.assertEqual(result['learned'],[])
 
+    def test_skin_reference_respects_crop_after_restoring_full_frame(self):
+        from match import match
+        from render import render_full
+
+        size = (120, 100)
+        target = self.context(Image.new('RGB', size, (157, 121, 105)))
+        reference = self.context(Image.new('RGB', size, (176, 112, 101)))
+        mask = np.zeros((100, 120), np.float32)
+        mask[20:80, 10:45] = 1
+        mask[20:80, 75:110] = 1
+        target.face_light_mask = reference.face_light_mask = mask
+        params = dict(self.neutral_params(), crop=[0, 0, .5, 1], exposure=.1)
+
+        result = match(target, [reference], params, only='skin')
+        calibrated = parameters(result['params'])
+        self.assertEqual(result['learned'], ['skin'])
+        self.assertEqual(calibrated['skin_match']['geometry']['crop'], params['crop'])
+        self.assertEqual(calibrated['exposure'], .1)
+        self.assertEqual(calibrated['regions'], {})
+        before = np.asarray(render_full(target.image, dict(params, crop=None), target, band=27))
+        after = np.asarray(render_full(target.image, dict(calibrated, crop=None), target, band=27))
+        visible = mask.astype(bool)
+        visible[:, 60:] = False
+        np.testing.assert_array_equal(before[~visible], after[~visible])
+        self.assertTrue(np.all(np.any(before[visible] != after[visible], axis=-1)))
+        before_lab = rgb2lab(before / 255)[visible]
+        after_lab = rgb2lab(after / 255)[visible]
+        self.assertLess(np.max(np.abs(before_lab[:, 0] - after_lab[:, 0])), .5)
+
+    def test_skin_reference_unavailable_does_not_apply_another_scope(self):
+        from match import match
+
+        image = Image.new('RGB', (100, 100), (150, 110, 90))
+        target = self.context(image)
+        reference = self.context(image)
+        target.face_light_mask = np.zeros((100, 100), np.float32)
+        reference.face_light_mask = np.ones((100, 100), np.float32)
+        params = dict(self.neutral_params(), exposure=.2)
+
+        missing = match(target, [reference], params, reference_regions=['skin'])
+        self.assertEqual(missing['learned'], [])
+        self.assertEqual(missing['params'], params)
+        target.face_light_mask = reference.face_light_mask
+        excluded = match(target, [reference], params, only='skin', reference_regions=['sky'])
+        self.assertEqual(excluded['learned'], [])
+        self.assertEqual(excluded['params'], params)
+
     def context(self,image):
         context=Analysis.__new__(Analysis)
         context.image=image;context.rgb=np.asarray(image,dtype=float)/255;context.lab=rgb2lab(context.rgb);context.dehazed=None

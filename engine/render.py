@@ -46,6 +46,10 @@ def render_full(image,params,preview,pixels=None,band=384,box=None,depth=8):
     if params.get('group_face_balance') and enabled.get('portrait',True):
         from portrait import group_face_lift
         group_lift=group_face_lift(preview)
+    reference_face_mask=None
+    if params.get('skin_match') and params['skin_match']['strength']:
+        from match import face_match_mask
+        reference_face_mask=face_match_mask(preview,params['skin_match'].get('geometry'))
     for core_top in range(first_band,last_y,band):
         core_bottom=min(height,core_top+band)
         top,bottom=max(0,core_top-margin),min(height,core_bottom+margin)
@@ -60,6 +64,7 @@ def render_full(image,params,preview,pixels=None,band=384,box=None,depth=8):
         context.region=lambda name:getattr(context,name)
         context.facial_spots=None if facial_spots is None else rows(facial_spots,width,height,top,bottom)
         context.group_lift=None if group_lift is None else rows(group_lift,width,height,top,bottom)
+        context.face_match_mask=None if reference_face_mask is None else rows(reference_face_mask,width,height,top,bottom)
         context.lab=rgb2lab(rgb) if (params.get('skin_protect') or params.get('smooth') or params.get('bright')
                                      or params.get('face_light') or params.get('skin_deyellow') or params.get('skin_rosy')
                                      or params.get('effect_strength',1)<1) else None
