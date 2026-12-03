@@ -176,14 +176,10 @@ struct ExportSheet: View {
                 row("图层") { Text("原图、移除杂物、AI 改图、调色结果各一层").foregroundStyle(.secondary) }
             }
             if store.exportOptions.format == "raw_xmp" {
-                row("说明") { Text("拷贝原始 RAW，同名 XMP 保存部分全局调色、曲线与锐化").foregroundStyle(.secondary) }
+                row("说明") { Text("拷贝原始 RAW，同名 XMP 保存部分全局调色、曲线、锐化和构图").foregroundStyle(.secondary) }
                 row("") { Text("跨软件的调色为近似对应。局部调整、修补和 AI 改图的效果可用 PSD 保存").foregroundStyle(.secondary) }
-                if store.targets.contains(where: { photo in
-                    let edit = photo.parameters
-                    return edit.rotation.truncatingRemainder(dividingBy: 360) != 0 || !edit.flip.isEmpty
-                        || (edit.rotationExpanded == true && abs(edit.angle) >= 0.01)
-                }) {
-                    row("构图") { Text("这批照片里有旋转或翻转的构图。可以用 PSD 保存当前取景。").foregroundStyle(.secondary) }
+                if store.targets.contains(where: { abs($0.parameters.angle) >= 0.01 }) {
+                    row("构图") { Text("带自由角度的照片可用 PSD 保存准确取景。").foregroundStyle(.secondary) }
                 }
             }
             if isJPEG {
