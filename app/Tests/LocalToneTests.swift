@@ -13,6 +13,9 @@ import Testing
         #expect(LocalToneCommand.interpret("把痘印淡一点，保留毛孔") == .fadeSkinSpots)
         #expect(LocalToneCommand.interpret("把痘印淡一点，背景也换了") == nil)
         #expect(LocalToneCommand.interpret("把合影里暗的脸提亮一点，亮的脸不动") == .balanceGroupFaces)
+        #expect(LocalToneCommand.interpret("照参考图调肤色，背景不动，只动我选的") == .matchSkinReference)
+        #expect(LocalToneCommand.interpret("照参考图调肤色，天空压暗") == nil)
+        #expect(LocalToneCommand.interpret("不要照参考图调肤色") == nil)
     }
 
     @Test func resultControlsFindOnlyTheChangedAdvancedPanels() {
@@ -26,6 +29,28 @@ import Testing
         #expect(ToneControlDestination.curves.group == "light")
         #expect(ToneControlDestination.hsl.group == "color")
         #expect(ToneControlDestination.sharpen.group == "texture")
+        after.skinMatch = SkinReferenceAdjustment(aShift: 3, bShift: 2, strength: 0.7)
+        #expect(ToneControlDestination.changed(from: before, to: after) == [.curves, .hsl, .sharpen, .skinReference])
+    }
+
+    @Test func skinReferenceStaysLocalAndExplainsMissingReference() async throws {
+        let store = WorkspaceStore()
+        store.providers = [AssistantProvider(id: "claude", title: "Claude Code", available: true)]
+        store.assistantProvider = "claude"
+        store.visionConsents.insert("claude")
+        #expect(store.assistantReady && store.visionEnabled)
+        let source = ImportedPhoto(id: "one", path: "/portrait.jpg", name: "portrait.jpg", thumbnail: "",
+                                   original: "", width: 1200, height: 1800, similarTo: nil)
+        store.photos = [PhotoRecord(imported: source, assetID: source.id)]
+        store.currentID = source.id
+        store.chatDraft = "照参考图调肤色，背景不动"
+        store.sendChat()
+        await store.assistantTask?.value
+        store.previewTask?.cancel()
+        let reply = try #require(store.chatMessages.last)
+        #expect(reply.text.contains("请先添加参考图"))
+        #expect(reply.affectedPhotos.isEmpty)
+        #expect(store.current?.parameters.skinMatch == nil && store.undoChanges.isEmpty)
     }
 
     @Test func localRequestUsesTheNormalHistoryAndUndoWithoutAProvider() async throws {
