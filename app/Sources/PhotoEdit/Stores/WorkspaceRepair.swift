@@ -23,7 +23,7 @@ extension WorkspaceStore {
         case "lasso" where repairPolygon.count >= 3:
             return RemovalOperation(box: box, polygon: repairPolygon)
         case "object" where repairPoint != nil:
-            return RemovalOperation(box: box, point: repairPoint)
+            return RemovalOperation(box: box, parts: [SelectionPart(point: repairPoint, foregroundPoint: true)])
         default:
             return RemovalOperation(box: box,
                 classes: repairMode == "classes" ? repairClasses.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } : nil,
@@ -78,7 +78,7 @@ extension WorkspaceStore {
         switch repairTool {
         case "brush": if let stroke = repairStrokes.last, !stroke.isEmpty { part = SelectionPart(strokes: [stroke], radius: brushSize) }
         case "lasso": if repairPolygon.count >= 3 { part = SelectionPart(polygon: repairPolygon) }
-        case "object": if let point = repairPoint { part = SelectionPart(point: point) }
+        case "object": if let point = repairPoint { part = SelectionPart(point: point, foregroundPoint: true) }
         case "mark":
             // 拖出来的是框，点一下的是物件：跟即梦的标记工具一个用法。
             if let b = selectionDraftBox, b[2] - b[0] > 0.008, b[3] - b[1] > 0.008 { part = SelectionPart(box: b) }
@@ -248,7 +248,8 @@ extension WorkspaceStore {
     func remove() {
         guard let photo = current, let box = selectionBox, !controlsBlocked, validRepairSelection else { return }
         finishEditing()
-        let operation = removalOperation(box)
+        var operation = removalOperation(box)
+        operation.repairView = photo.parameters.hasGeometry ? photo.parameters.geometryAdjustment : nil
         let revision = repairRevision
         busy = true; repairMaskOverlay = nil; showOriginal = false
         status = "正在生成修复预览…"
@@ -295,7 +296,9 @@ extension WorkspaceStore {
 
     func previewRepairMask() {
         guard let photo = current, let box = selectionBox, !controlsBlocked, validRepairSelection else { return }
-        let operation = removalOperation(box)
+        var operation = removalOperation(box)
+        operation.repairView = photo.parameters.hasGeometry ? photo.parameters.geometryAdjustment : nil
+        let revision = selectionRevision
         busy = true
         Task {
             defer { busy = false }
@@ -303,8 +306,9 @@ extension WorkspaceStore {
                 struct Mask: Decodable { var overlay: String; var pixels: Int }
                 var body = try EngineClient.object(operation); body["id"] = photo.assetID
                 let result: Mask = try await engine.request("repair-mask", body: body)
-                if currentID == photo.id { repairMaskOverlay = result.overlay; status = "红色是将要去除的部分" }
-            } catch { self.error = error.localizedDescription }
+                if currentID == photo.id, selectionRevision == revision, current?.assetID == photo.assetID,
+                   current?.parameters == photo.parameters { repairMaskOverlay = result.overlay; status = "红色是将要去除的部分" }
+            } catch { if selectionRevision == revision { self.error = error.localizedDescription } }
         }
     }
 }

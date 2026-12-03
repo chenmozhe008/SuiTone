@@ -196,6 +196,8 @@ struct SelectionPart: Codable, Equatable, Sendable {
     var subtract = false
     /// 区分即梦标记工具和其他工具产生的点／框；旧数据可能没有此字段。
     var aiMarker: Bool? = nil
+    /// 新建物体点选优先定位单个前景。
+    var foregroundPoint: Bool? = nil
 
     /// 即梦的点标记和框标记才带编号；画笔、圈选属于选区。
     var isNumberedAIMarker: Bool { !subtract && aiMarker == true && (point != nil || box != nil) }
@@ -256,6 +258,8 @@ struct RemovalOperation: Codable, Equatable, Sendable {
     var parts: [SelectionPart]? = nil
     /// 新底图的裁切记录，或手动局部选区绘制时的构图。
     var geometry: GeometryAdjustment? = nil
+    /// 进行移除修复时的取景，用于把屏幕上的选区映回未裁切底片。
+    var repairView: GeometryAdjustment? = nil
 }
 
 struct GeometryAdjustment: Codable, Equatable, Sendable {
