@@ -80,6 +80,33 @@ def stem(settings, source_stem, index):
     return f"{rename['text']}-{rename['start'] + index:04d}" if rename else source_stem
 
 
+def publish_files(files):
+    """把同一目标卷上的完整文件放到交付位置，失败时回收本次写入的部分。"""
+    created = []
+    try:
+        for staged, target in files:
+            try:
+                identity = staged.stat()
+                os.link(staged, target)
+                created.append((target, identity))
+            except OSError as error:
+                if error.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.ENOSYS, errno.EXDEV, errno.EMLINK):
+                    raise
+                # exFAT 等卷不能硬链接，仍用独占方式创建。
+                with staged.open('rb') as source, target.open('xb') as output:
+                    created.append((target, os.fstat(output.fileno())))
+                    shutil.copyfileobj(source, output)
+                shutil.copystat(staged, target)
+    except BaseException:
+        for target, identity in reversed(created):
+            try:
+                if os.path.samestat(target.lstat(), identity):
+                    target.unlink()
+            except OSError:
+                pass
+        raise
+
+
 def write_raw_pair(source, raw_path, xmp_path, text):
     """先在目标卷上准备好原片和调整，再以不覆盖旧文件的方式交付。"""
     with TemporaryDirectory(prefix='.suitone-xmp-', dir=raw_path.parent) as directory:
@@ -87,29 +114,30 @@ def write_raw_pair(source, raw_path, xmp_path, text):
         staged_xmp=Path(directory)/xmp_path.name
         shutil.copy2(source,staged_raw)
         staged_xmp.write_text(text,encoding='utf-8')
-        created=[]
-        try:
-            # 原片最后出现。监听文件夹的工具看到原片时，旁车已经完整。
-            for staged,target in ((staged_xmp,xmp_path),(staged_raw,raw_path)):
-                try:
-                    identity=staged.stat()
-                    os.link(staged,target)
-                    created.append((target,identity))
-                except OSError as error:
-                    if error.errno not in (errno.ENOTSUP,errno.EOPNOTSUPP,errno.EPERM,errno.ENOSYS,errno.EXDEV,errno.EMLINK):
-                        raise
-                    # exFAT 等不支持硬链接的卷仍以独占方式创建，避免并发覆盖。
-                    with staged.open('rb') as src,target.open('xb') as output:
-                        created.append((target,os.fstat(output.fileno())))
-                        shutil.copyfileobj(src,output)
-                    shutil.copystat(staged,target)
-        except BaseException:
-            for target,identity in reversed(created):
-                try:
-                    if os.path.samestat(target.lstat(),identity):target.unlink()
-                except OSError:
-                    pass
-            raise
+        # 监听文件夹的工具看到原片时，旁车已经完整。
+        publish_files(((staged_xmp, xmp_path), (staged_raw, raw_path)))
+
+
+def output_paths(path, with_lut):
+    return (path.with_suffix('.cube'), path) if with_lut else (path,)
+
+
+def publish_render(staged_files, path, on_conflict):
+    """成片最后出现。LUT 与照片共用同一组名称。"""
+    candidate = path
+    number = 1
+    while True:
+        targets = output_paths(candidate, len(staged_files) == 2)
+        if not any(os.path.lexists(target) for target in targets):
+            try:
+                publish_files(zip(staged_files, targets))
+                return str(candidate)
+            except FileExistsError:
+                pass
+        if on_conflict == 'skip':
+            return None
+        number += 1
+        candidate = path.with_stem(f'{path.stem}-{number}')
 
 
 def resize(image, long_edge):
@@ -136,10 +164,17 @@ def shrink_source(image, pixels, params, long_edge):
 
 
 def _jpeg(image, quality, exif):
-    buffer = BytesIO()
     # 4:4:4 只在高品质时划算；压文件大小时色度抽样省得最多，肉眼也看不出。
-    image.save(buffer, format='JPEG', quality=quality, subsampling=0 if quality >= 85 else 2, optimize=True,
-               icc_profile=SRGB, **({'exif': exif} if exif else {}))
+    options = dict(format='JPEG', quality=quality, subsampling=0 if quality >= 85 else 2, icc_profile=SRGB)
+    if exif:
+        options['exif'] = exif
+    buffer = BytesIO()
+    try:
+        image.save(buffer, optimize=True, **options)
+    except OSError:
+        # 部分高噪点图会让 libjpeg 的优化编码失败。用同品质的普通编码继续试体积。
+        buffer = BytesIO()
+        image.save(buffer, optimize=False, **options)
     return buffer.getvalue()
 
 
