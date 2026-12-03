@@ -225,10 +225,7 @@ extension WorkspaceStore {
 
     func match() {
         guard !references.isEmpty else { return }
-        // 选过的区域换了照片就不存在了：别拿它去匹配，退回整张。
-        let usable = RegionNames.all.filter { analysis?.regions[$0]?.available == true }
-        let only = matchOnly == "all" || usable.contains(matchOnly) ? matchOnly : "all"
-        runPhotoOperation(.match(references: references.map(\.id), scopes: referenceScopes, only: only),
+        runPhotoOperation(.match(references: references.map(\.id), scopes: referenceScopes, only: matchOnly),
                           items: targets, label: "参考图匹配")
     }
 

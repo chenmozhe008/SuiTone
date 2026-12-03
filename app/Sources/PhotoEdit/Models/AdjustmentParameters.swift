@@ -11,6 +11,13 @@ struct RegionAdjustment: Codable, Equatable, Sendable {
     var referenceCount: Int
 }
 
+struct SkinReferenceAdjustment: Codable, Equatable, Sendable {
+    var aShift: Double
+    var bShift: Double
+    var strength: Double
+    var geometry: GeometryAdjustment?
+}
+
 /// 某个区域（天空、水面、地面、人物）的局部光线和颜色；数值含义与引擎 grade.LOCAL_FIELDS 一致。
 struct LocalAdjustment: Codable, Equatable, Sendable {
     var exposure = 0.0
@@ -75,6 +82,7 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
     var skinSpotFade = 0.0
     var groupFaceBalance = 0.0
     var matchStrength = 1.0
+    var skinMatch: SkinReferenceAdjustment?
     var whites = 0.0
     var blacks = 0.0
     var light = 0.0
@@ -102,7 +110,8 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
         clean.rotation = 0; clean.angle = 0; clean.flip = ""; clean.crop = nil; clean.rotationExpanded = false
         return clean != AdjustmentParameters()
     }
-    var hasReferenceMatch: Bool { regions.values.contains { $0.referenceCount > 0 } }
+    var hasRegionReferenceMatch: Bool { regions.values.contains { $0.referenceCount > 0 } }
+    var hasReferenceMatch: Bool { hasRegionReferenceMatch || skinMatch != nil }
 
     init() {}
     enum CodingKeys:String,CodingKey {
@@ -110,7 +119,7 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
         case temperature,tint,highlights,shadows,effectStrength,skinProtect,smooth,bright,faceLight,skinDeyellow,skinRosy,skinSpotFade,groupFaceBalance,matchStrength,enabled,regions
         case shadowHue,shadowChroma,highlightHue,highlightChroma,midtoneHue,midtoneChroma,colorBalance,clarity,fade,hsl
         case whites,blacks,light,vibrance,texture,local,manualMasks
-        case curves,sharpenAmount,sharpenRadius,sharpenDetail,sharpenMask
+        case curves,sharpenAmount,sharpenRadius,sharpenDetail,sharpenMask,skinMatch
         case rotation,angle,flip,crop,rotationExpanded
     }
     init(from decoder:Decoder) throws {
@@ -156,6 +165,7 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
         skinSpotFade=try c.decodeIfPresent(Double.self,forKey:.skinSpotFade) ?? 0
         groupFaceBalance=try c.decodeIfPresent(Double.self,forKey:.groupFaceBalance) ?? 0
         matchStrength=try c.decodeIfPresent(Double.self,forKey:.matchStrength) ?? matchStrength
+        skinMatch=try c.decodeIfPresent(SkinReferenceAdjustment.self,forKey:.skinMatch)
         whites=try c.decodeIfPresent(Double.self,forKey:.whites) ?? 0
         blacks=try c.decodeIfPresent(Double.self,forKey:.blacks) ?? 0
         light=try c.decodeIfPresent(Double.self,forKey:.light) ?? 0

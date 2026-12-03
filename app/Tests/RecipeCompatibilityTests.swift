@@ -21,8 +21,25 @@ import Testing
         var params = AdjustmentParameters(); params.regions["sky"] = region
         let restored = try JSONDecoder().decode(AdjustmentParameters.self, from: JSONEncoder().encode(params))
         #expect(restored.hasReferenceMatch)
+        #expect(restored.skinMatch == nil)
         params.regions["sky"]?.referenceCount = 0
         #expect(!params.hasReferenceMatch)
+    }
+
+    @Test func testSkinReferenceRecipeKeepsItsOwnStrengthAndOriginalCrop() throws {
+        let source = #"{"skin_match":{"a_shift":3.2,"b_shift":-4.5,"strength":0.7,"geometry":{"rotation":90,"angle":0,"flip":"","crop":[0.1,0.2,0.5,0.7]}}}"#
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        var params = try decoder.decode(AdjustmentParameters.self, from: Data(source.utf8))
+        #expect(params.hasReferenceMatch)
+        #expect(!params.hasRegionReferenceMatch)
+        params.matchStrength = 0
+        let restored = try decoder.decode(AdjustmentParameters.self, from: encoder.encode(params))
+        #expect(restored.skinMatch?.strength == 0.7)
+        #expect(restored.skinMatch?.geometry?.rotation == 90)
+        #expect(restored.skinMatch?.geometry?.crop == [0.1, 0.2, 0.5, 0.7])
     }
     @Test func testRecipeWithoutExportFormatStillLoadsItsExistingOptions() throws {
         let source = #"{"version":1,"photos":[],"options":{"info_bar":true,"place":"测试地点","lut":false,"denoise":true,"scale":2}}"#

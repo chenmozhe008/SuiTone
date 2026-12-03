@@ -116,7 +116,7 @@ def dehaze(a,omega=0.65,tmin=0.55,r=7,return_fields=False):
 def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
                 sky_hue=-100.0, autumn=0.25, black_white=0.5, contrast=1.0,
                 exposure=0.0, saturation=1.0, enabled=None, regions=None,
-                match_strength=1.0, skin_protect=False, smooth=0.0, bright=0.0, analysis=None,auto_dehaze=False,
+                match_strength=1.0, skin_match=None, skin_protect=False, smooth=0.0, bright=0.0, analysis=None,auto_dehaze=False,
                 temperature=0.0,tint=0.0,highlights=0.0,shadows=0.0,effect_strength=1.0,
                 shadow_hue=-160.,shadow_chroma=0.,highlight_hue=65.,highlight_chroma=0.,fade=0.,
                 midtone_hue=0.,midtone_chroma=0.,color_balance=0.,clarity=0.,
@@ -248,6 +248,16 @@ def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
                 lightness=lab[...,0]
                 lift=group_face_balance*boost*np.clip((88-lightness)/30,0,1)
                 lab[...,0]=lightness+lift
+    if skin_match and skin_match['strength']:
+        if analysis is None:
+            from analysis import Analysis
+            analysis=Analysis(img)
+        from match import face_match_mask
+        face_skin=analysis.face_match_mask if getattr(analysis,'global_fields',False) else face_match_mask(analysis,skin_match.get('geometry'))
+        if face_skin is not None:
+            weight=face_skin*skin_match['strength']
+            lab[...,1]+=weight*skin_match['a_shift']
+            lab[...,2]+=weight*skin_match['b_shift']
     if texture:lab=apply_texture(lab,analysis,texture,W,H)
     if sharpen_amount:
         frame=getattr(analysis,'frame',None)

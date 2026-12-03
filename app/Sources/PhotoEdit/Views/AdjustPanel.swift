@@ -418,9 +418,13 @@ struct AdjustPanel: View {
 /// 参考图：拖进来或点 ＋ 添加，学习颜色与影调；对话里说“照参考图调”也走这里。
 struct ReferencePanel: View {
     @Bindable var store: WorkspaceStore
-    /// 只列这张照片真识别到的区域：上面「局部调整」有哪几项，这里就只出现哪几项。
     private var regions: [String] {
         RegionNames.all.filter { store.analysis?.regions[$0]?.available == true }
+    }
+    private var scopes: [String] {
+        let values = regions + ["skin"]
+        if store.matchOnly == "all" || values.contains(store.matchOnly) { return values }
+        return values + [store.matchOnly]
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -445,7 +449,7 @@ struct ReferencePanel: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }.help(reference.name).contextMenu {
                                 Button("整张照片") { store.setReferenceScope(reference.id, "all") }
-                                ForEach(regions, id: \.self) { region in
+                                ForEach(scopes, id: \.self) { region in
                                     Button("只调" + RegionNames.title(region)) { store.setReferenceScope(reference.id, region) }
                                 }
                                 Divider()
@@ -458,23 +462,33 @@ struct ReferencePanel: View {
                     Picker("学习范围", selection: Binding(get: { store.matchOnly },
                                                           set: { store.setMatchOnly($0) })) {
                         Text("整张照片").tag("all")
-                        ForEach(regions, id: \.self) { Text("只调" + RegionNames.title($0)).tag($0) }
-                    }.labelsHidden()
+                        ForEach(scopes, id: \.self) { Text("只调" + RegionNames.title($0)).tag($0) }
+                    }.labelsHidden().accessibilityIdentifier("reference-match-scope")
                     Button("匹配\(store.scopeLabel)") { store.match() }.disabled(store.targets.isEmpty)
+                        .accessibilityIdentifier("reference-match-submit")
                 }
-                Text("只学颜色与影调，光线方向不变。").font(.callout).foregroundStyle(.secondary)
-                if regions.isEmpty {
-                    Text("这张照片没有识别到可单独匹配的区域，只能整张一起匹配。")
+                Text(store.matchOnly == "skin" ? "匹配脸部肤色，保留原有的明暗和纹理。" : "参考照片提供颜色与影调。").font(.callout).foregroundStyle(.secondary)
+                if store.matchOnly != "all", store.analysis != nil, store.analysis?.regions[store.matchOnly]?.available != true {
+                    Text("这张照片的\(RegionNames.title(store.matchOnly))区域暂不可匹配。")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if let photo = store.current, photo.parameters.hasReferenceMatch {
+            if let photo = store.current, photo.parameters.hasRegionReferenceMatch {
                 ValueSlider(title: "强度", value: Binding(get: { store.current?.parameters.matchStrength ?? 1 }, set: { value in
                     store.beginEditing("参考强度"); store.update { $0.matchStrength = value }
                 }), range: 0...1, reset: 0.7, display: { String(format: "%.0f", $0 * 100) }, onEnd: store.finishEditing)
                 if photo.lookName == "参考匹配", let advice = photo.notes.first(where: { $0.contains("强度") }) {
                     Text(advice).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
+            }
+            if store.current?.parameters.skinMatch != nil {
+                ValueSlider(title: "肤色参考强度", value: Binding(get: {
+                    store.current?.parameters.skinMatch?.strength ?? 0.7
+                }, set: { value in
+                    store.beginEditing("肤色参考强度")
+                    store.update { $0.skinMatch?.strength = value }
+                }), range: 0...1, reset: 0.7, display: { String(format: "%.0f%%", $0 * 100) }, onEnd: store.finishEditing)
+                    .accessibilityIdentifier("skin-reference-strength")
             }
         }.dropDestination(for: URL.self) { urls, _ in store.importURLs(urls, reference: true); return true }
     }

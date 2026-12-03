@@ -2,7 +2,7 @@
 from copy import deepcopy
 import numpy as np
 from analysis import Analysis, REGIONS
-from grade import grade_array, rgb2lab
+from grade import grade_array, rgb2lab, ss
 
 QUANTILES = np.array([.02, .1, .25, .5, .75, .9, .98])
 
@@ -52,6 +52,73 @@ def region_weight(region, residual, explicit):
     return float(np.clip(limit * area_w * conf_w * damp, .15, limit))
 
 
+def match_face_color(target, references, params):
+    """学习参考人脸的色偏，将校正限制在目标脸部皮肤。"""
+    from geometry import GEOMETRY_KEYS, is_neutral
+    view = {key: params[key] for key in GEOMETRY_KEYS if key in params} if not is_neutral(params) else None
+    mask = face_match_mask(target, view)
+    sources = []
+    for reference in references:
+        face = face_match_mask(reference)
+        if face is not None:
+            sample = statistics(reference.lab, face)
+            if sample is not None:
+                sources.append(sample['mean'][1:])
+    result = dict(params=params, learned=[], notes=[], boundary='调整脸部肤色色偏，保留原来的明暗和纹理。')
+    if mask is None or np.count_nonzero(mask > .65) < 32:
+        result['notes'].append('目标照片没有可匹配的人脸肤色，保持原设置')
+        return result
+    if not sources:
+        result['notes'].append('参考图没有可匹配的人脸肤色，保持原设置')
+        return result
+    baseline = rgb2lab(grade_array(target.image, analysis=target, **dict(params, skin_match=None)))
+    source = statistics(baseline, mask)
+    shift = np.median(sources, axis=0) - source['mean'][1:]
+    norm = np.linalg.norm(shift)
+    if norm > 12:
+        shift *= 12 / norm
+    recipe = dict(a_shift=float(shift[0]), b_shift=float(shift[1]), strength=.7)
+    if view is not None:
+        recipe['geometry'] = view
+    result['params'] = dict(params, skin_match=recipe)
+    result['learned'].append('skin')
+    result['notes'].append('脸部肤色已按 70% 强度匹配')
+    return result
+
+
+def face_match_mask(analysis, view=None):
+    """已匹配的脸部随底片保留，原来裁掉的内容保持在遮罩外。"""
+    import cv2
+    from PIL import Image
+    from geometry import apply, recover_mask
+
+    mask = getattr(analysis, 'face_chroma_mask', None)
+    if mask is None:
+        mask = getattr(analysis, 'face_light_mask', None)
+        instances = getattr(analysis, 'face_instances', ())
+        if mask is not None and instances:
+            mask = np.zeros_like(mask)
+            for left, top, face in instances:
+                height, width = face.shape
+                face_slice = np.s_[top:top+height, left:left+width]
+                lightness = analysis.lab[face_slice][..., 0]
+                inside = np.uint8(face > .5)
+                if not inside.any():
+                    continue
+                # 向脸内羽化，给发际线和五官留出过渡。相对同一张脸的亮度保护深色镜框。
+                distance = cv2.distanceTransform(inside, cv2.DIST_L2, 5)
+                edge = ss(distance, 0, max(3, min(height, width) * .08))
+                middle = np.median(lightness[inside > 0])
+                detail = ss(lightness, max(4, middle * .36), max(12, middle * .65))
+                mask[face_slice] = np.maximum(mask[face_slice], face * edge * detail)
+            analysis.face_chroma_mask = mask
+    if mask is None or not view:
+        return mask
+    trace = []
+    visible = apply(Image.new('L', analysis.image.size, 255), view, trace)
+    return mask * recover_mask(np.asarray(visible, dtype=np.float32) / 255, trace)
+
+
 def match(target, references, params=None, only=None, reference_regions=None):
     """references 接受 Analysis 或 PIL 图；只改变双方确实存在的区域。"""
     target = target if isinstance(target, Analysis) else Analysis(target)
@@ -59,11 +126,27 @@ def match(target, references, params=None, only=None, reference_regions=None):
     reference_regions=reference_regions or [None]*len(references)
     if not references:
         raise ValueError('请先添加至少一张参考图')
+    if only == 'skin':
+        selected = [ref for ref, scope in zip(references, reference_regions) if scope in (None, 'skin')]
+        return match_face_color(target, selected, deepcopy(params or {}))
+    if only is None and 'skin' in reference_regions:
+        skin_refs = [ref for ref, scope in zip(references, reference_regions) if scope == 'skin']
+        rest = [(ref, scope) for ref, scope in zip(references, reference_regions) if scope != 'skin']
+        if not rest:
+            return match_face_color(target, skin_refs, deepcopy(params or {}))
+        refs, scopes = zip(*rest)
+        result = match(target, refs, params, reference_regions=scopes)
+        skin = match_face_color(target, skin_refs, result['params'])
+        result['params'] = skin['params']
+        result['learned'] += skin['learned']
+        result['notes'] += skin['notes']
+        return result
     if only is not None and only not in REGIONS:
         raise ValueError('未知匹配区域')
     output = deepcopy(params or {})
     baseline_params = deepcopy(output)
     baseline_params.pop('regions', None)
+    baseline_params.pop('skin_match', None)
     baseline_params.pop('analysis', None)
     baseline = rgb2lab(grade_array(target.image, analysis=target, **baseline_params))
     adjustments = deepcopy(output.get('regions') or {})
