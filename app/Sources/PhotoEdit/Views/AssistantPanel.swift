@@ -170,7 +170,7 @@ struct AssistantPanel: View {
     }
 
     private var usesLocalTone: Bool {
-        store.localToneCommand(for: store.chatDraft) != nil
+        store.localToneCommands(for: store.chatDraft) != nil
     }
 
     @ViewBuilder
