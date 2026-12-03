@@ -451,6 +451,40 @@ class Engine:
         best=max(scores,key=scores.get,default='')
         return dict(region=best if best and scores[best]>=.5 else '')
 
+    def local_tone(self,key,command,raw,quality=None):
+        """常用本机指令只增减一个已知参数，其他调整原样保留。"""
+        from geometry import project_mask
+        p=parameters(raw)
+        self.asset(key)
+        if command in ('face_light','darken_sky'):
+            context,_=self.quality_analysis(key,quality_settings(quality))
+            if command=='face_light':
+                mask=project_mask(context.face_light_mask,p)
+                if not np.any(mask>.05):
+                    return dict(params=p,notes=['当前构图里没有识别到可补光的人脸'])
+                if not p['enabled'].get('portrait',True):
+                    return dict(params=p,notes=['人像调整已关闭，可先在调整页开启'])
+                old=p['face_light']
+                new=min(1,round(old+.15,4))
+                p['face_light']=new
+                return dict(params=p,notes=[f'人脸补光 {old:.0%} → {new:.0%}' if new!=old else '人脸补光已达到上限'])
+            mask=project_mask(context.sky,p)
+            if (mask>.6).mean()<.005:
+                return dict(params=p,notes=['当前构图里没有识别到可单独调暗的天空'])
+            sky=dict(p['local'].get('sky',{}))
+            old=sky.get('exposure',0.)
+            new=max(-1,round(old-.15,4))
+            if new!=old:p['local']=dict(p['local'],sky=dict(sky,exposure=new))
+            return dict(params=p,notes=[f'天空局部曝光 {old:+.0%} → {new:+.0%}' if new!=old else '天空局部曝光已达到下限'])
+        if command=='lift_shadows':
+            if not p['enabled'].get('light',True):
+                return dict(params=p,notes=['光线调整已关闭，可先在调整页开启'])
+            old=p['shadows']
+            new=min(1,round(old+.15,4))
+            p['shadows']=new
+            return dict(params=p,notes=[f'阴影 {old:+.0%} → {new:+.0%}' if new!=old else '阴影已达到上限'])
+        raise ValueError('未知本机调色指令')
+
     def suggestions(self, key):
         from suggestions import local_suggestions
         self.asset(key)
@@ -1052,6 +1086,7 @@ def serve(root, token, watch_stdin=True):
                     elif self.path=='/match-exposure': result=engine.match_exposure(data['reference'],data['items'],data.get('allow_partial') is True)
                     elif self.path=='/batch-tone-check': result=engine.batch_tone_check(data['source_id'],data['target_ids'])
                     elif self.path=='/analyze': result=engine.analyze(data['id'])
+                    elif self.path=='/local-tone': result=engine.local_tone(data['id'],data['command'],data['params'],data.get('quality'))
                     elif self.path=='/sample-hsl': result=engine.sample_hsl(data['id'],data['params'],data['x'],data['y'],data.get('quality'))
                     elif self.path=='/bake-geometry': result=engine.bake_geometry(data['id'],data.get('params',{}))
                     elif self.path=='/preview': result=engine.preview(data['id'],data.get('params',{}),data.get('quality'))

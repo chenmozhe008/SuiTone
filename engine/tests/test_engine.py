@@ -19,6 +19,27 @@ from lut import base_lut,write_cube,read_cube,apply
 
 
 class EngineTests(unittest.TestCase):
+    def test_local_commands_preserve_other_settings_and_skip_regions_outside_the_crop(self):
+        dim=(100,200)
+        face=np.zeros(dim);face[30:50,25:50]=1
+        sky=np.zeros(dim);sky[:20,:]=1
+        context=SimpleNamespace(face_light_mask=face,sky=sky)
+        engine=SimpleNamespace(asset=lambda key:None,quality_analysis=lambda key,q:(context,True))
+        raw=dict(exposure=.4, temperature=-.12, face_light=.3, local={'sky': {'exposure':-.2,'feather':.7}})
+        p=parameters(raw)
+        expected=dict(p,face_light=.45)
+        result=Engine.local_tone(engine,'photo','face_light',raw)
+        self.assertEqual(result['params'],expected)
+        dark=Engine.local_tone(engine,'photo','darken_sky',raw)['params']
+        self.assertEqual(dark,dict(p,local={'sky':{'exposure':-.35,'feather':.7}}))
+        self.assertEqual(raw['local']['sky']['exposure'],-.2)
+        cropped=dict(raw,crop=[.5,.6,.5,.4])
+        for command,name in [('face_light','人脸'),('darken_sky','天空')]:
+            result=Engine.local_tone(engine,'photo',command,cropped)
+            self.assertEqual(result['params'],parameters(cropped))
+            self.assertIn(name,result['notes'][0])
+        self.assertEqual(Engine.local_tone(engine,'photo','lift_shadows',raw)['params'],dict(p,shadows=.15))
+
     def test_region_hit_outline_and_overlay_follow_display_geometry(self):
         image=Image.new('RGB',(200,100),(70,70,70))
         context=self.context(image)

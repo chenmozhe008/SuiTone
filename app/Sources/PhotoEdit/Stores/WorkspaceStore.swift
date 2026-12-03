@@ -99,6 +99,29 @@ final class WorkspaceStore {
               let before = change.before[id], let after = change.after[id] else { return false }
         return before.parameters.faceLight != after.parameters.faceLight
     }
+
+    func localChangeRegion(for message: ChatMessage) -> String? {
+        guard !message.wasUndone, let photo = current,
+              let change = undoChanges.last(where: { $0.id == message.changeID }),
+              let before = change.before[photo.id], let after = change.after[photo.id] else { return nil }
+        let left = before.parameters.local, right = after.parameters.local
+        let regions = right.keys.filter { left[$0] != right[$0] && (RegionNames.all.contains($0)
+            || photo.parameters.manualMasks[$0] != nil) }
+        return regions.count == 1 ? regions.first : nil
+    }
+
+    func openAssistantLocalControls(_ region: String) {
+        guard let photo = current, !chatting, !controlsBlocked else { return }
+        stopSharpDetail()
+        finishEditing()
+        if targets.count != 1 { selectPhoto(photo.id, modifiers: []) }
+        inspectorTab = "adjust"
+        grid = false
+        Task { @MainActor in
+            await Task.yield()
+            if currentID == photo.id, inspectorTab == "adjust" { selectLocalRegion(region) }
+        }
+    }
     /// 调整页「局部」里选中的区域（water / sky / land / person）。
     var localRegion: String?
     var myStyles: [MyStyle] = {
