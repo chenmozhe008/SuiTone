@@ -82,9 +82,9 @@ extension WorkspaceStore {
         if handleBatchToneRequest(message) { return }
         let items = BatchToneRequest.explicitlySelected(message) ? selected.filter { !$0.isMissing } : targets
         guard !items.isEmpty else { return }
-        if let command = localToneCommand(for: message) {
+        if let commands = localToneCommands(for: message) {
             chatDraft = ""
-            sendLocalTone(command, message: message, items: items)
+            sendLocalTone(commands, message: message, items: items)
             return
         }
         guard assistantReady, visionEnabled else { return }

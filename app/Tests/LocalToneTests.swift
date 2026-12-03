@@ -4,18 +4,30 @@ import Testing
 
 @MainActor @Suite struct LocalToneTests {
     @Test func recognizesSimplePhrasesWithoutDroppingConstraints() {
-        #expect(LocalToneCommand.interpret("请只把脸提亮一点，背景不动。") == .faceLight)
-        #expect(LocalToneCommand.interpret("把天空压暗一点，保留建筑灯光的暖色") == .darkenSky)
+        #expect(LocalToneCommand.interpret("请只把脸提亮一点，背景不动。") == [.faceLight])
+        #expect(LocalToneCommand.interpret("把天空压暗一点，保留建筑灯光的暖色") == [.darkenSky])
         #expect(LocalToneCommand.interpret("阴影再提两档") == nil)
-        #expect(LocalToneCommand.interpret("把阴影提一点，只动我选的") == .liftShadows)
+        #expect(LocalToneCommand.interpret("把阴影提一点，只动我选的") == [.liftShadows])
         #expect(LocalToneCommand.interpret("天空暗一点，人物变暖") == nil)
         #expect(LocalToneCommand.interpret("不要把脸提亮一点") == nil)
-        #expect(LocalToneCommand.interpret("把痘印淡一点，保留毛孔") == .fadeSkinSpots)
+        #expect(LocalToneCommand.interpret("把痘印淡一点，保留毛孔") == [.fadeSkinSpots])
         #expect(LocalToneCommand.interpret("把痘印淡一点，背景也换了") == nil)
-        #expect(LocalToneCommand.interpret("把合影里暗的脸提亮一点，亮的脸不动") == .balanceGroupFaces)
-        #expect(LocalToneCommand.interpret("照参考图调肤色，背景不动，只动我选的") == .matchSkinReference)
+        #expect(LocalToneCommand.interpret("把合影里暗的脸提亮一点，亮的脸不动") == [.balanceGroupFaces])
+        #expect(LocalToneCommand.interpret("照参考图调肤色，背景不动，只动我选的") == [.matchSkinReference])
         #expect(LocalToneCommand.interpret("照参考图调肤色，天空压暗") == nil)
         #expect(LocalToneCommand.interpret("不要照参考图调肤色") == nil)
+    }
+
+    @Test func combinesFaceAndSkyWithoutIgnoringScopeOrOtherInstructions() {
+        #expect(LocalToneCommand.interpret("只动我选的，帮我先把脸提亮一点再把天空压暗一点，灯光别动。")
+                == [.faceLight, .darkenSky])
+        #expect(LocalToneCommand.interpret("天空暗一点，然后把人脸稍微提亮一点，其他不动") == [.darkenSky, .faceLight])
+        #expect(LocalToneCommand.interpret("脸亮一点，天空暗一点，背景不动") == nil)
+        #expect(LocalToneCommand.interpret("只把脸亮一点，天空暗一点") == nil)
+        #expect(LocalToneCommand.interpret("脸亮一点，天空暗一点，只动天空") == nil)
+        #expect(LocalToneCommand.interpret("脸亮一点，天空暗一点，衣服变暖一点") == nil)
+        #expect(LocalToneCommand.interpret("脸亮一点，别把天空压暗一点") == nil)
+        #expect(LocalToneCommand.interpret("脸亮一点，脸提亮一点") == nil)
     }
 
     @Test func resultControlsFindOnlyTheChangedAdvancedPanels() {
