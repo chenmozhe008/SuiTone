@@ -961,6 +961,64 @@ class EngineTests(unittest.TestCase):
         }.items():
             self.assertEqual([item.text for item in node.findall('crs:ToneCurvePV2012'+channel+'/rdf:Seq/rdf:li',ns)],points)
 
+    def test_xmp_respects_tone_groups_and_style_strength(self):
+        from xmp import settings
+
+        adjusted = dict(exposure=.8, highlights=-.4, contrast=.6, dehaze_amt=.7, saturation=1.6,
+                        temperature=.5, shadow_chroma=5, vibrance=.2, texture=.4, sharpen_amount=.8,
+                        curves={'luma': [[0, .1], [1, 1]]}, crop=[.25, 0, .5, 1])
+        half = settings(dict(adjusted, effect_strength=.5))
+        self.assertEqual(half['crs:Exposure2012'], '+0.40')
+        expected = {'Highlights2012': -20, 'Contrast2012': 15, 'Dehaze': 35,
+                    'Saturation': 30, 'Vibrance': 10, 'Texture': 20, 'Sharpness': 40}
+        for key, value in expected.items():
+            self.assertEqual(half['crs:' + key], value)
+        hidden = settings(dict(adjusted, enabled={'light': False, 'color': False}))
+        neutral = settings(dict(adjusted, effect_strength=0))
+        for result in (hidden, neutral):
+            self.assertEqual(result['crs:Exposure2012'], '+0.00')
+            self.assertEqual(result['crs:CropRight'], '0.750000')
+            for key in ('Highlights2012', 'Contrast2012', 'Dehaze', 'Saturation', 'Vibrance'):
+                self.assertEqual(result['crs:' + key], 0)
+            self.assertNotIn('crs:ColorGradeGlobalSat', result)
+            self.assertNotIn('crs:ColorGradeShadowSat', result)
+        self.assertIn('crs:ToneCurveName2012', hidden)
+        self.assertNotIn('crs:ToneCurveName2012', neutral)
+        self.assertNotIn('crs:Sharpness', neutral)
+        self.assertEqual(neutral['crs:Texture'], 0)
+        for switch, key in [('dehaze', 'Dehaze'), ('contrast', 'Contrast2012')]:
+            result = settings(dict(adjusted, enabled={switch: False}))
+            self.assertEqual(result['crs:' + key], 0)
+            self.assertEqual(result['crs:Exposure2012'], '+0.80')
+
+    def test_xmp_only_writes_a_crop_when_it_uses_the_raw_frame(self):
+        from xmp import settings
+
+        crop = [.1, .2, .5, .4]
+        self.assertEqual(settings(dict(crop=crop))['crs:CropRight'], '0.600000')
+        self.assertEqual(settings(dict(crop=crop, rotation_expanded=True, angle=.005))['crs:CropAngle'], '0.00')
+        for transform in (dict(rotation=90), dict(flip='h'), dict(rotation_expanded=True, angle=12)):
+            result = settings(dict(crop=crop, exposure=.3, **transform))
+            self.assertNotIn('crs:CropRight', result)
+            self.assertEqual(result['crs:Exposure2012'], '+0.30')
+
+    def test_raw_xmp_resolves_automatic_dehaze_for_the_actual_photo(self):
+        import xml.etree.ElementTree as tree
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            engine, _, destination = self.export_fixture(root)
+            source = root / 'night.CR2'
+            source.write_bytes(b'original raw')
+            engine.asset = lambda key: SimpleNamespace(path=source, operations=[])
+            with patch.object(engine, 'analysis', return_value=(SimpleNamespace(recommended_dehaze=lambda: .2), True)) as analyze:
+                params = dict(self.neutral_params(), auto_dehaze=True, enabled={}, dehaze_amt=1., effect_strength=.5)
+                engine.export([dict(id='night', params=params)], destination, dict(format='raw_xmp'))
+                analyze.assert_called_once_with('night')
+            node = tree.parse(destination / 'night.xmp').getroot()[0][0]
+            self.assertEqual(node.attrib['{http://ns.adobe.com/camera-raw-settings/1.0/}Dehaze'], '10')
+            self.assertEqual((destination / 'night.CR2').read_bytes(), source.read_bytes())
+
     def test_raw_xmp_refuses_non_raw_and_edits_it_cannot_carry(self):
         with TemporaryDirectory() as folder:
             root=Path(folder);engine,asset,destination=self.export_fixture(root)
