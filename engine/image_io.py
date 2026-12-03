@@ -52,3 +52,11 @@ def save_new(image, path, quality=94, exif=None):
     with path.open('xb') as handle:
         image.save(handle, format=fmt, icc_profile=SRGB, **({'exif': exif} if exif else {}), **({'quality': quality, 'subsampling': 0} if fmt == 'JPEG' else {'compress_level':1}))
     return str(path)
+
+
+def transform_rgb_planes(rgb, transform):
+    """使用 Pillow 的浮点单通道完成几何变换，避免 RGB 模式降为 8 位。"""
+    import numpy as np
+    channels = [np.asarray(transform(Image.fromarray(rgb[..., channel].astype(np.float32))))
+                for channel in range(3)]
+    return np.stack(channels, axis=-1)

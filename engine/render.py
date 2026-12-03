@@ -15,7 +15,7 @@ def rows(field, width, height, top, bottom):
                           flags=cv2.INTER_LINEAR|cv2.WARP_INVERSE_MAP,borderMode=cv2.BORDER_REPLICATE)
 
 
-def render_full(image,params,preview,pixels=None,band=384,box=None):
+def render_full(image,params,preview,pixels=None,band=384,box=None,depth=8):
     # 裁切旋转由调用方在最后套用，这里只算颜色。
     params=color_params(dict(params))
     if params.get('auto_dehaze'):
@@ -26,7 +26,8 @@ def render_full(image,params,preview,pixels=None,band=384,box=None):
     grade_array(preview.image,analysis=preview,**params)
     width,height=image.size
     left,first_y,right,last_y=box or (0,0,width,height)
-    output=Image.new('RGB',(right-left,last_y-first_y))
+    size=(right-left,last_y-first_y)
+    output=np.empty((size[1],size[0],3),np.uint16) if depth == 16 else Image.new('RGB',size)
     rng=np.random.default_rng(0)
     first_band=first_y//band*band
     # 保留导出使用的条带、边缘和抖动序列，局部像素才能逐个对齐。
@@ -65,8 +66,12 @@ def render_full(image,params,preview,pixels=None,band=384,box=None):
         context.local_masks={key:rows(mask,width,height,top,bottom) for key,mask in getattr(preview,'local_masks',{}).items()}
         if params.get('texture'):context.glow_field=rows(preview.glow_field,width,height,top,bottom)
         rgb_out=grade_array(tile,analysis=context,**params)
-        rendered=quantize(rgb_out[core_top-top:core_bottom-top],rng=rng)
         visible_top,visible_bottom=max(first_y,core_top),min(last_y,core_bottom)
+        if depth == 16:
+            samples=rgb_out[visible_top-top:visible_bottom-top,left:right]
+            output[visible_top-first_y:visible_bottom-first_y]=np.rint(np.clip(samples,0,1)*65535)
+            continue
+        rendered=quantize(rgb_out[core_top-top:core_bottom-top],rng=rng)
         if box is not None:
             rendered=rendered.crop((left,visible_top-core_top,right,visible_bottom-core_top))
         output.paste(rendered,(0,visible_top-first_y))
