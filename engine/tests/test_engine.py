@@ -1351,6 +1351,58 @@ class EngineTests(unittest.TestCase):
             with self.assertRaises(ValueError):shape_input(**bad)
         shape_input(strokes=[[[.1,.1],[.2,.2]]],radius=.02);shape_input(polygon=[[0,0],[1,0],[1,1]]);shape_input(point=[.5,.5])
 
+    def test_foreground_point_repair_maps_back_to_the_source_after_crop_and_flip(self):
+        from service import replay_operations
+        image = Image.new('RGB', (200, 120), (32, 64, 96))
+        box = [0, 0, 1, 1]
+        view = dict(flip='h', crop=[.25, 0, .5, 1])
+        parts = [dict(point=[.2, .4], foreground_point=True)]
+
+        def selected_instance(photo, point):
+            self.assertEqual(photo.size, (100, 120))
+            self.assertEqual(point, [.2, .4])
+            mask = np.zeros((120, 100), dtype=bool)
+            mask[32:58, 12:34] = True
+            return mask
+
+        with TemporaryDirectory() as folder:
+            original = Path(folder) / 'source.png'
+            image.save(original)
+            engine = Engine(Path(folder) / 'engine')
+            asset = engine.import_one(original)
+            with patch('masks_v2.vision_instance_at', side_effect=selected_instance), \
+                 patch('inpaint._lama', return_value=Image.new('RGB', (512, 512), 'white')):
+                preview = engine.repair_mask(asset.id, box, parts=parts, repair_view=view)
+                result = engine.remove(asset.id, box, parts=parts, repair_view=view)
+                replayed, _ = replay_operations(engine.asset(result['id']))
+            with Image.open(preview['overlay']) as overlay, Image.open(result['mask']) as mask, \
+                 Image.open(result['source']) as repaired:
+                self.assertEqual(overlay.size, (100, 120))
+                self.assertNotEqual(overlay.getpixel((20, 48)), image.getpixel((20, 48)))
+                self.assertEqual(overlay.getpixel((80, 48)), image.getpixel((20, 48)))
+                self.assertGreater(mask.getpixel((129, 48)), 127)
+                self.assertEqual(mask.getpixel((70, 48)), 0)
+                np.testing.assert_array_equal(replayed, repaired)
+
+    def test_foreground_point_repair_guards_large_additions_and_keeps_legacy_selections(self):
+        from inpaint import build_mask
+        image = Image.new('RGB', (80, 60))
+        legacy = dict(point=[.6, .5])
+        foreground = dict(legacy, foreground_point=True)
+        selected = np.ones((60, 80), dtype=bool)
+        with patch('masks_v2.vision_instance_at', return_value=selected) as vision, \
+             patch('inpaint.object_mask', return_value=selected) as fallback:
+            with self.assertRaisesRegex(ValueError, '四分之一'):
+                build_mask(image, parts=[foreground])
+            fallback.assert_not_called()
+            build_mask(image, parts=[legacy])
+            fallback.assert_called_once_with(image, legacy['point'], True)
+            vision.assert_called_once_with(image, foreground['point'])
+        with patch('masks_v2.vision_instance_at', return_value=None), \
+             patch('inpaint.object_mask', return_value=selected) as fallback:
+            build_mask(image, parts=[foreground])
+            fallback.assert_called_once_with(image, foreground['point'], False)
+
     def test_cli_quota_error_fails_fast_instead_of_spinning(self):
         from assistant import AssistantBridge
         from threading import Event

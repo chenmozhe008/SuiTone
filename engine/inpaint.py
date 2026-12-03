@@ -27,15 +27,20 @@ def _lama(img512, m512):
     y=_s.run(None,{'image':x,'mask':m})[0][0].transpose(1,2,0)
     if y.max()<=1.5: y=y*255
     return Image.fromarray(np.clip(y,0,255).astype(np.uint8))
-def shape_mask(img, strokes=None, radius=None, polygon=None, point=None, parts=None, box=None, allow_large=False):
+def shape_mask(img, strokes=None, radius=None, polygon=None, point=None, parts=None, box=None, allow_large=False,
+               foreground_point=False):
     """手画选区：strokes＝画笔轨迹（比例坐标折线，radius 为笔刷半径占宽度比例）、polygon＝套索、point＝点选物体。
     parts＝多笔选区，按顺序合成：每笔是上面任一种（或 box 方框），subtract=True 的从已有选区里减掉。"""
     if parts:
-        m=shape_mask(img,strokes,radius,polygon,point,allow_large=allow_large) if (strokes or polygon or point is not None) else np.zeros(img.size[::-1])
+        m=shape_mask(img,strokes,radius,polygon,point,allow_large=allow_large,
+                     foreground_point=foreground_point) if (strokes or polygon or point is not None) else np.zeros(img.size[::-1])
         for part in parts:
+            subtract = part.get('subtract', False)
+            prefer_foreground = part.get('foreground_point') is True
             piece=shape_mask(img,part.get('strokes'),part.get('radius'),part.get('polygon'),part.get('point'),
-                             box=part.get('box'),allow_large=True)
-            m=m*(1-piece) if part.get('subtract') else np.maximum(m,piece)
+                             box=part.get('box'),allow_large=allow_large or subtract or not prefer_foreground,
+                             foreground_point=prefer_foreground)
+            m=m*(1-piece) if subtract else np.maximum(m,piece)
         return m
     from PIL import ImageDraw
     W,H=img.size; canvas=Image.new('L',(W,H),0); draw=ImageDraw.Draw(canvas)
@@ -47,7 +52,16 @@ def shape_mask(img, strokes=None, radius=None, polygon=None, point=None, parts=N
         for x,y in pts:draw.ellipse((x-r,y-r,x+r,y+r),fill=255)
     if polygon and len(polygon)>=3:draw.polygon([(x*W,y*H) for x,y in polygon],fill=255)
     m=np.asarray(canvas,float)/255
-    if point is not None:m=np.maximum(m,object_mask(img,point,allow_large))
+    if point is not None:
+        selected = None
+        if foreground_point:
+            from masks_v2 import vision_instance_at
+            selected = vision_instance_at(img, point)
+            if selected is not None and not allow_large and selected.mean() > .25:
+                raise ValueError('点选范围超过画面的四分之一。请用画笔圈出要修补的部分')
+        if selected is None:
+            selected = object_mask(img,point,allow_large)
+        m=np.maximum(m,selected)
     return m
 def object_mask(img, point, allow_large=False):
     """点一下：取该点所属类别中与点相连的那一块。大片背景（天空、地面、墙）不当作杂物。"""
@@ -62,8 +76,14 @@ def object_mask(img, point, allow_large=False):
     W,H=img.size
     return (np.asarray(Image.fromarray(piece).resize((W,H),Image.BILINEAR))>.5)*1.0
 def build_mask(img, classes=None, box=None, mask=None, thr=0.35, grow=None, keep=None,
-               strokes=None, radius=None, polygon=None, point=None, parts=None):
+               strokes=None, radius=None, polygon=None, point=None, parts=None, repair_view=None):
     """keep=['sky'] + box：框里除了 keep 类之外的东西都算要去掉（模型叫不出名字的物体，如信号塔被认成 building/streetlight）"""
+    if repair_view:
+        from geometry import apply, recover_mask
+        trace = []
+        view = apply(img, repair_view, trace)
+        selected = build_mask(view, classes, box, mask, thr, grow, keep, strokes, radius, polygon, point, parts)
+        return Image.fromarray(np.uint8(recover_mask(np.asarray(selected, np.float32) / 255, trace) * 255 + .5))
     W,H=img.size; m=np.zeros((H,W))
     if strokes or polygon or point is not None or parts:
         m=shape_mask(img,strokes,radius,polygon,point,parts)
@@ -99,10 +119,12 @@ def build_mask(img, classes=None, box=None, mask=None, thr=0.35, grow=None, keep
         m=m*bx if (classes or mask is not None or keep) else bx
     g=grow or max(W//300,4)
     return Image.fromarray((m*255).astype(np.uint8)).filter(ImageFilter.MaxFilter(2*(g//2)+1)).filter(ImageFilter.MaxFilter(2*(g//2)+1))
-def remove(img, classes=None, box=None, mask=None, thr=0.35, win=640, keep=None, strokes=None, radius=None, polygon=None, point=None, parts=None):
+def remove(img, classes=None, box=None, mask=None, thr=0.35, win=640, keep=None, strokes=None, radius=None,
+           polygon=None, point=None, parts=None, repair_view=None):
     """沿遮罩滑窗、接近原分辨率逐块修补（窗口 win 缩到 512，放大倍数小 → 不糊）；后一块能看到前一块的结果"""
     img=img.convert('RGB'); W,H=img.size
-    M=build_mask(img,classes,box,mask,thr,keep=keep,strokes=strokes,radius=radius,polygon=polygon,point=point,parts=parts)
+    M=build_mask(img,classes,box,mask,thr,keep=keep,strokes=strokes,radius=radius,polygon=polygon,point=point,
+                 parts=parts,repair_view=repair_view)
     todo=np.asarray(M)>127
     if not todo.any(): return img, M
     out=img.copy(); left=todo.copy(); step=win//2

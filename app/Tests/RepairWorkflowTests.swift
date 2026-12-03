@@ -166,6 +166,8 @@ import Testing
         store.repairTool = "object"; store.selectionSubtract = false
         store.repairPoint = [0.8, 0.8]; store.commitSelectionPart()
         #expect(store.selectionBox == [0, 0, 1, 1])  // 点选物体范围由引擎识别，外接框取整张
+        #expect(store.removalOperation([0, 0, 1, 1]).parts?.last?.foregroundPoint == true)
+        #expect(operation.parts?.first?.foregroundPoint == nil)
         store.clearRepairSelection()
         #expect(store.selectionParts.isEmpty && store.selectionBox == nil)
     }

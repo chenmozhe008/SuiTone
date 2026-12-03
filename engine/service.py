@@ -58,7 +58,9 @@ def parts_input(parts):
     if not isinstance(parts,list) or not 0<len(parts)<=60:raise ValueError('选区笔画数量无效')
     if not any(isinstance(p,dict) and not p.get('subtract') for p in parts):raise ValueError('选区至少要有一笔是添加')
     for part in parts:
-        if not isinstance(part,dict) or set(part)-{'box','strokes','radius','polygon','point','subtract','ai_marker'}:raise ValueError('选区笔画格式无效')
+        if not isinstance(part,dict) or set(part)-{'box','strokes','radius','polygon','point','subtract','ai_marker','foreground_point'}:raise ValueError('选区笔画格式无效')
+        if 'foreground_point' in part and (not isinstance(part['foreground_point'],bool) or part.get('point') is None):
+            raise ValueError('点选笔画格式无效')
         if part.get('ai_marker') is not None and not isinstance(part['ai_marker'],bool):raise ValueError('标记格式无效')
         if not isinstance(part.get('subtract',False),bool):raise ValueError('选区笔画格式无效')
         if not any(part.get(k) is not None for k in ('box','strokes','polygon','point')):raise ValueError('选区笔画是空的')
@@ -89,6 +91,13 @@ def repair_input(box,classes=None,keep=None):
     for names in [classes,keep]:
         if names is not None and (not isinstance(names,list) or not names or not all(isinstance(n,str) and n and len(n)<80 for n in names)):
             raise ValueError('请先选择要识别的类别')
+
+
+def checked_geometry(view):
+    from geometry import GEOMETRY_KEYS
+    if not isinstance(view,dict) or set(view)-set(GEOMETRY_KEYS):
+        raise ValueError('选区构图格式无效')
+    parameters(view)
 
 
 def quality_settings(raw=None):
@@ -162,10 +171,7 @@ def parameters(raw):
         if not isinstance(selection,dict) or set(selection)-{'box','strokes','radius','polygon','point','parts','geometry'}:
             raise ValueError('手动选区格式无效')
         if 'geometry' in selection:
-            from geometry import GEOMETRY_KEYS
-            view=selection['geometry']
-            if not isinstance(view,dict) or set(view)-set(GEOMETRY_KEYS):raise ValueError('选区构图格式无效')
-            parameters(view)
+            checked_geometry(selection['geometry'])
         repair_input(selection.get('box'))
         shape_input(selection.get('strokes'),selection.get('radius'),selection.get('polygon'),selection.get('point'))
         parts_input(selection.get('parts'))
@@ -615,12 +621,15 @@ class Engine:
         source,_=self.analysis(key)
         return recommend(source)
 
-    def remove(self, key, box, classes=None, keep=None, strokes=None, radius=None, polygon=None, point=None, parts=None):
+    def remove(self, key, box, classes=None, keep=None, strokes=None, radius=None, polygon=None, point=None, parts=None,
+               repair_view=None):
         repair_input(box,classes,keep);shape_input(strokes,radius,polygon,point);parts_input(parts)
+        if repair_view is not None:checked_geometry(repair_view)
         from inpaint import remove
         asset=self.asset(key)
         with Image.open(asset.image_path) as im:
-            image,mask=remove(im,box=tuple(box),classes=classes,keep=keep,strokes=strokes,radius=radius,polygon=polygon,point=point,parts=parts)
+            image,mask=remove(im,box=tuple(box),classes=classes,keep=keep,strokes=strokes,radius=radius,
+                              polygon=polygon,point=point,parts=parts,repair_view=repair_view)
         if not (np.asarray(mask)>127).any():
             raise ValueError('选区里没有找到要去掉的东西。请查看选区，或换一种选法。')
         new_key=uuid4().hex
@@ -634,19 +643,26 @@ class Engine:
             with pixels_path.open('xb') as handle:np.save(handle,pixels)
         self.assets[new_key]=Asset(new_key,asset.path,path,asset.original_path,asset.thumbnail,asset.fingerprint,
                                   asset.operations+[{k:v for k,v in dict(box=box,classes=classes,keep=keep,strokes=strokes,
-                                                    radius=radius,polygon=polygon,point=point,parts=parts).items() if v is not None or k=='box'}],pixels_path)
+                                                    radius=radius,polygon=polygon,point=point,parts=parts,
+                                                    repair_view=repair_view).items() if v is not None or k=='box'}],pixels_path)
         return dict(id=new_key,source=str(path),mask=str(mask_path))
 
-    def repair_mask(self,key,box,classes=None,keep=None,strokes=None,radius=None,polygon=None,point=None,parts=None):
+    def repair_mask(self,key,box,classes=None,keep=None,strokes=None,radius=None,polygon=None,point=None,parts=None,
+                    repair_view=None):
         repair_input(box,classes,keep);shape_input(strokes,radius,polygon,point);parts_input(parts)
+        if repair_view is not None:checked_geometry(repair_view)
         from inpaint import build_mask
         asset=self.asset(key)
         with Image.open(asset.image_path) as source:
-            mask=build_mask(source,classes=classes,box=box,keep=keep,strokes=strokes,radius=radius,polygon=polygon,point=point,parts=parts)
+            mask=build_mask(source,classes=classes,box=box,keep=keep,strokes=strokes,radius=radius,polygon=polygon,
+                            point=point,parts=parts,repair_view=repair_view)
             m=np.asarray(mask,np.float32)/255*.55
             rgb=np.asarray(source.convert('RGB'),np.float32)/255
             overlay=Image.fromarray(np.uint8(np.clip(rgb*(1-m[...,None])+np.array([.85,.35,.35])*m[...,None],0,1)*255+.5))
         if not m.any(): raise ValueError('没有识别到选定类别，请调整框选或模式')
+        if repair_view:
+            from geometry import apply
+            overlay = apply(overlay, repair_view)
         path=self.folder/(uuid4().hex+'-repair-overlay.png');save_new(overlay,path)
         return dict(overlay=str(path),pixels=int((m>0).sum()))
 
@@ -1116,9 +1132,11 @@ def serve(root, token, watch_stdin=True):
                     elif self.path=='/assistant':result=engine.assistant.start(data)
                     elif self.path=='/assistant-cancel':result=engine.assistant.cancel(data['id'])
                     elif self.path=='/remove': result=engine.remove(data['id'],data['box'],data.get('classes'),data.get('keep'),
-                                                                    data.get('strokes'),data.get('radius'),data.get('polygon'),data.get('point'),data.get('parts'))
+                                                                    data.get('strokes'),data.get('radius'),data.get('polygon'),data.get('point'),
+                                                                    data.get('parts'),data.get('repair_view'))
                     elif self.path=='/repair-mask': result=engine.repair_mask(data['id'],data['box'],data.get('classes'),data.get('keep'),
-                                                                              data.get('strokes'),data.get('radius'),data.get('polygon'),data.get('point'),data.get('parts'))
+                                                                              data.get('strokes'),data.get('radius'),data.get('polygon'),data.get('point'),
+                                                                              data.get('parts'),data.get('repair_view'))
                     elif self.path=='/selection-overlay': result=engine.selection_overlay(data['id'],data['selection'],data.get('color'),data.get('params'))
                     elif self.path=='/region-outline': result=engine.region_outline(data['id'],data['params'],data['name'])
                     elif self.path=='/manual-mask-overlay': result=engine.manual_mask_overlay(data['id'],data['params'],data['name'])

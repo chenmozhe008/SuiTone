@@ -7,6 +7,7 @@ import Vision
 
 /// 输出 macOS Vision 精确人像遮罩与前景主体遮罩（8 位灰度 PNG，同输入尺寸）。
 /// 用法：vision_mask <input> <person_out.png> <subject_out.png> [face_boxes.json]
+/// 点选单个前景实例：vision_mask <input> --instance-at <x> <y> <out.png>（左上角为原点）
 
 func writeGray(_ buffer: CVPixelBuffer, to url: URL) throws {
     CVPixelBufferLockBaseAddress(buffer, .readOnly)
@@ -46,11 +47,21 @@ func writeGray(_ buffer: CVPixelBuffer, to url: URL) throws {
     CGImageDestinationFinalize(dest)
 }
 
+func instanceID(atX x: Double, y: Double, in mask: CVPixelBuffer) -> Int? {
+    guard CVPixelBufferGetPixelFormatType(mask) == kCVPixelFormatType_OneComponent8,
+          CVPixelBufferLockBaseAddress(mask, .readOnly) == kCVReturnSuccess else { return nil }
+    defer { CVPixelBufferUnlockBaseAddress(mask, .readOnly) }
+    guard let base = CVPixelBufferGetBaseAddress(mask) else { return nil }
+    let width = CVPixelBufferGetWidth(mask)
+    let height = CVPixelBufferGetHeight(mask)
+    let column = min(Int(x * Double(width)), width - 1)
+    let row = min(Int(y * Double(height)), height - 1)
+    return Int(base.load(fromByteOffset: row * CVPixelBufferGetBytesPerRow(mask) + column, as: UInt8.self))
+}
+
 let args = CommandLine.arguments
 guard args.count >= 4 else { exit(2) }
 let inputURL = URL(fileURLWithPath: args[1])
-let personURL = URL(fileURLWithPath: args[2])
-let subjectURL = URL(fileURLWithPath: args[3])
 
 guard let src = CGImageSourceCreateWithURL(inputURL as CFURL, nil),
       let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
@@ -58,11 +69,27 @@ guard let src = CGImageSourceCreateWithURL(inputURL as CFURL, nil),
 }
 
 let handler = VNImageRequestHandler(cgImage: image)
+let fgReq = VNGenerateForegroundInstanceMaskRequest()
+if args[2] == "--instance-at" {
+    guard args.count == 6,
+          let x = Double(args[3]), let y = Double(args[4]),
+          (0...1).contains(x), (0...1).contains(y) else { exit(2) }
+    try handler.perform([fgReq])
+    if let observation = fgReq.results?.first,
+       let id = instanceID(atX: x, y: y, in: observation.instanceMask),
+       observation.allInstances.contains(id) {
+        let mask = try observation.generateScaledMaskForImage(forInstances: IndexSet(integer: id), from: handler)
+        try writeGray(mask, to: URL(fileURLWithPath: args[5]))
+    }
+    exit(0)
+}
+
+let personURL = URL(fileURLWithPath: args[2])
+let subjectURL = URL(fileURLWithPath: args[3])
 let personReq = VNGeneratePersonSegmentationRequest()
 personReq.qualityLevel = .accurate
 personReq.outputPixelFormat = kCVPixelFormatType_OneComponent8
 
-let fgReq = VNGenerateForegroundInstanceMaskRequest()
 try? handler.perform([personReq, fgReq])
 
 if let pObs = personReq.results?.first {

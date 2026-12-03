@@ -118,6 +118,32 @@ def vision_masks_and_faces(image):
     return result
 
 
+def vision_instance_at(image, point):
+    """返回点中单个显著前景的二值遮罩。点到背景或原生分割不可用时返回 None。"""
+    binary = _ensure_vision_binary()
+    if binary is None:
+        return None
+    work = image.convert('RGB')
+    work.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+    x, y = point
+    try:
+        with tempfile.TemporaryDirectory(prefix='vision-instance-') as folder:
+            root = Path(folder)
+            source, output = root / 'input.jpg', root / 'mask.png'
+            work.save(source, quality=92)
+            result = subprocess.run([str(binary), str(source), '--instance-at', str(x), str(y), str(output)],
+                                    capture_output=True, timeout=15)
+            if result.returncode != 0 or not output.is_file():
+                return None
+            with Image.open(output) as mask:
+                inside = np.asarray(mask.convert('L').resize(image.size, Image.Resampling.BILINEAR)) > 127
+            column = min(int(x * image.width), image.width - 1)
+            row = min(int(y * image.height), image.height - 1)
+            return inside if inside[row, column] else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
 def _get_face_detector():
     global _face_detector
     model = ASSETS / 'face' / 'face_landmarker.task'
