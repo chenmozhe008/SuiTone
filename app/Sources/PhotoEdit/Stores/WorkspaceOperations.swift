@@ -13,6 +13,11 @@ enum PhotoOperation {
     case generated(path: String)
 }
 
+private struct ReferenceMatchUnavailable: LocalizedError {
+    let reason: String
+    var errorDescription: String? { reason }
+}
+
 extension WorkspaceStore {
     func prepareParameters(_ params: AdjustmentParameters, name: String, notes: [String], on photo: PhotoRecord) -> PhotoRecord {
         var prepared = photo
@@ -76,7 +81,7 @@ extension WorkspaceStore {
             if only != "all" { body["only"] = only }
             let result: MatchResponse = try await engine.request("match", body: body)
             guard !result.learned.isEmpty else {
-                throw EngineError(message: result.notes.first ?? "参考图和照片没有可匹配的共同区域")
+                throw ReferenceMatchUnavailable(reason: result.notes.first ?? "参考图和照片没有可匹配的共同区域")
             }
             prepared.parameters = result.params
             prepared.lookName = "参考匹配"
@@ -145,6 +150,7 @@ extension WorkspaceStore {
                 batchWorking = false; batchTask = nil
             }
             var skipped = 0, unavailable = 0, processed = 0
+            var unavailableReason: String?
             for photo in items {
                 if Task.isCancelled { status = "已停止，已完成的调整可以撤销"; return }
                 defer { processed += 1 }
@@ -154,6 +160,9 @@ extension WorkspaceStore {
                     if commitPrepared(result, expected: photo.snapshot) {
                         before[photo.id] = photo.snapshot; progressDone += 1
                     } else { skipped += 1 }
+                } catch let unavailableMatch as ReferenceMatchUnavailable where !Task.isCancelled && items.count > 1 {
+                    unavailable += 1
+                    if unavailableReason == nil { unavailableReason = unavailableMatch.reason }
                 } catch {
                     if Task.isCancelled { status = "已停止，已完成的调整可以撤销" }
                     else if case .suggestion = operation, error.localizedDescription == "这张照片没有可用的此项建议" {
@@ -163,6 +172,7 @@ extension WorkspaceStore {
                     return
                 }
             }
+            if progressDone == 0, let unavailableReason { self.error = unavailableReason }
             status = "\(label)完成 · \(progressDone) 张" + (skipped > 0 ? " · \(skipped) 张已改变，跳过" : "")
                 + (unavailable > 0 ? " · \(unavailable) 张不适用，跳过" : "")
         }

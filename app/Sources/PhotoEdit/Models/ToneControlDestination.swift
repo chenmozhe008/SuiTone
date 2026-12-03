@@ -1,7 +1,7 @@
 import Foundation
 
 enum ToneControlDestination: String, CaseIterable, Identifiable {
-    case light, curves, color, hsl, wheels, texture, sharpen
+    case light, curves, color, hsl, wheels, texture, sharpen, skinReference
 
     var id: Self { self }
 
@@ -10,6 +10,7 @@ enum ToneControlDestination: String, CaseIterable, Identifiable {
         case .light, .curves: "light"
         case .color, .hsl, .wheels: "color"
         case .texture, .sharpen: "texture"
+        case .skinReference: "reference"
         }
     }
 
@@ -22,6 +23,7 @@ enum ToneControlDestination: String, CaseIterable, Identifiable {
         case .wheels: "色轮"
         case .texture: "质感"
         case .sharpen: "锐化"
+        case .skinReference: "肤色参考"
         }
     }
 
@@ -34,6 +36,7 @@ enum ToneControlDestination: String, CaseIterable, Identifiable {
         case .wheels: "circle.lefthalf.filled"
         case .texture: "photo"
         case .sharpen: "magnifyingglass"
+        case .skinReference: "person.crop.circle"
         }
     }
 
@@ -54,6 +57,7 @@ enum ToneControlDestination: String, CaseIterable, Identifiable {
             case .texture:
                 changed(\.texture, \.clarity, \.dehazeAmt, \.fade) || before.autoDehaze != after.autoDehaze
             case .sharpen: changed(\.sharpenAmount, \.sharpenRadius, \.sharpenDetail, \.sharpenMask)
+            case .skinReference: after.skinMatch != nil && before.skinMatch != after.skinMatch
             }
         }
     }

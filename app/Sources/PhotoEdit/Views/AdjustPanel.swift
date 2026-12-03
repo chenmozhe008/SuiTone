@@ -489,6 +489,7 @@ struct ReferencePanel: View {
                     store.update { $0.skinMatch?.strength = value }
                 }), range: 0...1, reset: 0.7, display: { String(format: "%.0f%%", $0 * 100) }, onEnd: store.finishEditing)
                     .accessibilityIdentifier("skin-reference-strength")
+                    .id(ToneControlDestination.skinReference)
             }
         }.dropDestination(for: URL.self) { urls, _ in store.importURLs(urls, reference: true); return true }
     }

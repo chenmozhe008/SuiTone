@@ -82,13 +82,12 @@ extension WorkspaceStore {
         if handleBatchToneRequest(message) { return }
         let items = BatchToneRequest.explicitlySelected(message) ? selected.filter { !$0.isMissing } : targets
         guard !items.isEmpty else { return }
-        guard assistantReady, visionEnabled else {
-            if let command = LocalToneCommand.interpret(message) {
-                chatDraft = ""
-                sendLocalTone(command, message: message, items: items)
-            }
+        if let command = localToneCommand(for: message) {
+            chatDraft = ""
+            sendLocalTone(command, message: message, items: items)
             return
         }
+        guard assistantReady, visionEnabled else { return }
         chatDraft = ""
         sendAssistant(message, items: items)
     }
@@ -301,6 +300,7 @@ extension WorkspaceStore {
                               reviewFeedback: (() -> String?)? = nil,
                               preserveExactValues: Bool = false, localTone: Bool = false) async {
         guard !assistantCancellationRequested else { return }
+        let album = currentAlbumID
         let look = localTone ? "本机调色" : "AI 调整"
         // 先结束正在拖动的滑块，让撤销目标与当前状态包含用户的最新手动编辑。
         if !(result.changes ?? []).isEmpty { finishEditing() }
@@ -319,6 +319,7 @@ extension WorkspaceStore {
         var appliedBefore: [String: EditSnapshot] = [:], details: [String] = [], affectedPhotos: [String] = []
         var reviewAccepted = false, reviewFailure: String?
         for change in result.changes ?? [] {
+            guard currentAlbumID == album else { return }
             guard let item = items.first(where: { $0.assetID == change.id }) else {
                 details.append("未找到对应照片，已跳过"); continue
             }
@@ -333,6 +334,7 @@ extension WorkspaceStore {
                     prepared = try await prepareOperation(.parameters(change.params, name: look, notes: change.notes), on: prepared)
                 }
                 for operation in change.operations ?? [] {
+                    guard currentAlbumID == album else { return }
                     let op: PhotoOperation
                     switch operation.kind {
                     case "denoise":
@@ -353,15 +355,19 @@ extension WorkspaceStore {
                         }
                     case "match":
                         guard !referenceIDs.isEmpty else { throw EngineError(message: "请先添加参考图") }
-                        op = .match(references: referenceIDs, scopes: scopes, only: only); notes.append("匹配参考图")
+                        op = .match(references: referenceIDs, scopes: scopes, only: only)
                     case "repair":
                         guard let repair, repair.id == item.assetID else { throw EngineError(message: "请先框选要修复的区域") }
                         op = .repair(repair.operation); notes.append("修复所选区域")
                     default: throw EngineError(message: "AI 操作不在支持范围内")
                     }
                     prepared = try await prepareOperation(op, on: prepared)
+                    if operation.kind == "match" {
+                        notes += only == "skin" ? prepared.notes : ["匹配参考图"]
+                    }
                     if assistantCancellationRequested { break }
                 }
+                guard currentAlbumID == album else { return }
                 guard !assistantCancellationRequested, !Task.isCancelled else {
                     chatMessages.append(ChatMessage(role: "assistant", text: "已取消，本次没有应用调整。")); return
                 }
@@ -371,6 +377,7 @@ extension WorkspaceStore {
                     details.append(item.imported.name + "：" + reason)
                 }
             } catch {
+                guard currentAlbumID == album else { return }
                 if assistantCancellationRequested || Task.isCancelled {
                     chatMessages.append(ChatMessage(role: "assistant", text: "已取消，本次没有应用调整。")); return
                 }
@@ -410,6 +417,7 @@ extension WorkspaceStore {
                 reviewFailure = "复看未完成，保留首轮调整：" + error.localizedDescription
             }
         }
+        guard currentAlbumID == album else { return }
         guard !assistantCancellationRequested, !Task.isCancelled else {
             chatMessages.append(ChatMessage(role: "assistant", text: "已取消，本次没有应用调整。")); return
         }

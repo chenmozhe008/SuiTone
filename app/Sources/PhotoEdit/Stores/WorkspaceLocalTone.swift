@@ -4,6 +4,7 @@ enum LocalToneCommand: String {
     case faceLight = "face_light"
     case fadeSkinSpots = "fade_skin_spots"
     case balanceGroupFaces = "balance_group_faces"
+    case matchSkinReference
     case darkenSky = "darken_sky"
     case liftShadows = "lift_shadows"
 
@@ -25,6 +26,9 @@ enum LocalToneCommand: String {
             return limits.isSubset(of: ["保留皮肤纹理", "保留毛孔", "背景不动", "其他不动"]) ? .fadeSkinSpots : nil
         case "合影里暗的脸提亮一点", "合影里暗的脸亮一点", "合影里偏暗的人脸提亮一点", "合影里暗脸提一点", "合影暗脸均衡":
             return limits.isSubset(of: ["背景不动", "亮的脸不动", "亮脸别动", "其他不动"]) ? .balanceGroupFaces : nil
+        case "照参考图调肤色", "照参考图只调肤色", "按参考图调肤色", "参考图只调肤色", "参考图只匹配肤色", "肤色照参考图调", "按参考图统一肤色":
+            return limits.isSubset(of: ["背景不动", "背景别动", "别动背景", "其他不动", "保留纹理", "保留毛孔", "明暗不变"])
+                ? .matchSkinReference : nil
         case "天空暗一点", "天空再暗一点", "天空压暗一点", "天空压一点":
             return limits.isSubset(of: ["其他不动", "只动天空", "保留建筑灯光的暖色", "建筑灯光不动", "灯光不动", "别动灯光"])
                 ? .darkenSky : nil
@@ -37,15 +41,33 @@ enum LocalToneCommand: String {
 }
 
 extension WorkspaceStore {
+    func localToneCommand(for message: String) -> LocalToneCommand? {
+        guard let command = LocalToneCommand.interpret(message) else { return nil }
+        return command == .matchSkinReference || !assistantReady || !visionEnabled ? command : nil
+    }
+
     func sendLocalTone(_ command: LocalToneCommand, message: String, items: [PhotoRecord]) {
         finishEditing()
         let album = currentAlbumID
+        let referenceIDs = references.map(\.id), scopes = referenceScopes
         chatMessages.append(ChatMessage(role: "user", text: message))
         chatting = true; assistantApplying = true; assistantCancellationRequested = false
         assistantPhase = "正在本机调整"
         syncAlbum()
         assistantTask = Task {
             defer { chatting = false; assistantApplying = false; assistantTask = nil; assistantPhase = "" }
+            guard currentAlbumID == album else { return }
+            if command == .matchSkinReference {
+                let changes = items.map { photo in
+                    AssistantChange(id: photo.assetID, params: photo.parameters, notes: [],
+                        operations: [AssistantOperation(kind: "match", value: 0)])
+                }
+                let result = AssistantJob(state: "done", reply: nil, selection: nil, changes: changes, error: nil)
+                await applyAssistantResult(result, items: items, referenceIDs: referenceIDs, scopes: scopes,
+                                           only: "skin", localTone: true)
+                if currentAlbumID == album { syncAlbum() }
+                return
+            }
             var changes: [AssistantChange] = []
             for (offset, photo) in items.enumerated() {
                 guard !Task.isCancelled, !assistantCancellationRequested, currentAlbumID == album else { break }
