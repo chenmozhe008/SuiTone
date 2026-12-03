@@ -66,6 +66,51 @@ import Testing
         #expect(NSBitmapImageRep(data: data)?.pixelsWide == 32)
     }
 
+    @Test func retryExportKeepsTheOriginalFolderAndNumberingAfterPartialFailure() async throws {
+        let folder = try fixtureFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let inputs = ["first", "missing", "last"].map { folder.appendingPathComponent($0 + ".png") }
+        for (index, input) in inputs.enumerated() { try photo(input, gray: 0.3 + CGFloat(index) * 0.2) }
+        let store = makeStore(folder)
+        store.importURLs(inputs)
+        await waitUntil { store.photos.count == inputs.count && !store.importing }
+        try #require(store.photos.count == inputs.count)
+        let withheld = folder.appendingPathComponent("withheld.png")
+        try FileManager.default.moveItem(at: inputs[1], to: withheld)
+        var options = ExportOptions()
+        options.longEdge = 32
+        options.rename = ExportRename(text: "交付", start: 7)
+        let completed = await store.performExport(items: store.photos, options: options, trackFailures: true)
+        #expect(completed.map { URL(fileURLWithPath: $0).lastPathComponent } == ["交付-0007.jpg", "交付-0009.jpg"])
+        let firstReport = try #require(store.exportFailureReport)
+        #expect(firstReport.issues.map(\.failure.name) == ["missing.png"])
+        #expect(firstReport.issues.first?.job.index == 1)
+        #expect(firstReport.issues.first?.failure.error.contains("找不到原片「missing.png」") == true)
+        let before = try completed.map { try Data(contentsOf: URL(fileURLWithPath: $0)) }
+
+        let stillMissing = await store.retryFailedExport()
+        #expect(stillMissing.isEmpty)
+        #expect(store.exportFailureReport?.issues.first?.job.index == 1)
+        try FileManager.default.moveItem(at: withheld, to: inputs[1])
+
+        let originalDestination = URL(fileURLWithPath: firstReport.directory)
+        let movedDestination = folder.appendingPathComponent("unavailable-export")
+        try FileManager.default.moveItem(at: originalDestination, to: movedDestination)
+        #expect(await store.retryFailedExport().isEmpty)
+        #expect(store.status == "导出失败")
+        #expect(store.exportFailureReport?.directory == firstReport.directory)
+        try FileManager.default.moveItem(at: movedDestination, to: originalDestination)
+
+        store.exportFolder = folder.appendingPathComponent("watch").path
+        let retried = await store.retryFailedExport()
+        #expect(retried == [firstReport.directory + "/交付-0008.jpg"])
+        #expect(store.exportFailureReport == nil)
+        #expect(store.lastExport == firstReport.directory)
+        #expect(try completed.map { try Data(contentsOf: URL(fileURLWithPath: $0)) } == before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: firstReport.directory).sorted()
+            == ["交付-0007.jpg", "交付-0008.jpg", "交付-0009.jpg"])
+    }
+
     @Test func autoImportPicksUpOnlyNewFinishedFilesAndExportsThem() async throws {
         let folder = try fixtureFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
