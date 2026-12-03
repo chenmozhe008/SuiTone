@@ -19,6 +19,16 @@ from lut import base_lut,write_cube,read_cube,apply
 
 
 class EngineTests(unittest.TestCase):
+    def test_culling_tiny_or_narrow_images_returns_serializable_focus(self):
+        import json
+        from cull import analyze
+        with patch('cull._faces', return_value=([],False)):
+            for size in ((1,1),(5,13),(160,4),(7,8),(8,8)):
+                with self.subTest(size=size):
+                    report=analyze(Image.new('RGB',size,(96,96,96)))
+                    self.assertEqual(report['focus'],0.)
+                    json.dumps(report,allow_nan=False)
+
     def test_tone_representatives_use_each_scene_and_skip_bad_samples_when_possible(self):
         from cull import tone_representatives
         def metrics(scene,median,focus,shadow=0,highlight=0):
