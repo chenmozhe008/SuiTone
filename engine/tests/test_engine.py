@@ -991,16 +991,50 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(result['crs:' + key], 0)
             self.assertEqual(result['crs:Exposure2012'], '+0.80')
 
-    def test_xmp_only_writes_a_crop_when_it_uses_the_raw_frame(self):
+    def test_xmp_keeps_orthogonal_crop_and_defers_combined_free_angle(self):
         from xmp import settings
+        from geometry import apply
+        from PIL import ImageOps
 
+        original = Image.effect_noise((160, 100), 30)
         crop = [.1, .2, .5, .4]
-        self.assertEqual(settings(dict(crop=crop))['crs:CropRight'], '0.600000')
+
+        def oriented(image, orientation):
+            tagged = image.copy()
+            tagged.getexif()[274] = orientation
+            return ImageOps.exif_transpose(tagged)
+
+        for source in range(1, 9):
+            for rotation in (0, 90, 180, 270):
+                for flip in ('', 'h', 'v'):
+                    with self.subTest(source=source, rotation=rotation, flip=flip):
+                        edit = dict(crop=crop, rotation=rotation, flip=flip)
+                        written = settings(edit, orientation=source)
+                        box = tuple(round(float(written['crs:Crop' + edge]) * size)
+                                    for edge, size in zip(('Left', 'Top', 'Right', 'Bottom'), (160, 100, 160, 100)))
+                        displayed = oriented(original.crop(box), written.get('tiff:Orientation', source))
+                        expected = apply(oriented(original, source), edit)
+                        self.assertEqual(displayed.size, expected.size)
+                        self.assertEqual(displayed.tobytes(), expected.tobytes())
+
         self.assertEqual(settings(dict(crop=crop, rotation_expanded=True, angle=.005))['crs:CropAngle'], '0.00')
-        for transform in (dict(rotation=90), dict(flip='h'), dict(rotation_expanded=True, angle=12)):
-            result = settings(dict(crop=crop, exposure=.3, **transform))
+        for transform in (dict(rotation=90), dict(flip='h'), dict(rotation_expanded=True)):
+            result = settings(dict(crop=crop, exposure=.3, angle=12, **transform))
             self.assertNotIn('crs:CropRight', result)
             self.assertEqual(result['crs:Exposure2012'], '+0.30')
+
+    def test_raw_xmp_does_not_guess_unknown_source_orientation(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            engine, _, destination = self.export_fixture(root)
+            source = root / 'unknown.CR2'
+            source.write_bytes(b'original raw')
+            engine.asset = lambda key: SimpleNamespace(path=source, operations=[])
+            params = dict(self.neutral_params(), rotation=90)
+            with patch('raw.source_orientation', return_value=None):
+                with self.assertRaisesRegex(ValueError, '读取不到原片方向'):
+                    engine.export([dict(id='unknown', params=params)], destination, dict(format='raw_xmp'))
+            self.assertEqual(list(destination.iterdir()), [])
 
     def test_raw_xmp_resolves_automatic_dehaze_for_the_actual_photo(self):
         import xml.etree.ElementTree as tree

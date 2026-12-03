@@ -17,6 +17,20 @@ GAIN_RANGE = (.2, 8.)
 CONTRAST, SATURATION = .35, 1.08
 
 
+def source_orientation(path):
+    """返回随心解码时采用的 RAW 方向，编码遵照 TIFF Orientation。"""
+    import rawpy
+
+    # LibRaw 的翻转位使用输出坐标到传感器坐标的映射，和 TIFF 的编号不同。
+    tiff_codes = (1, 2, 4, 3, 5, 8, 6, 7)
+    try:
+        with rawpy.imread(str(path)) as raw:
+            flip = raw.sizes.flip
+    except (rawpy.LibRawError, OSError, ValueError):
+        return None
+    return tiff_codes[flip] if 0 <= flip < len(tiff_codes) else None
+
+
 def embedded_jpeg(path):
     """相机写在 RAW 里的 JPEG 字节；没有或读不了时返回 None。"""
     import rawpy

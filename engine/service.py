@@ -957,10 +957,16 @@ class Engine:
                 sidecar=path.with_suffix('.xmp')
             reserved.update((path,sidecar))
         p=parameters(item.get('params',{}))
+        orientation=None
+        if p['rotation'] or p['flip'] or p['crop'] or abs(p['angle'])>=.01:
+            from raw import source_orientation
+            orientation=source_orientation(asset.path)
+        if orientation is None and (p['rotation'] or p['flip']):
+            raise ValueError('读取不到原片方向，旋转或翻转后的取景请导出成 PSD')
         if p['auto_dehaze'] and p['effect_strength'] and p['enabled'].get('light',True) and p['enabled'].get('dehaze',True):
             preview,_=self.analysis(item['id'])
             p['dehaze_amt']=preview.recommended_dehaze()
-        text=xmp.sidecar(p,path.name)
+        text=xmp.sidecar(p,path.name,orientation)
         try:
             export_output.write_raw_pair(asset.path,path,sidecar,text)
         except FileExistsError:
