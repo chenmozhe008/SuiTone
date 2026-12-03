@@ -100,6 +100,7 @@ final class WorkspaceStore {
               let before = change.before[id], let after = change.after[id] else { return false }
         return before.parameters.faceLight != after.parameters.faceLight
             || before.parameters.skinSpotFade != after.parameters.skinSpotFade
+            || before.parameters.groupFaceBalance != after.parameters.groupFaceBalance
     }
 
     func localChangeRegion(for message: ChatMessage) -> String? {

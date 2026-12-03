@@ -204,14 +204,14 @@ def _refine_face_landmarks(image, detect, face_boxes):
 
 def face_skin_and_stats(image, lab, face_boxes=()):
     """用 MediaPipe 478 点提取精准人脸皮肤遮罩（挖空眼/眉/唇），同时统计各张脸亮度。
-    返回 (face_skin_mask_or_None, faces_list)。
+    返回全脸遮罩、每张脸的统计，以及对应的局部遮罩和左上角坐标。
     """
     global _face_detector
     W, H = image.size
     with _face_lock:
         detector = _get_face_detector()
         if detector is None:
-            return None, []
+            return None, [], []
         try:
             import mediapipe as mp
             def detect(view):
@@ -223,12 +223,13 @@ def face_skin_and_stats(image, lab, face_boxes=()):
             landmarks_list = _refine_face_landmarks(image.convert('RGB'), detect, face_boxes)
         except Exception:
             _face_detector = None
-            return None, []
+            return None, [], []
     if not landmarks_list:
-        return None, []
+        return None, [], []
 
     mask = np.zeros((H, W), np.float32)
     faces = []
+    instances = []
     bg_luma = float(np.median(lab[..., 0]))
     for lm in landmarks_list:
         pixels = np.rint(lm).astype(np.int32)
@@ -256,7 +257,11 @@ def face_skin_and_stats(image, lab, face_boxes=()):
                 luma=round(f_l, 1), a=round(f_a, 1), b=round(f_b, 1),
                 backlit=bool(bg_luma - f_l > 16.0 and f_l < 52.0),
             ))
-    return (mask if mask.any() else None), faces
+            x, y, width, height = cv2.boundingRect(oval)
+            left, top = max(0, x-k), max(0, y-k)
+            right, bottom = min(W, x+width+k), min(H, y+height+k)
+            instances.append((left, top, soft[top:bottom, left:right].copy()))
+    return (mask if mask.any() else None), faces, instances
 
 
 def refine_sky_mask(sky, lab):

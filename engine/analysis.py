@@ -25,6 +25,7 @@ class Analysis:
         self.person = segmentation.mask(image, ['person'], p)
         self.subject = np.zeros_like(self.person)
         self.faces = []
+        self.face_instances = []
 
         # 高精度遮罩增强（Vision 发丝人像/主体 + MediaPipe 478点挖空五官皮肤 + 天空保边精修）。
         # 纯色图没有可识别的结构。小图和纯色图都不启动外部推理。
@@ -43,7 +44,7 @@ class Analysis:
                 elif self.person.max() > 0.2:
                     self.subject = self.person.copy()
                 if face_boxes or self.person.mean() > 0.002:
-                    face_skin, self.faces = masks_v2.face_skin_and_stats(image, self.lab, face_boxes)
+                    face_skin, self.faces, self.face_instances = masks_v2.face_skin_and_stats(image, self.lab, face_boxes)
             except Exception:
                 pass
         if not self.subject.any() and self.person.any():

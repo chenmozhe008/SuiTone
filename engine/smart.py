@@ -223,6 +223,7 @@ def _human_param_note(key, new_val, old_val, p):
     if key == 'skin_deyellow': return f'肤色去黄提亮 {int(round(new_val * 100))}%'
     if key == 'skin_rosy': return f'肤色{"增添红润" if new_val >= 0 else "去泛红"} {int(round(abs(new_val) * 100))}%'
     if key == 'skin_spot_fade': return f'淡化小红点 {new_val:.0%}'
+    if key == 'group_face_balance': return f'合影暗脸均衡 {new_val:.0%}'
     if key == 'smooth': return f'皮肤柔化 {int(round(new_val * 100))}%'
     if key == 'bright': return f'肤色提亮 {int(round(new_val * 100))}%'
     if key == 'shadow_chroma':
@@ -246,7 +247,7 @@ def apply_operations(params,operations,analysis,selected=None):
             'tint':'色调','highlights':'高光','shadows':'阴影','black_white':'黑白点',
             'dehaze_amt':'去雾','effect_strength':'整体强度','smooth':'磨皮','bright':'肤色提亮',
             'face_light':'人脸补光','skin_deyellow':'肤色去黄','skin_rosy':'肤色红润',
-            'skin_spot_fade':'淡化小红点',
+            'skin_spot_fade':'淡化小红点','group_face_balance':'合影暗脸均衡',
             'match_strength':'参考强度','sky_hue':'天空色相','autumn':'土地饱和','water_var':'水色变化',
             'shadow_hue':'阴影色相','shadow_chroma':'阴影染色','highlight_hue':'高光色相','highlight_chroma':'高光染色','fade':'褪黑',
             'midtone_hue':'中间调色相','midtone_chroma':'中间调染色','color_balance':'色轮平衡','clarity':'清晰度',
@@ -270,6 +271,14 @@ def apply_operations(params,operations,analysis,selected=None):
                 from portrait import has_visible_spots
                 if not has_visible_spots(analysis,p):
                     notes.append('当前构图里没有识别到可淡化的小红点')
+                    continue
+                if not p['enabled'].get('portrait',True):
+                    notes.append('人像调整已关闭，可先在调整页开启')
+                    continue
+            if key=='group_face_balance' and changed!=0:
+                from portrait import has_visible_group_lift
+                if not has_visible_group_lift(analysis,p):
+                    notes.append('当前构图里没有可单独均衡的暗脸')
                     continue
                 if not p['enabled'].get('portrait',True):
                     notes.append('人像调整已关闭，可先在调整页开启')

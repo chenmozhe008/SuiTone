@@ -54,6 +54,43 @@ def has_visible_spots(analysis, params):
     return correction is not None and np.any(project_mask(correction[..., 1] / 8, params) > .0625)
 
 
+def group_face_lift(analysis):
+    """用可辨识的人脸建立亮度基准，只给明显偏暗的脸分配有限补光。"""
+    if hasattr(analysis, 'group_lift'):
+        return analysis.group_lift
+    pairs = [(face, instance) for face, instance in zip(getattr(analysis, 'faces', []),
+                                                        getattr(analysis, 'face_instances', []))
+             if min(instance[2].shape) >= 36 and 18 <= face['luma'] <= 88]
+    lift = None
+    if len(pairs) >= 2:
+        reference = min(70, float(np.percentile([face['luma'] for face, _ in pairs], 75)))
+        protected = []
+        for face, (left, top, mask) in pairs:
+            # 保留脸与脸之间自然的明暗差异，极暗处也不强行拉平。
+            gain = np.clip((reference - face['luma'] - 8) * .8, 0, 10)
+            height, width = mask.shape
+            roi = np.s_[top:top+height, left:left+width]
+            if gain <= .25:
+                protected.append((roi, mask))
+                continue
+            if lift is None:
+                lift = np.zeros(analysis.image.size[::-1], dtype=np.float32)
+            lift[roi] = np.maximum(lift[roi], gain*mask)
+        if lift is not None:
+            for roi, mask in protected:
+                region = lift[roi]
+                region[mask > 0] = 0
+    analysis.group_lift = lift
+    return lift
+
+
+def has_visible_group_lift(analysis, params):
+    from geometry import project_mask
+
+    lift = group_face_lift(analysis)
+    return lift is not None and np.any(project_mask(lift / 10, params) > .01)
+
+
 def _red_spots(lab, face_skin, faces):
     import cv2
 

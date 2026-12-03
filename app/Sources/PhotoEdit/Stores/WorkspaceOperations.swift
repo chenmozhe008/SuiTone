@@ -27,7 +27,8 @@ extension WorkspaceStore {
         result.rotationExpanded = existing.rotationExpanded; result.flip = existing.flip; result.crop = existing.crop
         result.manualMasks = existing.manualMasks; result.local = existing.local
         result.skinSpotFade = existing.skinSpotFade
-        if existing.skinSpotFade != 0, let portrait = existing.enabled["portrait"] {
+        result.groupFaceBalance = existing.groupFaceBalance
+        if (existing.skinSpotFade != 0 || existing.groupFaceBalance != 0), let portrait = existing.enabled["portrait"] {
             result.enabled["portrait"] = portrait
         }
         return result
