@@ -65,8 +65,9 @@ def _focus(gray):
     """最清楚那几块的拉普拉斯方差：背景虚化不会拖低，主体糊了才低。"""
     h, w = gray.shape
     laplacian = cv2.Laplacian(gray, cv2.CV_32F)
-    tiles = [float(laplacian[h * i // TILE:h * (i + 1) // TILE, w * j // TILE:w * (j + 1) // TILE].var())
-             for i in range(TILE) for j in range(TILE)]
+    rows, columns = min(TILE, h), min(TILE, w)
+    tiles = [float(laplacian[h * i // rows:h * (i + 1) // rows, w * j // columns:w * (j + 1) // columns].var())
+             for i in range(rows) for j in range(columns)]
     return float(np.percentile(tiles, 90))
 
 
