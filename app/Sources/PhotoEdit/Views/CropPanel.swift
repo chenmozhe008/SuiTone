@@ -363,7 +363,7 @@ struct CropPanel: View {
                                                 in: RoundedRectangle(cornerRadius: 8))
                                     .overlay(RoundedRectangle(cornerRadius: 8)
                                         .stroke(store.cropAspect == item.0 ? ToolAccent.blue.border : Color.white.opacity(0.08)))
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(.plain).accessibilityIdentifier("crop-aspect-" + item.0)
                         }
                     }
                     if store.targets.count > 1 {
@@ -372,6 +372,7 @@ struct CropPanel: View {
                             Text("裁切所选 \(store.targets.count) 张").frame(maxWidth: .infinity)
                         }.disabled(ratio == nil || store.controlsBlocked)
                             .help("每张取这个比例下最大的框，有人脸时把人脸框进去")
+                            .accessibilityIdentifier("crop-batch-apply")
                     }
                     Text("拖动四角或四边调整范围；也可在照片上拖出新框。")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

@@ -80,6 +80,27 @@ def _face_focus(gray, face):
     return float(cv2.Laplacian(crop, cv2.CV_32F).var())
 
 
+def _add_face_boxes(detected, boxes):
+    faces = list(detected)
+    for box in boxes:
+        left, top, right, bottom = np.clip(box, 0, 1).tolist()
+        if right-left < .012 or bottom-top < .012:
+            continue
+        cx, cy = (left+right)/2, (top+bottom)/2
+        if any(f['box'][0] <= cx <= f['box'][2] and f['box'][1] <= cy <= f['box'][3] for f in faces):
+            continue
+        faces.append(dict(box=[left,top,right,bottom],blink=None))
+    return faces
+
+
+def faces_for_crop(image):
+    from masks_v2 import vision_cull_signals
+
+    detected,_ = _faces(np.asarray(image))
+    signals=vision_cull_signals(image)
+    return _add_face_boxes(detected,signals['faces']) if signals is not None else detected
+
+
 def capture_time(path):
     from service import source_exif
     try:
@@ -94,13 +115,18 @@ def capture_time(path):
         return None
 
 
-def analyze(image, source=None, crops=None):
+def analyze(image, source=None, crops=None, metric_edge=EDGE):
     """量一张照片。crops 是目录时把人脸小图存进去，确认时能直接看清谁闭眼。"""
+    from masks_v2 import vision_cull_signals
     image = ImageOps.exif_transpose(image).convert('RGB')
-    image.thumbnail((EDGE, EDGE))
+    signals = vision_cull_signals(image)
+    image.thumbnail((metric_edge, metric_edge))
     rgb = np.asarray(image)
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     faces, eyes_checked = _faces(rgb)
+    if signals is not None:
+        faces = _add_face_boxes(faces, signals['faces'])
+        eyes_checked = eyes_checked and all(face['blink'] is not None for face in faces)
     for index, face in enumerate(faces):
         face['focus'] = _face_focus(gray, face)
         if crops is not None:
@@ -114,7 +140,7 @@ def analyze(image, source=None, crops=None):
     bits = np.asarray(image.resize((HASH_SIZE, HASH_SIZE), Image.Resampling.BOX).convert('L'), np.float32)
     median_l = float(np.median(gray))
     shadow_ratio = float((gray <= 5).mean())
-    scene = _classify_scene(rgb, faces, median_l, shadow_ratio)
+    scene = _classify_scene(rgb, faces, median_l, shadow_ratio, None if signals is None else signals['labels'])
     crop_hint = _crop_hint(faces)
     return dict(focus=_focus(gray), faces=faces, eyes_checked=eyes_checked,
                 highlight=float((gray >= 250).mean()), shadow=shadow_ratio, median=median_l,
@@ -122,8 +148,26 @@ def analyze(image, source=None, crops=None):
                 scene=scene, crop_hint=crop_hint)
 
 
-def _classify_scene(rgb, faces, median_l, shadow_ratio):
+def _classify_scene(rgb, faces, median_l, shadow_ratio, labels=None):
     """秒级场景归类：把同类型照片真正分到一起，方便按组筛片与统一调色。"""
+    if labels is not None:
+        score = lambda name: labels.get(name, 0.)
+        if ((score('auditorium') >= .34 and score('people') >= .2)
+                or (score('crowd') >= .48 and max(score('furniture'),score('table'),score('seat')) >= .18)):
+            return 'audience'
+        if (score('podium') >= .18 or score('stage') >= .24
+                or (score('curtain') >= .25 and max(score('sign'),score('spotlight')) >= .14)):
+            return 'stage'
+        if len(faces) >= 3 or (score('people') >= .55 and score('crowd') >= .18
+                                and max(score('sign'),score('screenshot'),score('banner')) >= .12):
+            return 'group'
+        if faces:
+            return 'portrait'
+        if median_l < 58. or shadow_ratio > .35:
+            return 'night'
+        if max(score('outdoor'),score('sky'),score('mountain'),score('beach')) >= .42:
+            return 'landscape'
+        return 'scene'
     if faces:
         max_w = max((f['box'][2] - f['box'][0]) for f in faces)
         if len(faces) >= 3 or max_w < 0.08:

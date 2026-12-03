@@ -29,6 +29,23 @@ class EngineTests(unittest.TestCase):
                     self.assertEqual(report['focus'],0.)
                     json.dumps(report,allow_nan=False)
 
+    def test_culling_uses_native_event_evidence_and_keeps_unknown_eye_state(self):
+        from cull import analyze
+        image=Image.new('RGB',(300,200),(70,135,203))
+        group=dict(labels={'people':.88,'crowd':.28,'banner':.21},
+                   faces=[[.18,.45,.22,.53],[.4,.45,.44,.53],[.62,.45,.66,.53]])
+        detailed=[dict(box=[.39,.44,.45,.54],blink=.2)]
+        with patch('cull._faces',return_value=(detailed,True)),patch('masks_v2.vision_cull_signals',return_value=group):
+            result=analyze(image)
+        self.assertEqual(result['scene'],'group')
+        self.assertEqual(len(result['faces']),3)
+        self.assertFalse(result['eyes_checked'])
+        self.assertEqual([face['blink'] for face in result['faces']],[.2,None,None])
+        for labels,expected in (({'podium':.44},'stage'),({'auditorium':.7,'people':.58},'audience'),
+                                ({'sign':.6},'scene'),({'outdoor':.9},'landscape')):
+            with patch('cull._faces',return_value=([],True)),patch('masks_v2.vision_cull_signals',return_value=dict(labels=labels,faces=[])):
+                self.assertEqual(analyze(image)['scene'],expected)
+
     def test_tone_representatives_use_each_scene_and_skip_bad_samples_when_possible(self):
         from cull import tone_representatives
         def metrics(scene,median,focus,shadow=0,highlight=0):
@@ -790,6 +807,14 @@ class EngineTests(unittest.TestCase):
         self.assertLessEqual(crop[0]+crop[2],1.0001)
         self.assertEqual(export_output.smart_crop((3000,2000),3/2,[]),[0.,0.,1.,1.])
         with self.assertRaises(ValueError):export_output.smart_crop((10,10),0,[])
+        faces=[dict(box=[.04,.26,.17,.41]),dict(box=[.71,.25,.85,.42])]
+        self.assertIsNone(export_output.smart_crop((3000,2000),4/5,faces))
+        mirrored=export_output.smart_crop((3000,2000),4/5,faces[:1],flip='h')
+        self.assertLessEqual(mirrored[0],.83)
+        self.assertGreaterEqual(mirrored[0]+mirrored[2],.96)
+        tall=export_output.smart_crop((1000,2000),1,[dict(box=[.4,.3,.6,.77])])
+        self.assertLessEqual(tall[1],.3)
+        self.assertGreaterEqual(tall[1]+tall[3],.77)
 
     def test_psd_export_has_two_named_layers_and_a_readable_composite(self):
         with TemporaryDirectory() as folder:

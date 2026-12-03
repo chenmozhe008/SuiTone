@@ -196,9 +196,14 @@ import Testing
     }
 
     @Test func oneClosedFaceInAGroupPhotoRejectsIt() {
-        let result = CullDecider.decide(ids: ["a", "b"], metrics: ["a": metrics(blink: [0.05, 0.6]), "b": metrics(blink: [0.05, 0.05])], groups: [:], criteria: CullCriteria())
+        let open = metrics(blink: [0.05])
+        var uncertain = open
+        uncertain.faces.append(CullFace(box: [0, 0, 1, 1], blink: nil, focus: nil, crop: nil))
+        uncertain.eyesChecked = false
+        let result = CullDecider.decide(ids: ["a", "b"], metrics: ["a": metrics(blink: [0.05, 0.6]), "b": uncertain], groups: [:], criteria: CullCriteria())
         #expect(result["a"]?.pick == false && result["a"]?.reasons == [.closedEyes] && result["a"]?.closedFaces.count == 1)
         #expect(result["b"]?.pick == true)
+        #expect(CullDecider.score(open, criteria: CullCriteria()) == CullDecider.score(uncertain, criteria: CullCriteria()))
     }
 
     @Test func sensitivityMovesTheBlinkLine() {

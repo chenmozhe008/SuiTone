@@ -1,6 +1,7 @@
 """导出输出：文件命名、长边缩放、输出锐化、水印。颜色在这之前已经定稿，这里只管出片。"""
 import errno
 from io import BytesIO
+from math import ceil, floor, isfinite
 import os
 import re
 from pathlib import Path
@@ -274,20 +275,26 @@ def _round_u16(rgb):
     return np.rint(np.clip(rgb, 0, 65535)).astype(np.uint16)
 
 
-def smart_crop(size, ratio, faces):
-    """取这个比例下最大的框，水平和垂直都尽量让人脸在画面里；没有人脸就居中。返回 0–1 的 [左, 上, 宽, 高]。"""
+def smart_crop(size, ratio, faces, flip=''):
+    """返回能保留全部已识别人脸的最大裁切框。比例内放不下时返回 None。"""
     width, height = size
-    if ratio <= 0:
+    if not isfinite(ratio) or ratio <= 0:
         raise ValueError('裁切比例无效')
     crop_w, crop_h = (height * ratio, height) if width / height > ratio else (width, width / ratio)
     x, y = (width - crop_w) / 2, (height - crop_h) / 2
     if faces:
-        left = min(f['box'][0] for f in faces) * width
-        right = max(f['box'][2] for f in faces) * width
-        top = min(f['box'][1] for f in faces) * height
-        bottom = max(f['box'][3] for f in faces) * height
+        left = floor(min(f['box'][0] for f in faces) * width)
+        right = ceil(max(f['box'][2] for f in faces) * width)
+        top = floor(min(f['box'][1] for f in faces) * height)
+        bottom = ceil(max(f['box'][3] for f in faces) * height)
+        if flip == 'h':
+            left, right = width-right, width-left
+        if flip == 'v':
+            top, bottom = height-bottom, height-top
+        if right-left > crop_w or bottom-top > crop_h:
+            return None
         x = (left + right) / 2 - crop_w / 2
-        # 竖向按三分法把脸放在上部，头顶留空比下巴多会显得飘。
         y = (top + bottom) / 2 - crop_h * .38
-        x, y = min(max(x, 0), width - crop_w), min(max(y, 0), height - crop_h)
+        x = min(max(x, 0, right-crop_w), left, width-crop_w)
+        y = min(max(y, 0, bottom-crop_h), top, height-crop_h)
     return [x / width, y / height, crop_w / width, crop_h / height]

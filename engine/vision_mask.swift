@@ -9,6 +9,31 @@ import Vision
 /// 用法：vision_mask <input> <person_out.png> <subject_out.png> [face_boxes.json]
 /// 点选单个前景实例：vision_mask <input> --instance-at <x> <y> <out.png>（左上角为原点）
 
+func faceBoxes(_ observations: [VNFaceObservation]) -> [[Double]] {
+    observations.map { observation in
+        let box = observation.boundingBox
+        return [Double(box.minX), Double(1 - box.maxY), Double(box.maxX), Double(1 - box.minY)]
+    }
+}
+
+struct CullSignals: Encodable {
+    let faces: [[Double]]
+    let labels: [String: Float]
+}
+
+func addFaceBoxes(_ candidates: [[Double]], to boxes: inout [[Double]]) {
+    for candidate in candidates {
+        let area = (candidate[2] - candidate[0]) * (candidate[3] - candidate[1])
+        let duplicate = boxes.contains { existing in
+            let w = max(0, min(existing[2], candidate[2]) - max(existing[0], candidate[0]))
+            let h = max(0, min(existing[3], candidate[3]) - max(existing[1], candidate[1]))
+            let existingArea = (existing[2] - existing[0]) * (existing[3] - existing[1])
+            return w * h > min(area, existingArea) * 0.55
+        }
+        if area > 0 && !duplicate { boxes.append(candidate) }
+    }
+}
+
 func writeGray(_ buffer: CVPixelBuffer, to url: URL) throws {
     CVPixelBufferLockBaseAddress(buffer, .readOnly)
     defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
@@ -69,6 +94,36 @@ guard let src = CGImageSourceCreateWithURL(inputURL as CFURL, nil),
 }
 
 let handler = VNImageRequestHandler(cgImage: image)
+if args[2] == "--cull-signals" {
+    guard args.count == 4 else { exit(2) }
+    let classification = VNClassifyImageRequest()
+    let faceRequest = VNDetectFaceRectanglesRequest()
+    try handler.perform([classification, faceRequest])
+    var labels: [String: Float] = [:]
+    for result in classification.results ?? [] where result.confidence >= 0.04 {
+        labels[result.identifier] = max(labels[result.identifier] ?? 0, result.confidence)
+    }
+    var boxes = faceBoxes(faceRequest.results ?? [])
+    let people = labels["people"] ?? 0
+    let crowd = labels["crowd"] ?? 0
+    let backdrop = max(labels["sign"] ?? 0, labels["screenshot"] ?? 0, labels["banner"] ?? 0)
+    if boxes.count < 3 && people >= 0.55 && crowd >= 0.18 && backdrop >= 0.12
+        && (labels["podium"] ?? 0) < 0.18 && (labels["auditorium"] ?? 0) < 0.34 {
+        // 相机拍下整排合影时，分区看一遍远处的小脸；相邻区域重叠，最后合并重复框。
+        for row in 0..<2 {
+            for column in 0..<3 {
+                let tile = VNDetectFaceRectanglesRequest()
+                tile.regionOfInterest = CGRect(x: Double(column) * 0.29, y: Double(row) * 0.4,
+                                               width: 0.42, height: 0.6)
+                try? handler.perform([tile])
+                addFaceBoxes(faceBoxes(tile.results ?? []), to: &boxes)
+            }
+        }
+    }
+    let signals = CullSignals(faces: boxes, labels: labels)
+    try JSONEncoder().encode(signals).write(to: URL(fileURLWithPath: args[3]))
+    exit(0)
+}
 let fgReq = VNGenerateForegroundInstanceMaskRequest()
 if args[2] == "--instance-at" {
     guard args.count == 6,
@@ -104,10 +159,7 @@ if let fObs = fgReq.results?.first, !fObs.allInstances.isEmpty {
 if args.count > 4 {
     let request = VNDetectFaceRectanglesRequest()
     if (try? handler.perform([request])) != nil {
-        let boxes = (request.results ?? []).map { observation in
-            let box = observation.boundingBox
-            return [Double(box.minX), Double(1 - box.maxY), Double(box.maxX), Double(1 - box.minY)]
-        }
+        let boxes = faceBoxes(request.results ?? [])
         if let encoded = try? JSONEncoder().encode(boxes) {
             try? encoded.write(to: URL(fileURLWithPath: args[4]))
         }

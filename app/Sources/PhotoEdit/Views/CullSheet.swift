@@ -67,7 +67,7 @@ struct CullSheet: View {
                 }
             }
             Divider()
-            criterion("闭眼", detail: eyesUnavailable ? "缺少人脸模型，这次没查闭眼" : "每张脸单独判断", isOn: $criteria.closedEyes, value: $criteria.eyeSensitivity)
+            criterion("闭眼", detail: eyesUnavailable ? "部分人脸未能判断闭眼" : "每张脸单独判断", isOn: $criteria.closedEyes, value: $criteria.eyeSensitivity)
             criterion("虚焦", detail: "和这批照片的清晰度比较", isOn: $criteria.blurry, value: $criteria.blurSensitivity)
             Toggle("过曝和欠曝", isOn: $criteria.exposure).toggleStyle(.checkbox).font(.body.weight(.medium))
             VStack(alignment: .leading, spacing: 3) {
@@ -172,6 +172,11 @@ struct CullSheet: View {
                                             .font(.callout).foregroundStyle(.secondary)
                                         Spacer()
                                         if !pickedItems.isEmpty {
+                                            Button("选中本组去裁切") {
+                                                openGroup(pickedItems, tab: "crop")
+                                            }.buttonStyle(.bordered).controlSize(.small)
+                                                .help("选中本组入选照片，进入裁切页选择比例")
+                                                .accessibilityIdentifier("cull-group-crop-" + key)
                                             Button("选中本组去调色") {
                                                 selectGroupForGrading(pickedItems, current: current)
                                             }.buttonStyle(.bordered).controlSize(.small)
@@ -198,10 +203,14 @@ struct CullSheet: View {
         var decisions: [String: Bool] = [:]
         for id in ids { decisions[id] = overrides[id] ?? current[id]?.pick ?? true }
         store.applyCull(decisions)
+        openGroup(items, tab: "chat")
+    }
+
+    private func openGroup(_ items: [PhotoRecord], tab: String) {
         store.selectedIDs = Set(items.map(\.id))
         if let first = items.first { store.activate(first.id) }
         store.grid = false
-        store.inspectorTab = "chat"
+        store.inspectorTab = tab
         dismiss()
     }
 

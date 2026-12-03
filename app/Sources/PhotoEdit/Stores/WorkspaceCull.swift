@@ -3,7 +3,7 @@ import Foundation
 /// 引擎量出来的一张照片。判定放在界面这边，用户拖滑块时不用重新分析。
 struct CullFace: Decodable, Equatable {
     var box: [Double]
-    var blink: Double
+    var blink: Double?
     var focus: Double?
     var crop: String?
 }
@@ -21,20 +21,24 @@ struct CullMetrics: Decodable, Equatable {
     var cropHint: String?
 
     var sceneKey: String { scene ?? "scene" }
-    static let sceneOrder = ["portrait", "group", "landscape", "night", "scene"]
+    static let sceneOrder = ["portrait", "group", "stage", "audience", "landscape", "night", "scene"]
     static func sceneTitle(_ key: String) -> String {
         switch key {
         case "portrait": return "人像特写"
         case "group": return "合影与人物"
+        case "stage": return "舞台与发言"
+        case "audience": return "观众与会场"
         case "landscape": return "室外风光"
         case "night": return "夜景与暗场"
-        default: return "日常与静物"
+        default: return "其他场景"
         }
     }
     static func sceneIcon(_ key: String) -> String {
         switch key {
         case "portrait": return "person.crop.rectangle"
         case "group": return "person.3"
+        case "stage": return "mic"
+        case "audience": return "person.2.wave.2"
         case "landscape": return "mountain.2"
         case "night": return "moon.stars"
         default: return "photo"
@@ -71,7 +75,9 @@ enum CullDecider {
     /// 一张照片的问题。人脸清晰度优先：背景清楚而脸糊了，也算虚焦。
     static func reasons(_ metrics: CullMetrics, criteria: CullCriteria, medianFocus: Double) -> (reasons: [CullReason], closed: [CullFace]) {
         var reasons: [CullReason] = []
-        let closed = criteria.closedEyes ? metrics.faces.filter { $0.blink >= criteria.blinkLine } : []
+        let closed = criteria.closedEyes ? metrics.faces.filter { face in
+            face.blink.map { $0 >= criteria.blinkLine } ?? false
+        } : []
         if !closed.isEmpty { reasons.append(.closedEyes) }
         if criteria.blurry, metrics.focus < 12 || (medianFocus > 0 && metrics.focus < medianFocus * criteria.focusShare) {
             reasons.append(.blurry)
@@ -85,8 +91,9 @@ enum CullDecider {
 
     /// 连拍里挑最好的：睁眼的人多优先，其次清晰度。
     static func score(_ metrics: CullMetrics, criteria: CullCriteria) -> Double {
-        let open = metrics.faces.filter { $0.blink < criteria.blinkLine }.count
-        let closed = metrics.faces.count - open
+        let known = metrics.faces.compactMap(\.blink)
+        let open = known.filter { $0 < criteria.blinkLine }.count
+        let closed = known.count - open
         let sharp = metrics.faces.compactMap(\.focus).min() ?? metrics.focus
         return Double(open - closed * 3) * 4 + log(max(sharp, 1))
     }
@@ -164,26 +171,45 @@ extension WorkspaceStore {
     func applySmartCrop(ratio: Double) {
         finishEditing()
         let items = targets.filter { Int($0.parameters.rotation) % 360 == 0 && abs($0.parameters.angle) < 0.01 }
-        let skipped = targets.count - items.count
-        guard !items.isEmpty, !controlsBlocked else { return }
+        let rotated = targets.count - items.count
+        guard !controlsBlocked else { return }
+        guard !items.isEmpty else {
+            if rotated > 0 { status = "所选照片已有旋转或拉直，已保留构图" }
+            return
+        }
         batchWorking = true; status = "正在批量裁切"
         batchTask = Task {
             defer { batchWorking = false; batchTask = nil }
-            struct Item: Decodable { var id: String; var crop: [Double] }
+            struct Item: Decodable { var id: String; var crop: [Double]?; var reason: String? }
             struct Response: Decodable { var results: [Item] }
             do {
-                let response: Response = try await engine.request("smart-crops", body: ["items": items.map(\.assetID), "ratio": ratio])
+                let flips = Dictionary(items.filter { !$0.parameters.flip.isEmpty }.map { ($0.assetID, $0.parameters.flip) },
+                                       uniquingKeysWith: { first, _ in first })
+                let response: Response = try await engine.request("smart-crops", body: [
+                    "items": items.map(\.assetID), "ratio": ratio, "flips": flips
+                ])
                 let before = capture(items), ids = Set(items.map(\.id))
+                var applied = 0
                 for result in response.results {
+                    guard let crop = result.crop else { continue }
                     for i in photos.indices where ids.contains(photos[i].id) && photos[i].assetID == result.id {
-                        photos[i].parameters.crop = result.crop
+                        photos[i].parameters.crop = crop
                         photos[i].previewPath = nil
+                        applied += 1
                     }
                 }
                 cropDraft = nil; cropEditing = false; cropAspect = "free"
-                recordChange("批量裁切", before: before)
-                status = "已裁切 \(items.count) 张" + (skipped > 0 ? "，\(skipped) 张有旋转或拉直，已跳过" : "")
-                schedulePreview(); refreshGrid()
+                if applied > 0 {
+                    recordChange("批量裁切", before: before)
+                    schedulePreview(); refreshGrid()
+                }
+                var summary = ["已裁切 \(applied) 张"]
+                let faces = response.results.filter { $0.reason == "faces" }.count
+                let unavailable = response.results.filter { $0.reason == "unavailable" }.count
+                if faces > 0 { summary.append("\(faces) 张人脸放不进所选比例，已保留构图") }
+                if rotated > 0 { summary.append("\(rotated) 张有旋转或拉直，已保留构图") }
+                if unavailable > 0 { summary.append("\(unavailable) 张原片无法读取") }
+                status = summary.joined(separator: "，")
             } catch { self.error = error.localizedDescription }
         }
     }
