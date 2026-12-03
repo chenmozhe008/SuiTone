@@ -28,24 +28,29 @@ def _hue(lab_degrees):
 
 def settings(params, file_name=None):
     p = params
-    # 风格强度按比例作用在效果项上。
+    enabled = p.get('enabled') or {}
     strength = float(p.get('effect_strength', 1.))
+    light = strength if enabled.get('light', True) else 0.
+    color = strength if enabled.get('color', True) else 0.
+    contrast = light if enabled.get('contrast', True) else 0.
+    dehaze = light if enabled.get('dehaze', True) else 0.
+    exposure = (float(p.get('exposure', 0)) + float(p.get('light', 0)) * .8) * light
     values = {
         'crs:Version': '15.4', 'crs:ProcessVersion': '11.0', 'crs:HasSettings': 'True',
         'crs:WhiteBalance': 'As Shot',
         # light 只推中间调，按 16 级 L* ≈ 0.8 档近似并入曝光。
-        'crs:Exposure2012': f"{max(-5, min(5, float(p.get('exposure', 0)) + float(p.get('light', 0)) * .8)):+.2f}",
-        'crs:Contrast2012': _clamp(float(p.get('contrast', 0)) * 50),
-        'crs:Highlights2012': _clamp(float(p.get('highlights', 0)) * 100),
-        'crs:Shadows2012': _clamp(float(p.get('shadows', 0)) * 100),
-        'crs:Whites2012': _clamp(float(p.get('whites', 0)) * 100),
-        'crs:Blacks2012': _clamp(float(p.get('blacks', 0)) * 100),
-        'crs:Saturation': _clamp((float(p.get('saturation', 1)) - 1) * 100),
-        'crs:Vibrance': _clamp(float(p.get('vibrance', 0)) * 100),
-        'crs:Texture': _clamp(float(p.get('texture', 0)) * 100),
-        'crs:Dehaze': _clamp(float(p.get('dehaze_amt', 0)) * 100),
+        'crs:Exposure2012': f"{max(-5, min(5, exposure or 0.)):+.2f}",
+        'crs:Contrast2012': _clamp(float(p.get('contrast', 0)) * 50 * contrast),
+        'crs:Highlights2012': _clamp(float(p.get('highlights', 0)) * 100 * light),
+        'crs:Shadows2012': _clamp(float(p.get('shadows', 0)) * 100 * light),
+        'crs:Whites2012': _clamp(float(p.get('whites', 0)) * 100 * light),
+        'crs:Blacks2012': _clamp(float(p.get('blacks', 0)) * 100 * light),
+        'crs:Saturation': _clamp((float(p.get('saturation', 1)) - 1) * 100 * color),
+        'crs:Vibrance': _clamp(float(p.get('vibrance', 0)) * 100 * color),
+        'crs:Texture': _clamp(float(p.get('texture', 0)) * 100 * strength),
+        'crs:Dehaze': _clamp(float(p.get('dehaze_amt', 0)) * 100 * dehaze),
     }
-    if p.get('sharpen_amount'):
+    if strength and p.get('sharpen_amount'):
         values['crs:Sharpness'] = _clamp(p['sharpen_amount'] * strength * 100, 0, 150)
         values['crs:SharpenRadius'] = f"{p.get('sharpen_radius',1):.1f}"
         values['crs:SharpenDetail'] = _clamp(p.get('sharpen_detail',.25) * 100, 0, 100)
@@ -54,17 +59,21 @@ def settings(params, file_name=None):
         values['crs:ToneCurveName2012'] = 'Custom'
     # RAW 的绝对色温取决于相机，这里没法算，冷暖用颜色分级的全局色调表达：色温在黄蓝轴，色调在品红绿轴。
     warm, magenta = float(p.get('temperature', 0)), float(p.get('tint', 0))
-    amount = hypot(warm, magenta)
+    amount = hypot(warm, magenta) * color
     if amount > .005:
         values['crs:ColorGradeGlobalHue'] = int(round(degrees(atan2(warm, magenta)) % 360))
         values['crs:ColorGradeGlobalSat'] = _clamp(amount * 18, 0, 100)
     for ours, theirs in (('shadow', 'Shadow'), ('highlight', 'Highlight')):
-        chroma = float(p.get(ours + '_chroma', 0)) * strength
+        chroma = float(p.get(ours + '_chroma', 0)) * color
         if chroma > 0:
             values[f'crs:ColorGrade{theirs}Hue'] = _hue(float(p.get(ours + '_hue', 0)))
             values[f'crs:ColorGrade{theirs}Sat'] = _clamp(chroma * 3, 0, 100)
     crop, angle = p.get('crop'), float(p.get('angle') or 0)
-    if crop or angle:
+    if abs(angle) < .01:
+        angle = 0.
+    # 随心的裁切框坐标取自旋转、翻转后的画面，不能套到方向不同的 RAW 上。
+    same_frame = not (p.get('flip') or int(p.get('rotation') or 0) % 360 or (p.get('rotation_expanded') and angle))
+    if same_frame and (crop or angle):
         x, y, w, h = crop or (0, 0, 1, 1)
         values.update({'crs:HasCrop': 'True', 'crs:CropLeft': f'{x:.6f}', 'crs:CropTop': f'{y:.6f}',
                        'crs:CropRight': f'{x + w:.6f}', 'crs:CropBottom': f'{y + h:.6f}', 'crs:CropAngle': f'{angle:.2f}',

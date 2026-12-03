@@ -956,7 +956,11 @@ class Engine:
                 path=batch/(stem+'-'+str(n)+suffix);n+=1
                 sidecar=path.with_suffix('.xmp')
             reserved.update((path,sidecar))
-        text=xmp.sidecar(parameters(item.get('params',{})),path.name)
+        p=parameters(item.get('params',{}))
+        if p['auto_dehaze'] and p['effect_strength'] and p['enabled'].get('light',True) and p['enabled'].get('dehaze',True):
+            preview,_=self.analysis(item['id'])
+            p['dehaze_amt']=preview.recommended_dehaze()
+        text=xmp.sidecar(p,path.name)
         try:
             export_output.write_raw_pair(asset.path,path,sidecar,text)
         except FileExistsError:
