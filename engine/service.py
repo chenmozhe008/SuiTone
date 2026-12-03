@@ -855,6 +855,19 @@ class Engine:
                 failed.append(dict(id=tid,fit=False,reason='场景检查失败：'+str(exc)))
         return dict(results=classify_batch_fit(source,targets)+failed)
 
+    def batch_tone_overview(self,ids):
+        import cull
+        if not isinstance(ids,list) or not all(isinstance(key,str) for key in ids):raise ValueError('样片范围无效')
+        measurements=[];skipped=0
+        for key in dict.fromkeys(ids):
+            try:
+                with Image.open(self.asset(key).image_path) as image:
+                    image.thumbnail((384,384))
+                    measurements.append((key,cull.analyze(image)))
+            except (OSError,ValueError,RuntimeError):
+                skipped+=1
+        return dict(scenes=cull.tone_representatives(measurements),skipped=skipped)
+
     def export_raw_xmp(self,asset,item,index,batch,settings,lock,reserved):
         """原始 RAW 原样拷一份，旁边写同名 XMP。不重新渲染，所以很快，原文件也不动。"""
         import export_output,xmp
@@ -1085,6 +1098,7 @@ def serve(root, token, watch_stdin=True):
                     elif self.path=='/smart-crops': result=engine.smart_crops(data['items'],data['ratio'])
                     elif self.path=='/match-exposure': result=engine.match_exposure(data['reference'],data['items'],data.get('allow_partial') is True)
                     elif self.path=='/batch-tone-check': result=engine.batch_tone_check(data['source_id'],data['target_ids'])
+                    elif self.path=='/batch-tone-overview': result=engine.batch_tone_overview(data['ids'])
                     elif self.path=='/analyze': result=engine.analyze(data['id'])
                     elif self.path=='/local-tone': result=engine.local_tone(data['id'],data['command'],data['params'],data.get('quality'))
                     elif self.path=='/sample-hsl': result=engine.sample_hsl(data['id'],data['params'],data['x'],data['y'],data.get('quality'))

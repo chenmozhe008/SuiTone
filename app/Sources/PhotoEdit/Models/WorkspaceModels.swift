@@ -137,6 +137,7 @@ struct ChatMessage:Identifiable {
     var generation: GenerationCard? = nil
     /// 统一色调应用到整组时的场景体检分流卡
     var batchTone: BatchToneCard? = nil
+    var sampleBatchScope: BatchToneScope? = nil
 }
 
 struct BatchToneMismatch: Identifiable {
@@ -199,6 +200,23 @@ struct BatchToneIssue: Identifiable {
     var retrySnapshot: EditSnapshot?
 }
 
+struct BatchToneOverview: Encodable {
+    let total: Int
+    let selected: Int
+    let adjusted: Int
+    var unavailable: Int
+    var scenes: [String: Int] = [:]
+}
+
+struct BatchToneRepresentative: Identifiable {
+    let id: String
+    let assetID: String
+    let name: String
+    let scene: String
+    let count: Int
+    let thumbnail: String
+}
+
 struct BatchToneCard {
     var sourcePhotoID: String
     var sourceName: String
@@ -207,6 +225,9 @@ struct BatchToneCard {
     var mismatchItems: [BatchToneMismatch]
     var state = "proposed" // chooseSample / proposed / applying / done / dismissed
     var scope: BatchToneScope = .album
+    var overview: BatchToneOverview?
+    var overviewPending = false
+    var representatives: [BatchToneRepresentative] = []
     var albumID: String?
     var sourceAssetID: String?
     var targetStates: [String: EditSnapshot] = [:]

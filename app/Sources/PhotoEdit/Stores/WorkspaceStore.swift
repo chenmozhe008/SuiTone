@@ -399,6 +399,7 @@ final class WorkspaceStore {
     var importTask: Task<Void, Never>?
     var batchTask: Task<Void, Never>?
     var assistantTask: Task<Void, Never>?
+    @ObservationIgnored var batchToneOverviewTask: Task<Void, Never>?
     var editingOrigin: EditSnapshot?
     var editingPhoto: String?
     var previewVersion = 0

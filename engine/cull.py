@@ -168,3 +168,18 @@ def groups(items):
                 current += 1
             size = 1
     return assigned
+
+
+def tone_representatives(items):
+    """每个场景选一张适合定调的样片，避开极亮、极暗或明显模糊的照片。"""
+    scenes={}
+    for key,item in items:scenes.setdefault(item['scene'],[]).append((key,item))
+    result=[]
+    for scene,members in scenes.items():
+        median=float(np.median([item['median'] for _,item in members]))
+        typical_focus=float(np.median([item['focus'] for _,item in members]))
+        candidates=[entry for entry in members if entry[1]['focus']>=typical_focus*.5
+                    and entry[1]['highlight']<=.1 and entry[1]['shadow']<=.35] or members
+        key,_=min(candidates,key=lambda entry:(abs(entry[1]['median']-median),-entry[1]['focus']))
+        result.append(dict(scene=scene,count=len(members),asset_id=key))
+    return sorted(result,key=lambda entry:-entry['count'])

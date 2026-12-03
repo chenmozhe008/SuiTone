@@ -11,12 +11,24 @@ extension WorkspaceStore {
         case .useSample(let scope):
             proposeBatchToneSync(from: source, scope: scope)
         case .chooseSample(let scope):
+            let candidates = scope == .selection ? selected : included
+            let available = candidates.filter { !$0.isMissing }
+            let overview = BatchToneOverview(total: candidates.count,
+                selected: candidates.filter { selectedIDs.contains($0.id) }.count,
+                adjusted: candidates.filter { $0.parameters.hasColorAdjustments }.count,
+                unavailable: candidates.count - available.count)
             let card = BatchToneCard(sourcePhotoID: source.id, sourceName: source.imported.name,
                 sourceParams: source.parameters, fitIDs: [], mismatchItems: [],
-                state: "chooseSample", scope: scope, albumID: currentAlbumID, sourceAssetID: source.assetID)
-            chatMessages.append(ChatMessage(role: "assistant",
+                state: "chooseSample", scope: scope, overview: overview, overviewPending: true,
+                albumID: currentAlbumID, sourceAssetID: source.assetID)
+            let message = ChatMessage(role: "assistant",
                 text: "要先给这批照片做一个新方向，还是沿用「\(source.imported.name)」的调色？",
-                batchTone: card))
+                batchTone: card)
+            chatMessages.append(message)
+            let album = currentAlbumID
+            batchToneOverviewTask = Task {
+                await loadBatchToneOverview(messageID: message.id, album: album, candidates: available)
+            }
         case .ambiguousScope:
             chatMessages.append(ChatMessage(role: "assistant",
                 text: "这句话里包含排除或另一个操作。可以先选好要套用的照片，再说「把样张色调套到所选照片」。本次照片保持原样。"))
@@ -25,14 +37,44 @@ extension WorkspaceStore {
         return true
     }
 
-    func chooseBatchToneSample(messageID: UUID, makeNew: Bool) {
+    private func loadBatchToneOverview(messageID: UUID, album: String?, candidates: [PhotoRecord]) async {
+        struct Scene: Decodable { let scene: String; let count: Int; let assetId: String }
+        struct Response: Decodable { let scenes: [Scene]; let skipped: Int }
+        let response: Response? = try? await engine.request("batch-tone-overview", body: ["ids": candidates.map(\.assetID)])
+        guard !Task.isCancelled, currentAlbumID == album,
+              let i = chatMessages.firstIndex(where: { $0.id == messageID }),
+              var card = chatMessages[i].batchTone, card.state == "chooseSample" else { return }
+        card.overviewPending = false
+        if let response {
+            card.overview?.scenes = Dictionary(response.scenes.map { ($0.scene, $0.count) }, uniquingKeysWith: { first, _ in first })
+            card.overview?.unavailable += response.skipped
+            card.representatives = response.scenes.compactMap { item in
+                candidates.first(where: { $0.assetID == item.assetId }).map { photo in
+                    BatchToneRepresentative(id: photo.id, assetID: photo.assetID, name: photo.imported.name,
+                        scene: item.scene, count: item.count, thumbnail: photo.imported.thumbnail)
+                }
+            }
+        }
+        chatMessages[i].batchTone = card
+    }
+
+    func chooseBatchToneSample(messageID: UUID, makeNew: Bool, representativeID: String? = nil) {
         guard !chatting, !controlsBlocked, !makeNew || (assistantReady && visionEnabled),
               let i = chatMessages.firstIndex(where: { $0.id == messageID }),
               let card = chatMessages[i].batchTone, card.state == "chooseSample",
-              let source = batchToneSource(card) else { return }
+              currentAlbumID == card.albumID else { return }
+        let choice = representativeID ?? (makeNew ? card.representatives.first?.id : nil)
+        let source: PhotoRecord?
+        if let choice, let representative = card.representatives.first(where: { $0.id == choice }) {
+            source = photos.first { $0.id == representative.id && $0.assetID == representative.assetID && !$0.excluded && !$0.isMissing }
+        } else { source = batchToneSource(card) }
+        guard let source else { return }
+        selectPhoto(source.id, modifiers: [])
+        grid = false
         chatMessages.remove(at: i)
         if makeNew {
-            sendAssistant("给这张照片两个可直接对比的调色方向，保留已有的裁切和局部调整。", items: [source])
+            sendAssistant("给这张照片两个可直接对比的调色方向，保留已有的裁切和局部调整。",
+                          items: [source], overview: card.overview, sampleScope: card.scope)
         } else {
             proposeBatchToneSync(from: source, scope: card.scope)
         }
