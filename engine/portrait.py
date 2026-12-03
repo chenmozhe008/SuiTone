@@ -36,6 +36,66 @@ def adjust_lab(original, lab, mask, protect=False, smooth=0.0, bright=0.0,
         out[...,1]=out[...,1]+skin_rosy*6.*mask
     return out
 
+
+def facial_spot_correction(analysis):
+    """脸部内部小红点的 Lab 校正量。缓存平滑校正场，保留原像素的纹理。"""
+    if hasattr(analysis, 'facial_spots'):
+        return analysis.facial_spots
+    faces = getattr(analysis, 'faces', [])
+    correction = _red_spots(analysis.lab, analysis.face_light_mask, faces) if faces else None
+    analysis.facial_spots = correction
+    return correction
+
+
+def has_visible_spots(analysis, params):
+    from geometry import project_mask
+
+    correction = facial_spot_correction(analysis)
+    return correction is not None and np.any(project_mask(correction[..., 1] / 8, params) > .0625)
+
+
+def _red_spots(lab, face_skin, faces):
+    import cv2
+
+    height, width = face_skin.shape
+    correction = None
+    for face in faces:
+        left, top, right, bottom = np.rint(np.asarray(face['box']) * [width, height, width, height]).astype(int)
+        span = min(right - left, bottom - top)
+        if span < 64:
+            continue
+        roi = np.s_[top:bottom, left:right]
+        face_lab = lab[roi][..., :2].astype(np.float32)
+        sigma = max(2.3, span * .022)
+        fine = cv2.GaussianBlur(face_lab, (0, 0), max(.85, span * .004))
+        surround = cv2.GaussianBlur(face_lab, (0, 0), sigma)
+        red = fine[..., 1] - surround[..., 1]
+        dark = surround[..., 0] - fine[..., 0]
+        distance = cv2.distanceTransform(np.uint8(face_skin[roi] > .9), cv2.DIST_L2, 5)
+        safe = distance > max(3, 1.15 * sigma)
+        # 只处理有局部泛红的小点，避开五官边缘、深色特征和较大的色块。
+        candidate = (red > 2.8) & (dark < 7.5) & (fine[..., 0] > 28) & safe
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(np.uint8(candidate), connectivity=8)
+        min_area = max(2, round(span * span * .00003))
+        max_area = max(10, round(span * span * .008))
+        accepted = np.zeros(count, np.uint8)
+        for index, (_, _, w, h, area) in enumerate(stats[1:], 1):
+            if min_area <= area <= max_area and max(w, h) < .15 * span and max(w, h) <= 2.8 * min(w, h) and area >= .29 * w * h:
+                accepted[index] = 1
+        if not accepted.any():
+            continue
+        spots = accepted[labels].astype(np.float32)
+        soft = cv2.GaussianBlur(spots, (0, 0), max(.65, span * .007))
+        strength = np.minimum(soft * 2, 1) * safe
+        if correction is None:
+            correction = np.zeros((height, width, 2), dtype=np.float32)
+        correction[roi] = np.maximum(correction[roi], np.dstack((
+            np.clip(dark, 0, 5) * strength * .35,
+            np.clip(red, 0, 10) * strength * .8,
+        )))
+    return correction
+
+
 def skin_mask(img):
     a=np.asarray(img.convert('RGB'),np.float64); r,g,b=a[...,0],a[...,1],a[...,2]
     Y=0.299*r+0.587*g+0.114*b; Cr=(r-Y)*0.713+128; Cb=(b-Y)*0.564+128

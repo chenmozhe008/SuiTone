@@ -33,8 +33,8 @@ struct AssistantPanel: View {
             }.padding(16)
             if (store.currentProvider?.available ?? false) && !store.visionEnabled {
                 VStack(alignment: .leading, spacing: 10) {
-                    Label("对话调整需要 AI 看到照片", systemImage: "eye").font(.callout.weight(.medium))
-                    Text("只发送缩小的预览图到 \(visionDestination)，原图留在本机。")
+                    Label("允许 AI 看图以获得更具体的调整", systemImage: "eye").font(.callout.weight(.medium))
+                    Text("常用指令可以在本机处理。启用后会把缩小的预览图发到 \(visionDestination)。")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Button("允许看图") { showingVisionConsent = true }.buttonStyle(.borderedProminent).disabled(store.chatting)
                 }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
@@ -195,8 +195,9 @@ struct AssistantPanel: View {
             bubbleFooter(message, isLatestAssistant: isLatestAssistant)
             if isLatestAssistant && message.changeID != nil && !message.wasUndone && store.current != nil {
                 if store.portraitChange(for: message) {
-                    Button("去微调人脸补光", systemImage: "slider.horizontal.3") { store.openPortraitControls() }
+                    Button("去微调人像", systemImage: "slider.horizontal.3") { store.openPortraitControls() }
                         .disabled(store.controlsBlocked || store.chatting)
+                        .accessibilityIdentifier("portrait-controls-handoff")
                 }
                 if let region = store.localChangeRegion(for: message) {
                     Button("去微调" + RegionNames.title(region), systemImage: "slider.horizontal.3") {

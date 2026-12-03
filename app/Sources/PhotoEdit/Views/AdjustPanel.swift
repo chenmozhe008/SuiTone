@@ -61,7 +61,7 @@ struct AdjustPanel: View {
                             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.blue.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
                     }
-                    Button("人脸补光", systemImage: "person.crop.circle") { store.openPortraitControls() }
+                    Button("人像精修", systemImage: "person.crop.circle") { store.openPortraitControls() }
                     styleSection
                     group("light", "光线", master: \.light, auto: true) {
                         slider("曝光", \.exposure, -3...3, reset: 0) { String(format: "%+.1f", $0) }
@@ -106,9 +106,10 @@ struct AdjustPanel: View {
 
     private var portraitSection: some View {
         let noFace = store.analysis?.regions["face-light"]?.available == false
+        let spots = store.analysis?.regions["face-spots"]?.available == true
         return VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("人脸补光").font(.headline)
+                Text("人像精修").font(.headline)
                 Spacer()
                 Button("完成") {
                     store.finishEditing()
@@ -116,23 +117,42 @@ struct AdjustPanel: View {
                     store.portraitEditingPhotoID = nil
                 }
             }
-            ValueSlider(title: "补光强度", value: Binding(get: {
-                store.current?.parameters.faceLight ?? 0
-            }, set: { value in
-                if !store.overlay.isEmpty { store.showLocalOverlay(nil) }
-                store.beginEditing("人脸补光")
-                store.update { $0.faceLight = value; $0.enabled["portrait"] = true }
-            }), range: -1...1, reset: 0, display: { String(format: "%+.0f%%", $0 * 100) }, onEnd: store.finishEditing)
-            .disabled(noFace)
-            Toggle("显示作用区域", isOn: Binding(get: { store.overlay == "face-light" }, set: { visible in
-                store.showOriginal = false
-                store.splitCompare = false
-                store.showLocalOverlay(visible ? "face-light" : nil)
-            }))
-            .disabled(noFace)
-            Text(noFace ? "没有识别到可单独补光的脸。可以用选区工具手动框选。" : "蓝色标出实际作用范围。")
-                .font(.caption).foregroundStyle(.secondary)
+            portraitSlider("人脸补光", \.faceLight, in: -1...1).disabled(noFace)
+            portraitOverlay("显示补光区域", region: "face-light").disabled(noFace)
+            if noFace {
+                Text("没有识别到可单独补光的脸。可以用选区工具手动框选。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Divider()
+            portraitSlider("淡化小红点", \.skinSpotFade, in: 0...1).disabled(!spots)
+                .accessibilityIdentifier("portrait-spot-fade")
+            if spots {
+                portraitOverlay("显示淡化区域", region: "face-spots")
+            } else if store.analysis != nil {
+                Text("没有识别到可淡化的小红点。").font(.caption).foregroundStyle(.secondary)
+            }
         }
+    }
+
+    private func portraitSlider(_ title: String, _ parameter: WritableKeyPath<AdjustmentParameters, Double>,
+                                in range: ClosedRange<Double>) -> some View {
+        ValueSlider(title: title, value: Binding(get: {
+            store.current?.parameters[keyPath: parameter] ?? 0
+        }, set: { value in
+            if !store.overlay.isEmpty { store.showLocalOverlay(nil) }
+            store.beginEditing(title)
+            store.update { $0[keyPath: parameter] = value; $0.enabled["portrait"] = true }
+        }), range: range, reset: 0, display: {
+            String(format: range.lowerBound < 0 ? "%+.0f%%" : "%.0f%%", $0 * 100)
+        }, onEnd: store.finishEditing)
+    }
+
+    private func portraitOverlay(_ title: String, region: String) -> some View {
+        Toggle(title, isOn: Binding(get: { store.overlay == region }, set: { visible in
+            store.showOriginal = false
+            store.splitCompare = false
+            store.showLocalOverlay(visible ? region : nil)
+        }))
     }
 
     // MARK: 风格

@@ -38,6 +38,10 @@ def render_full(image,params,preview,pixels=None,band=384,box=None,depth=8):
     active_water=bool(preview.water.mean()>.01)
     active_sky=bool(preview.sky.mean()>.01)
     enabled=params.get('enabled',{})
+    facial_spots=None
+    if params.get('skin_spot_fade') and enabled.get('portrait',True):
+        from portrait import facial_spot_correction
+        facial_spots=facial_spot_correction(preview)
     for core_top in range(first_band,last_y,band):
         core_bottom=min(height,core_top+band)
         top,bottom=max(0,core_top-margin),min(height,core_bottom+margin)
@@ -50,6 +54,7 @@ def render_full(image,params,preview,pixels=None,band=384,box=None,depth=8):
                 setattr(context,name,rows(getattr(preview,name),width,height,top,bottom))
         context.sky_blurred=rows(preview.sky_blurred,width,height,top,bottom)
         context.region=lambda name:getattr(context,name)
+        context.facial_spots=None if facial_spots is None else rows(facial_spots,width,height,top,bottom)
         context.lab=rgb2lab(rgb) if (params.get('skin_protect') or params.get('smooth') or params.get('bright')
                                      or params.get('face_light') or params.get('skin_deyellow') or params.get('skin_rosy')
                                      or params.get('effect_strength',1)<1) else None

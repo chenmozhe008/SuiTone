@@ -99,6 +99,7 @@ final class WorkspaceStore {
               let change = undoChanges.last(where: { $0.id == message.changeID }),
               let before = change.before[id], let after = change.after[id] else { return false }
         return before.parameters.faceLight != after.parameters.faceLight
+            || before.parameters.skinSpotFade != after.parameters.skinSpotFade
     }
 
     func localChangeRegion(for message: ChatMessage) -> String? {

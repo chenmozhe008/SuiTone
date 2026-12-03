@@ -291,6 +291,7 @@ extension WorkspaceStore {
         out.colorBalance = src.colorBalance; out.clarity = src.clarity; out.fade = src.fade
         out.skinProtect = src.skinProtect; out.smooth = src.smooth; out.bright = src.bright
         out.faceLight = src.faceLight; out.skinDeyellow = src.skinDeyellow; out.skinRosy = src.skinRosy
+        out.skinSpotFade = src.skinSpotFade
         out.whites = src.whites; out.blacks = src.blacks; out.light = src.light
         out.vibrance = src.vibrance; out.texture = src.texture; out.hsl = src.hsl
         out.curves = src.curves

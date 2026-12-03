@@ -28,7 +28,7 @@ EXPORT_BYTES_PER_PIXEL=60
 
 DEFAULTS = dict(water=[54., -17., -7.], water_var=.6, dehaze_amt=1., sky_hue=-100.,
                 autumn=.25, black_white=.5, contrast=1., exposure=0., saturation=1.,
-                skin_protect=True, smooth=0., bright=0., face_light=0., skin_deyellow=0., skin_rosy=0.,
+                skin_protect=True, smooth=0., bright=0., face_light=0., skin_deyellow=0., skin_rosy=0., skin_spot_fade=0.,
                 match_strength=1., enabled={}, regions={},auto_dehaze=True,
                 temperature=0.,tint=0.,highlights=0.,shadows=0.,effect_strength=1.,
                 shadow_hue=-160.,shadow_chroma=0.,highlight_hue=65.,highlight_chroma=0.,fade=0.,
@@ -38,7 +38,7 @@ DEFAULTS = dict(water=[54., -17., -7.], water_var=.6, dehaze_amt=1., sky_hue=-10
                 rotation=0, angle=0., flip='', crop=None, rotation_expanded=False)
 LIMITS = dict(water_var=(0, 2), dehaze_amt=(0, 1), sky_hue=(-180, 180), autumn=(0, 1),
               black_white=(0, 1), contrast=(-1, 4), exposure=(-3, 3), saturation=(0, 2),
-              smooth=(0, 1), bright=(0, 1), face_light=(-1, 1), skin_deyellow=(0, 1), skin_rosy=(-1, 1),
+              smooth=(0, 1), bright=(0, 1), face_light=(-1, 1), skin_deyellow=(0, 1), skin_rosy=(-1, 1), skin_spot_fade=(0, 1),
               match_strength=(0, 1),temperature=(-2.5,2.5),tint=(-2.5,2.5),
               highlights=(-1,1),shadows=(-1,1),effect_strength=(0,1),
               shadow_hue=(-180,180),shadow_chroma=(0,30),highlight_hue=(-180,180),highlight_chroma=(0,30),fade=(0,1),
@@ -433,6 +433,7 @@ class Engine:
         return result, False
 
     def analyze(self, key):
+        from portrait import facial_spot_correction
         start=perf_counter(); a, cached=self.analysis(key)
         overlays={}
         for name in ['water','sky','land','person','skin']:
@@ -442,6 +443,9 @@ class Engine:
         regions = a.summary()
         face_area = float(np.count_nonzero(a.face_light_mask) / a.face_light_mask.size)
         regions['face-light'] = dict(area=face_area, confidence=float(a.face_light_mask.max()), available=face_area > 0)
+        corrections=facial_spot_correction(a)
+        spot_area=float((corrections[...,1]>.5).mean()) if corrections is not None else 0.
+        regions['face-spots']=dict(area=spot_area, confidence=1. if spot_area else 0., available=spot_area>0)
         return dict(regions=regions,overlays=overlays,cache_hit=cached,
                     analysis_ms=(perf_counter()-start)*1000,inference_count=segmentation.inference_count)
 
@@ -466,7 +470,7 @@ class Engine:
         from geometry import project_mask
         p=parameters(raw)
         self.asset(key)
-        if command in ('face_light','darken_sky'):
+        if command in ('face_light','fade_skin_spots','darken_sky'):
             context,_=self.quality_analysis(key,quality_settings(quality))
             if command=='face_light':
                 mask=project_mask(context.face_light_mask,p)
@@ -478,6 +482,16 @@ class Engine:
                 new=min(1,round(old+.15,4))
                 p['face_light']=new
                 return dict(params=p,notes=[f'人脸补光 {old:.0%} → {new:.0%}' if new!=old else '人脸补光已达到上限'])
+            if command=='fade_skin_spots':
+                from portrait import has_visible_spots
+                if not has_visible_spots(context,p):
+                    return dict(params=p,notes=['当前构图里没有识别到可淡化的小红点'])
+                if not p['enabled'].get('portrait',True):
+                    return dict(params=p,notes=['人像调整已关闭，可先在调整页开启'])
+                old=p['skin_spot_fade']
+                new=min(1,round(old+.35,4))
+                p['skin_spot_fade']=new
+                return dict(params=p,notes=[f'淡化小红点 {old:.0%} → {new:.0%}' if new!=old else '淡化小红点已达到上限'])
             mask=project_mask(context.sky,p)
             if (mask>.6).mean()<.005:
                 return dict(params=p,notes=['当前构图里没有识别到可单独调暗的天空'])
@@ -714,8 +728,14 @@ class Engine:
         context,_=self.analysis(key)
         if name in ('water','sky','land','person'):
             overlay=context.overlay(name)
-        elif name == 'face-light':
-            weight=context.face_light_mask[...,None]*.55
+        elif name in ('face-light','face-spots'):
+            if name == 'face-light':
+                weight=context.face_light_mask[...,None]*.55
+            else:
+                from portrait import facial_spot_correction
+                correction=facial_spot_correction(context)
+                if correction is None: raise ValueError('这张照片未识别到可淡化的小红点')
+                weight=np.clip(correction[...,1:2]/4,0,1)*.8
             image=context.rgb*(1-weight)+np.array([.22,.67,1.])*weight
             overlay=Image.fromarray(np.uint8(np.clip(image,0,1)*255+.5))
         else:
