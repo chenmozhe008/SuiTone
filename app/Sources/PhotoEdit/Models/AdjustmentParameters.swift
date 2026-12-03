@@ -72,6 +72,7 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
     var faceLight = 0.0
     var skinDeyellow = 0.0
     var skinRosy = 0.0
+    var skinSpotFade = 0.0
     var matchStrength = 1.0
     var whites = 0.0
     var blacks = 0.0
@@ -105,7 +106,7 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
     init() {}
     enum CodingKeys:String,CodingKey {
         case water,waterVar,dehazeAmt,autoDehaze,skyHue,autumn,blackWhite,contrast,exposure,saturation
-        case temperature,tint,highlights,shadows,effectStrength,skinProtect,smooth,bright,faceLight,skinDeyellow,skinRosy,matchStrength,enabled,regions
+        case temperature,tint,highlights,shadows,effectStrength,skinProtect,smooth,bright,faceLight,skinDeyellow,skinRosy,skinSpotFade,matchStrength,enabled,regions
         case shadowHue,shadowChroma,highlightHue,highlightChroma,midtoneHue,midtoneChroma,colorBalance,clarity,fade,hsl
         case whites,blacks,light,vibrance,texture,local,manualMasks
         case curves,sharpenAmount,sharpenRadius,sharpenDetail,sharpenMask
@@ -151,6 +152,7 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
         faceLight=try c.decodeIfPresent(Double.self,forKey:.faceLight) ?? 0
         skinDeyellow=try c.decodeIfPresent(Double.self,forKey:.skinDeyellow) ?? 0
         skinRosy=try c.decodeIfPresent(Double.self,forKey:.skinRosy) ?? 0
+        skinSpotFade=try c.decodeIfPresent(Double.self,forKey:.skinSpotFade) ?? 0
         matchStrength=try c.decodeIfPresent(Double.self,forKey:.matchStrength) ?? matchStrength
         whites=try c.decodeIfPresent(Double.self,forKey:.whites) ?? 0
         blacks=try c.decodeIfPresent(Double.self,forKey:.blacks) ?? 0

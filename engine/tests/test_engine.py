@@ -42,11 +42,50 @@ class EngineTests(unittest.TestCase):
         np.testing.assert_array_equal(changed[face==0],baseline[face==0])
         self.assertTrue(np.all(changed[...,0][face>0] > baseline[...,0][face>0]))
 
+    def test_facial_spot_fade_keeps_texture_features_and_background(self):
+        from grade import lab2rgb
+        from portrait import facial_spot_correction,has_visible_spots
+        from render import render_full
+
+        height,width=224,240
+        yy,xx=np.mgrid[:height,:width]
+        light=58+((xx+yy)%2)*2.
+        red=np.full_like(light,14.)
+        for x,y,drop,boost in ((84,122,3,12),(147,121,19,0),(181,62,3,12),(15,120,3,12)):
+            spot=np.exp(-((xx-x)**2+(yy-y)**2)/(2*2.7**2))
+            light-=drop*spot;red+=boost*spot
+        lab=np.dstack((light,red,np.full_like(light,16.)))
+        rgb=np.clip(lab2rgb(lab),0,1)
+        image=Image.fromarray(np.uint8(rgb*255+.5))
+        context=self.context(image)
+        context.lab=lab
+        context.rgb=rgb
+        mask=np.zeros((height,width),np.float32)
+        mask[22:202,24:216]=1
+        mask[51:75,167:196]=0
+        context.faces=[dict(box=[.1,.1,.9,.9])]
+        context.face_light_mask=mask
+        correction=facial_spot_correction(context)
+        self.assertGreater(correction[122,84,1],4.)
+        self.assertFalse(correction[110:132,135:159].any())
+        self.assertFalse(correction[51:75,167:196].any())
+        self.assertFalse(correction[mask==0].any())
+        self.assertFalse(has_visible_spots(context,dict(crop=[.5,0,.5,1])))
+        params=self.neutral_params()
+        before=render_full(image,params,context,pixels=rgb,depth=16,band=47)
+        after=render_full(image,dict(params,skin_spot_fade=1.),context,pixels=rgb,depth=16,band=47)
+        np.testing.assert_array_equal(before[correction[...,1]==0],after[correction[...,1]==0])
+        self.assertFalse(np.array_equal(before[122,84],after[122,84]))
+        off=dict(params,enabled=dict(params['enabled'],portrait=False))
+        disabled=render_full(image,dict(off,skin_spot_fade=1.),context,pixels=rgb,depth=16,band=47)
+        np.testing.assert_array_equal(disabled,render_full(image,off,context,pixels=rgb,depth=16,band=47))
+
     def test_local_commands_preserve_other_settings_and_skip_regions_outside_the_crop(self):
         dim=(100,200)
         face=np.zeros(dim);face[30:50,25:50]=1
         sky=np.zeros(dim);sky[:20,:]=1
-        context=SimpleNamespace(face_light_mask=face,sky=sky)
+        facial_spots=np.zeros((*dim,2));facial_spots[35:39,30:34,1]=5
+        context=SimpleNamespace(face_light_mask=face,sky=sky,facial_spots=facial_spots)
         engine=SimpleNamespace(asset=lambda key:None,quality_analysis=lambda key,q:(context,True))
         raw=dict(exposure=.4, temperature=-.12, face_light=.3, local={'sky': {'exposure':-.2,'feather':.7}})
         p=parameters(raw)
@@ -55,9 +94,10 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(result['params'],expected)
         dark=Engine.local_tone(engine,'photo','darken_sky',raw)['params']
         self.assertEqual(dark,dict(p,local={'sky':{'exposure':-.35,'feather':.7}}))
+        self.assertEqual(Engine.local_tone(engine,'photo','fade_skin_spots',raw)['params'],dict(p,skin_spot_fade=.35))
         self.assertEqual(raw['local']['sky']['exposure'],-.2)
         cropped=dict(raw,crop=[.5,.6,.5,.4])
-        for command,name in [('face_light','人脸'),('darken_sky','天空')]:
+        for command,name in [('face_light','人脸'),('darken_sky','天空'),('fade_skin_spots','小红点')]:
             result=Engine.local_tone(engine,'photo',command,cropped)
             self.assertEqual(result['params'],parameters(cropped))
             self.assertIn(name,result['notes'][0])

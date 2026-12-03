@@ -120,7 +120,7 @@ def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
                 temperature=0.0,tint=0.0,highlights=0.0,shadows=0.0,effect_strength=1.0,
                 shadow_hue=-160.,shadow_chroma=0.,highlight_hue=65.,highlight_chroma=0.,fade=0.,
                 midtone_hue=0.,midtone_chroma=0.,color_balance=0.,clarity=0.,
-                skin_deyellow=0.,skin_rosy=0.,face_light=0.,hsl=None,
+                skin_deyellow=0.,skin_rosy=0.,face_light=0.,skin_spot_fade=0.,hsl=None,
                 whites=0.,blacks=0.,light=0.,vibrance=0.,texture=0.,local=None,manual_masks=None,
                 rotation=None,angle=None,flip=None,crop=None,rotation_expanded=None,curves=None,
                 sharpen_amount=0.,sharpen_radius=1.,sharpen_detail=.25,sharpen_mask=0.,hsl_input=False):
@@ -225,7 +225,7 @@ def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
             from analysis import Analysis
             analysis=Analysis(img)
         lab=apply_local(lab,analysis,local,W,manual_masks or {})
-    if on('portrait') and (skin_protect or smooth or bright or face_light or skin_deyellow or skin_rosy):
+    if on('portrait') and (skin_protect or smooth or bright or face_light or skin_deyellow or skin_rosy or skin_spot_fade):
         if analysis is None:
             from analysis import Analysis
             analysis=Analysis(img)
@@ -234,6 +234,13 @@ def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
             lab=adjust_lab(analysis.lab,lab,analysis.skin,skin_protect,smooth,bright,
                            face_light=face_light,skin_deyellow=skin_deyellow,skin_rosy=skin_rosy,
                            face_mask=getattr(analysis,"face_light_mask",None))
+        if skin_spot_fade:
+            from portrait import facial_spot_correction
+            correction=facial_spot_correction(analysis)
+            if correction is not None:
+                lift=skin_spot_fade*correction[...,0]
+                lab[...,0]=np.where(lift>0,np.minimum(lab[...,0]+lift,100),lab[...,0])
+                lab[...,1]-=skin_spot_fade*correction[...,1]
     if texture:lab=apply_texture(lab,analysis,texture,W,H)
     if sharpen_amount:
         frame=getattr(analysis,'frame',None)

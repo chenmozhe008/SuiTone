@@ -10,6 +10,8 @@ import Testing
         #expect(LocalToneCommand.interpret("把阴影提一点，只动我选的") == .liftShadows)
         #expect(LocalToneCommand.interpret("天空暗一点，人物变暖") == nil)
         #expect(LocalToneCommand.interpret("不要把脸提亮一点") == nil)
+        #expect(LocalToneCommand.interpret("把痘印淡一点，保留毛孔") == .fadeSkinSpots)
+        #expect(LocalToneCommand.interpret("把痘印淡一点，背景也换了") == nil)
     }
 
     @Test func resultControlsFindOnlyTheChangedAdvancedPanels() {

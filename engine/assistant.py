@@ -18,7 +18,7 @@ from tuning import METRICS,GOAL_REGIONS,DIRECTIONS,LEVELS,apply_goals,compare
 
 PARAMETERS=['exposure','contrast','saturation','temperature','tint','highlights','shadows',
             'black_white','dehaze_amt','effect_strength','skin_protect','smooth','bright',
-            'face_light','skin_deyellow','skin_rosy',
+            'face_light','skin_deyellow','skin_rosy','skin_spot_fade',
             'match_strength','sky_hue','autumn','water_var',
             'water_enabled','sky_enabled','land_enabled','portrait_enabled']
 PARAMETERS += ['shadow_hue','shadow_chroma','midtone_hue','midtone_chroma','highlight_hue','highlight_chroma','color_balance','clarity','fade']
@@ -82,7 +82,7 @@ direction：up/down；level：slight 轻（看得出的最小变化，用户说�
 专业分层调色思路（先诊断再下手）：
 1. 基础校正：先看 analysis 的曝光、偏色(color_cast)和 faces（是否逆光暗脸/肤色偏黄），用 goals 或曝光/高光/阴影/黑白点把影调和白平衡拉正。
 2. 色彩氛围：需要精准控制某类颜色或做高级感/电影感/日系/通透风时，优先用八色 HSL（hsl_<red/orange/yellow/green/aqua/blue/purple/magenta>_<h/s/l>，均在[-1,1]）分色精调（例如绿叶收墨绿用 hsl_green_h/s/l、天空更蓝不伤肤色用 hsl_blue_l/s），配合三路色轮（shadow/midtone/highlight_hue[-180,180] 与 *_chroma[0,30]、color_balance[-1,1]）和 clarity[-1,1]（正值通透立体、负值柔和奶油）。
-3. 局部与人像：有人像且脸偏暗/逆光时优先用 face_light[-1,1]（精准人脸补光，不糊眼眉唇），肤色发黄暗沉用 skin_deyellow[0,1]，缺气色或偏红用 skin_rosy[-1,1]，并保持 skin_protect=1；需要突出主体/压暗背景时用 local_subject_* / local_background_*（或 goals 的 subject/background）。
+3. 局部与人像：有人像且脸偏暗/逆光时优先用 face_light[-1,1]（精准人脸补光，不糊眼眉唇），肤色发黄暗沉用 skin_deyellow[0,1]，缺气色或偏红用 skin_rosy[-1,1]，并保持 skin_protect=1；用户明确要求淡化脸上小红点或痘印时可用 skin_spot_fade[0,1]，默认轻度 .35。需要突出主体/压暗背景时用 local_subject_* / local_background_*（或 goals 的 subject/background）。
 adjustments 只用于用户说了具体数值（如“曝光加 0.2 EV”）或 goals 表达不了的参数（如 HSL、色轮、clarity、face_light、skin_deyellow、skin_rosy、高光阴影）；同一件事不要 goals 和 adjustments 都写。无 goals 时 goals=[]。
 引擎达不到目标时会把真实原因追加在你的 reply 后面，所以 reply 只说打算调什么，不要写具体数值，也不要断言已经调到位。
 preset=keep 保留现有设置；其余 preset 见文末风格清单（轻微调整＝微调求真，风格化调整＝明显风格并带质感）。
@@ -222,7 +222,7 @@ def validate_plan(plan,targets,engine,available_context=None):
         if preset!='keep':
             p=suggest(context,preset)['params']
             # 全局风格沿用已有取景和局部调整，随后再执行本次显式的参数操作。
-            for name in (*GEOMETRY_KEYS,'manual_masks','local','face_light','smooth','bright','skin_deyellow','skin_rosy',
+            for name in (*GEOMETRY_KEYS,'manual_masks','local','face_light','smooth','bright','skin_deyellow','skin_rosy','skin_spot_fade',
                          'sharpen_amount','sharpen_radius','sharpen_detail','sharpen_mask'):
                 p[name]=current[name]
             if 'portrait' in current['enabled']:

@@ -210,7 +210,7 @@ extension WorkspaceStore {
         overlayPreviewTask?.cancel(); overlayPreviewTask = nil
         overlay = region ?? ""; manualOverlay = nil
         guard let region, let photo = current,
-              region.hasPrefix("selection-") || region == "face-light" || photo.parameters.hasGeometry else { return }
+              region.hasPrefix("selection-") || ["face-light", "face-spots"].contains(region) || photo.parameters.hasGeometry else { return }
         overlayPreviewTask = Task {
             do {
                 struct Result: Decodable { var overlay: String }
