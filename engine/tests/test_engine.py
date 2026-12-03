@@ -19,6 +19,17 @@ from lut import base_lut,write_cube,read_cube,apply
 
 
 class EngineTests(unittest.TestCase):
+    def test_face_fill_leaves_pixels_outside_its_mask_exactly_unchanged(self):
+        from portrait import adjust_lab
+        rng=np.random.default_rng(541)
+        lab=rng.uniform(5,85,(32,64,3))
+        skin=rng.uniform(0,1,lab.shape[:2])
+        face=np.zeros_like(skin);face[10:21,14:32]=.8
+        baseline=adjust_lab(lab,lab,skin,protect=True)
+        changed=adjust_lab(lab,lab,skin,protect=True,face_light=.65,face_mask=face)
+        np.testing.assert_array_equal(changed[face==0],baseline[face==0])
+        self.assertTrue(np.all(changed[...,0][face>0] > baseline[...,0][face>0]))
+
     def test_local_commands_preserve_other_settings_and_skip_regions_outside_the_crop(self):
         dim=(100,200)
         face=np.zeros(dim);face[30:50,25:50]=1
