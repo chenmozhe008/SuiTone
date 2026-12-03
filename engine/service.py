@@ -1014,11 +1014,15 @@ class Engine:
         if output_format=='raw_xmp':return self.export_raw_xmp(asset,item,index,batch,settings,lock,reserved)
         import geometry as geometry_module
         from render import render_full
+        from tempfile import TemporaryDirectory
         suffix=dict(png='.png',psd='.psd').get(output_format,'.jpg')
         # 平台靠文件名把修好的图对回原片，.JPG 不能变成 .jpg。
         if output_format=='jpeg' and not settings['rename'] and asset.path.suffix.lower() in ('.jpg','.jpeg'):suffix=asset.path.suffix
         stem=export_output.stem(settings,asset.path.stem,index)
-        if settings['on_conflict']=='skip' and (batch/(stem+suffix)).exists():return None
+        path=batch/(stem+suffix)
+        with_lut=bool(options.get('lut'))
+        if settings['on_conflict']=='skip' and any(os.path.lexists(target) for target in export_output.output_paths(path,with_lut)):
+            return None
         p=parameters(item.get('params',{}))
         stages=[] if output_format=='psd' else None
         high_depth=output_format=='psd' and settings['psd_depth']==16
@@ -1049,26 +1053,28 @@ class Engine:
                 rendered=with_bar(rendered,*info)
             rendered=export_output.watermark(rendered,settings['watermark'])
         exif=source_exif(asset.path) if settings['metadata'] else None
-        with lock:
-            path=batch/(stem+suffix); n=2
-            while path.exists() or path in reserved: path=batch/(stem+'-'+str(n)+suffix); n+=1
-            reserved.add(path)
-        if output_format=='psd':
-            import psd
-            if not high_depth:
-                # 下层记录修图步骤，最上面是调色后的成片。
-                layers=[(name,np.asarray(export_output.fit_layer(geometry_module.apply(stage,p),rendered.size))) for name,stage in stages]
-                layers.append(('调色结果',np.asarray(rendered.convert('RGB'))))
-            psd.write(path,layers)
-        elif settings['max_kb'] and output_format=='jpeg':
-            with path.open('xb') as handle:handle.write(export_output.limited_jpeg(rendered,settings['max_kb'],settings['quality'],exif)[0])
-        else:save_new(rendered,path,quality=settings['quality'],exif=exif)
-        if options.get('lut'):
-            from lut import base_lut,write_cube
-            lut_path=path.with_suffix('.cube')
-            with lut_path.open('x'): pass
-            write_cube(base_lut(p),lut_path)
-        return str(path)
+        with TemporaryDirectory(prefix='.suitone-export-', dir=batch) as directory:
+            staged=Path(directory)/path.name
+            if output_format=='psd':
+                import psd
+                if not high_depth:
+                    # 下层记录修图步骤，最上面是调色后的成片。
+                    layers=[(name,np.asarray(export_output.fit_layer(geometry_module.apply(stage,p),rendered.size))) for name,stage in stages]
+                    layers.append(('调色结果',np.asarray(rendered.convert('RGB'))))
+                psd.write(staged,layers)
+            elif settings['max_kb'] and output_format=='jpeg':
+                data,_,_=export_output.limited_jpeg(rendered,settings['max_kb'],settings['quality'],exif)
+                staged.write_bytes(data)
+            else:
+                save_new(rendered,staged,quality=settings['quality'],exif=exif)
+            staged_files=[staged]
+            if with_lut:
+                from lut import base_lut,write_cube
+                lut_path=staged.with_suffix('.cube')
+                write_cube(base_lut(p),lut_path)
+                staged_files.insert(0,lut_path)
+            with lock:
+                return export_output.publish_render(staged_files,path,settings['on_conflict'])
 
 
 # 拍摄信息只带这些。相机私有数据（MakerNote、内嵌预览）太大，写不进 JPEG。

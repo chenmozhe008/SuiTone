@@ -835,9 +835,10 @@ class EngineTests(unittest.TestCase):
             generated=root/'ai.png';Image.new('RGB',(300,300),(200,30,30)).save(generated)
             asset.operations=[dict(box=[0.,0.,1.,1.],generated=str(generated))]
             params=self.neutral_params();params['crop']=[0,0,.5,1]
-            captured=[]
-            with patch('psd.write',side_effect=lambda path,layers:captured.extend(layers)):
-                engine.export([dict(id=asset.id,params=params)],destination,dict(format='psd'))
+            with patch('psd.write', wraps=psd_module.write) as writer:
+                result = engine.export([dict(id=asset.id,params=params)],destination,dict(format='psd'))
+            _, captured = writer.call_args.args
+            self.assertTrue(Path(result['files'][0]).is_file())
             self.assertEqual([name for name,_ in captured],['原图','AI 改图 1','调色结果'])
             self.assertEqual({pixels.shape for _,pixels in captured},{captured[-1][1].shape})
             self.assertGreater(captured[1][1][...,0].mean(),150)
@@ -1079,6 +1080,75 @@ class EngineTests(unittest.TestCase):
             with Image.open(first['files'][0]) as exported:self.assertEqual(exported.size,(600,400))
             skipped=engine.export([dict(id=asset.id,params=self.neutral_params())],destination,dict(options,on_conflict='skip'))
             self.assertEqual((skipped['files'],skipped['skipped']),([],1))
+
+    def test_failed_jpeg_encoding_leaves_no_file_and_can_retry(self):
+        with TemporaryDirectory() as folder:
+            engine, asset, destination = self.export_fixture(Path(folder))
+            jobs = [dict(id=asset.id, params=self.neutral_params())]
+            options = dict(format='jpeg', max_file_kb=240, subfolder='', on_conflict='skip')
+            with patch('export_output.limited_jpeg', side_effect=OSError('编码失败')):
+                with self.assertRaisesRegex(ValueError, '编码失败'):
+                    engine.export(jobs, destination, options)
+            self.assertEqual(list(destination.iterdir()), [])
+            retried = engine.export(jobs, destination, options)
+            self.assertEqual([Path(path).name for path in retried['files']], ['photo.jpg'])
+            self.assertEqual(retried['skipped'], 0)
+            with Image.open(retried['files'][0]) as result:
+                result.load()
+
+    def test_parallel_export_skips_duplicate_names(self):
+        from render import render_full
+        from threading import Barrier
+
+        with TemporaryDirectory() as folder:
+            engine, asset, destination = self.export_fixture(Path(folder))
+            jobs = [dict(id=asset.id, params=self.neutral_params())] * 2
+            rendering = Barrier(2)
+
+            def synchronized_render(*args, **kwargs):
+                rendering.wait(timeout=10)
+                return render_full(*args, **kwargs)
+
+            options = dict(format='jpeg', subfolder='', long_edge=240, on_conflict='skip')
+            with patch('service.export_workers', return_value=2), patch('render.render_full', side_effect=synchronized_render):
+                result = engine.export(jobs, destination, options)
+            self.assertEqual([Path(path).name for path in result['files']], ['photo.jpg'])
+            self.assertEqual(result['skipped'], 1)
+            self.assertEqual(result['failed'], [])
+
+    def test_export_cleanup_when_copy_fails_on_a_volume_without_hard_links(self):
+        import errno
+
+        def interrupted_copy(_, target):
+            target.write(b'partial data')
+            raise OSError('目标卷写入中断')
+
+        with TemporaryDirectory() as folder:
+            engine, asset, destination = self.export_fixture(Path(folder))
+            jobs = [dict(id=asset.id, params=self.neutral_params())]
+            with patch('export_output.os.link', side_effect=OSError(errno.ENOTSUP, 'unsupported')):
+                with patch('export_output.shutil.copyfileobj', side_effect=interrupted_copy):
+                    with self.assertRaisesRegex(ValueError, '目标卷写入中断'):
+                        engine.export(jobs, destination, dict(format='jpeg'))
+                self.assertEqual(list(destination.iterdir()), [])
+                result = engine.export(jobs, destination, dict(format='jpeg'))
+            with Image.open(result['files'][0]) as image:
+                image.load()
+
+    def test_rendered_photo_and_lut_use_the_same_name_after_collision(self):
+        with TemporaryDirectory() as folder:
+            engine, asset, destination = self.export_fixture(Path(folder))
+            existing = destination / 'photo.cube'
+            existing.write_text('已有 LUT')
+            jobs = [dict(id=asset.id, params=self.neutral_params())]
+            options = dict(format='jpeg', subfolder='', long_edge=240, lut=True)
+            skipped = engine.export(jobs, destination, dict(options, on_conflict='skip'))
+            self.assertEqual(skipped['skipped'], 1)
+            self.assertEqual(list(destination.iterdir()), [existing])
+            result = engine.export(jobs, destination, options)
+            self.assertEqual([Path(path).name for path in result['files']], ['photo-2.jpg'])
+            self.assertTrue((destination / 'photo-2.cube').is_file())
+            self.assertEqual(existing.read_text(), '已有 LUT')
 
     def test_export_shrinks_source_for_small_output_but_keeps_crop_size(self):
         import export_output
