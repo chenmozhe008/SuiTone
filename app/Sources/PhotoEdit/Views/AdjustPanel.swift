@@ -107,6 +107,7 @@ struct AdjustPanel: View {
     private var portraitSection: some View {
         let noFace = store.analysis?.regions["face-light"]?.available == false
         let spots = store.analysis?.regions["face-spots"]?.available == true
+        let balance = store.analysis?.regions["face-balance"]?.available == true
         return VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text("人像精修").font(.headline)
@@ -130,6 +131,12 @@ struct AdjustPanel: View {
                 portraitOverlay("显示淡化区域", region: "face-spots")
             } else if store.analysis != nil {
                 Text("没有识别到可淡化的小红点。").font(.caption).foregroundStyle(.secondary)
+            }
+            if balance {
+                Divider()
+                portraitSlider("合影暗脸均衡", \.groupFaceBalance, in: 0...1)
+                    .accessibilityIdentifier("portrait-group-face-balance")
+                portraitOverlay("显示提亮的人脸", region: "face-balance")
             }
         }
     }

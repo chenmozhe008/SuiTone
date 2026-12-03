@@ -85,7 +85,7 @@ class EngineTests(unittest.TestCase):
         face=np.zeros(dim);face[30:50,25:50]=1
         sky=np.zeros(dim);sky[:20,:]=1
         facial_spots=np.zeros((*dim,2));facial_spots[35:39,30:34,1]=5
-        context=SimpleNamespace(face_light_mask=face,sky=sky,facial_spots=facial_spots)
+        context=SimpleNamespace(face_light_mask=face,sky=sky,facial_spots=facial_spots,group_lift=face*5)
         engine=SimpleNamespace(asset=lambda key:None,quality_analysis=lambda key,q:(context,True))
         raw=dict(exposure=.4, temperature=-.12, face_light=.3, local={'sky': {'exposure':-.2,'feather':.7}})
         p=parameters(raw)
@@ -95,13 +95,37 @@ class EngineTests(unittest.TestCase):
         dark=Engine.local_tone(engine,'photo','darken_sky',raw)['params']
         self.assertEqual(dark,dict(p,local={'sky':{'exposure':-.35,'feather':.7}}))
         self.assertEqual(Engine.local_tone(engine,'photo','fade_skin_spots',raw)['params'],dict(p,skin_spot_fade=.35))
+        self.assertEqual(Engine.local_tone(engine,'photo','balance_group_faces',raw)['params'],dict(p,group_face_balance=.35))
         self.assertEqual(raw['local']['sky']['exposure'],-.2)
         cropped=dict(raw,crop=[.5,.6,.5,.4])
-        for command,name in [('face_light','人脸'),('darken_sky','天空'),('fade_skin_spots','小红点')]:
+        for command,name in [('face_light','人脸'),('darken_sky','天空'),('fade_skin_spots','小红点'),('balance_group_faces','暗脸')]:
             result=Engine.local_tone(engine,'photo',command,cropped)
             self.assertEqual(result['params'],parameters(cropped))
             self.assertIn(name,result['notes'][0])
         self.assertEqual(Engine.local_tone(engine,'photo','lift_shadows',raw)['params'],dict(p,shadows=.15))
+
+    def test_group_face_balance_changes_only_the_dark_face_and_skips_single_portraits(self):
+        from portrait import group_face_lift
+        from render import render_full
+        image=Image.new('RGB',(180,120),(128,128,128))
+        image.paste((91,74,59),(20,20,80,80))
+        image.paste((191,170,152),(76,20,136,80))
+        context=self.context(image)
+        mask=np.ones((60,60),np.float32)
+        context.faces=[dict(luma=37),dict(luma=69)]
+        context.face_instances=[(20,20,mask),(76,20,mask)]
+        lift=group_face_lift(context)
+        self.assertGreater(lift[50,48],8)
+        self.assertEqual(lift[50,77],0)
+        self.assertEqual(lift[50,103],0)
+        params=self.neutral_params()
+        original=render_full(image,params,context,band=31)
+        balanced=render_full(image,dict(params,group_face_balance=1.),context,band=31)
+        before=np.asarray(original);after=np.asarray(balanced)
+        np.testing.assert_array_equal(before[lift==0],after[lift==0])
+        self.assertGreater(after[50,48,0],before[50,48,0]+14)
+        single=SimpleNamespace(image=image,faces=context.faces[:1],face_instances=context.face_instances[:1])
+        self.assertIsNone(group_face_lift(single))
 
     def test_region_hit_outline_and_overlay_follow_display_geometry(self):
         image=Image.new('RGB',(200,100),(70,70,70))

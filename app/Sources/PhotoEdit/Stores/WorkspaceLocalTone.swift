@@ -3,6 +3,7 @@ import Foundation
 enum LocalToneCommand: String {
     case faceLight = "face_light"
     case fadeSkinSpots = "fade_skin_spots"
+    case balanceGroupFaces = "balance_group_faces"
     case darkenSky = "darken_sky"
     case liftShadows = "lift_shadows"
 
@@ -22,6 +23,8 @@ enum LocalToneCommand: String {
                 ? .faceLight : nil
         case "痘印淡一点", "淡化痘印", "小红点淡一点", "淡化脸上的小红点":
             return limits.isSubset(of: ["保留皮肤纹理", "保留毛孔", "背景不动", "其他不动"]) ? .fadeSkinSpots : nil
+        case "合影里暗的脸提亮一点", "合影里暗的脸亮一点", "合影里偏暗的人脸提亮一点", "合影里暗脸提一点", "合影暗脸均衡":
+            return limits.isSubset(of: ["背景不动", "亮的脸不动", "亮脸别动", "其他不动"]) ? .balanceGroupFaces : nil
         case "天空暗一点", "天空再暗一点", "天空压暗一点", "天空压一点":
             return limits.isSubset(of: ["其他不动", "只动天空", "保留建筑灯光的暖色", "建筑灯光不动", "灯光不动", "别动灯光"])
                 ? .darkenSky : nil
