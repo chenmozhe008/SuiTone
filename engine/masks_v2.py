@@ -23,6 +23,7 @@ _SWIFT_SRC = Path(__file__).resolve().parent / 'vision_mask.swift'
 _BIN_PATH = ASSETS / 'vision_mask'
 _lock = RLock()
 _vision_cache = OrderedDict()
+_cull_cache = OrderedDict()
 _compile_attempted = False
 
 # MediaPipe FaceMesh 478 点标准轮廓索引（脸廓、双眉、双眼、外唇）
@@ -142,6 +143,39 @@ def vision_instance_at(image, point):
             return inside if inside[row, column] else None
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
+
+
+def vision_cull_signals(image):
+    """低开销的场景标签与人脸框，筛片、构图和样片推荐共用。"""
+    if min(image.size) < 96:
+        return None
+    binary = _ensure_vision_binary()
+    if binary is None:
+        return None
+    work = image.copy()
+    work.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
+    key = (work.size, sha256(work.tobytes()).digest())
+    with _lock:
+        if key in _cull_cache:
+            _cull_cache.move_to_end(key)
+            return _cull_cache[key]
+    try:
+        with tempfile.TemporaryDirectory(prefix='vision-scene-') as folder:
+            root = Path(folder)
+            source, output = root / 'input.jpg', root / 'scene.json'
+            work.save(source, quality=92)
+            result = subprocess.run([str(binary), str(source), '--cull-signals', str(output)],
+                                    capture_output=True, timeout=8)
+            if result.returncode != 0 or not output.is_file():
+                return None
+            signals = json.loads(output.read_text())
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    with _lock:
+        _cull_cache[key] = signals
+        while len(_cull_cache) > 256:
+            _cull_cache.popitem(last=False)
+    return signals
 
 
 def _get_face_detector():

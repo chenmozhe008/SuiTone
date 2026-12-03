@@ -922,8 +922,7 @@ class Engine:
         for key in dict.fromkeys(ids):
             try:
                 with Image.open(self.asset(key).image_path) as image:
-                    image.thumbnail((384,384))
-                    measurements.append((key,cull.analyze(image)))
+                    measurements.append((key,cull.analyze(image,metric_edge=384)))
             except (OSError,ValueError,RuntimeError):
                 skipped+=1
         return dict(scenes=cull.tone_representatives(measurements),skipped=skipped)
@@ -962,17 +961,25 @@ class Engine:
         import cull
         return dict(groups=cull.groups(items))
 
-    def smart_crops(self,items,ratio):
-        """批量比例裁切：每张按自己的人脸定位。"""
+    def smart_crops(self,items,ratio,flips=None):
+        """批量比例裁切。保留人脸放不下或原片无法读取的照片。"""
         import cull,export_output
+        flips=flips or {}
+        if not isinstance(flips,dict) or any(value not in ('','h','v') for value in flips.values()):
+            raise ValueError('裁切翻转设置无效')
+        ratio=float(ratio)
+        if not math.isfinite(ratio) or ratio<=0:raise ValueError('裁切比例无效')
         results=[]
         for key in items:
-            asset=self.asset(key)
-            with Image.open(asset.image_path) as image:
-                size=image.size
-                rgb=np.asarray(image.convert('RGB'))
-            faces,_=cull._faces(rgb)
-            results.append(dict(id=key,crop=export_output.smart_crop(size,float(ratio),faces),faces=len(faces)))
+            try:
+                asset=self.asset(key)
+                with Image.open(asset.image_path) as image:
+                    size=image.size
+                    faces=cull.faces_for_crop(image.convert('RGB'))
+                crop=export_output.smart_crop(size,ratio,faces,flips.get(key,''))
+                results.append(dict(id=key,crop=crop,faces=len(faces),reason='faces' if crop is None else None))
+            except (OSError,ValueError):
+                results.append(dict(id=key,crop=None,reason='unavailable'))
         return dict(results=results)
 
     def export_folder(self,folder,count,subfolder):
@@ -1168,7 +1175,7 @@ def serve(root, token, watch_stdin=True):
                     elif self.path=='/import': result=engine.import_paths(data['paths'])
                     elif self.path=='/cull-analyze': result=engine.cull_analyze(data['id'])
                     elif self.path=='/cull-groups': result=engine.cull_groups(data['items'])
-                    elif self.path=='/smart-crops': result=engine.smart_crops(data['items'],data['ratio'])
+                    elif self.path=='/smart-crops': result=engine.smart_crops(data['items'],data['ratio'],data.get('flips'))
                     elif self.path=='/match-exposure': result=engine.match_exposure(data['reference'],data['items'],data.get('allow_partial') is True)
                     elif self.path=='/batch-tone-check': result=engine.batch_tone_check(data['source_id'],data['target_ids'])
                     elif self.path=='/batch-tone-overview': result=engine.batch_tone_overview(data['ids'])
