@@ -130,19 +130,20 @@ import Testing
 
     @Test func exportOptionsRoundTripAndOldRecipesKeepDefaults() throws {
         var options = ExportOptions()
-        options.quality = 80; options.longEdge = 2048; options.sharpen = "screen"
+        options.quality = 80; options.longEdge = 2048; options.sharpen = "screen"; options.psdDepth = 16
         options.rename = ExportRename(text: "作品", start: 7); options.subfolder = "成片"
         options.watermark = ExportWatermark(text: "SuiTone")
         let decoded = try JSONDecoder().decode(ExportOptions.self, from: JSONEncoder().encode(options))
         #expect(decoded == options)
         let old = try JSONDecoder().decode(ExportOptions.self, from: Data(#"{"format":"png","infoBar":true,"place":"西吉"}"#.utf8))
-        #expect(old.quality == 94 && old.longEdge == 0 && old.metadata && old.rename == nil && old.infoBar)
+        #expect(old.quality == 94 && old.psdDepth == 8 && old.longEdge == 0 && old.metadata && old.rename == nil && old.infoBar)
     }
 
     @Test func exportOptionsReachTheEngineInItsKeys() throws {
-        var options = ExportOptions(); options.longEdge = 1000; options.onConflict = "skip"; options.maxFileKb = 500
+        var options = ExportOptions(); options.longEdge = 1000; options.onConflict = "skip"; options.maxFileKb = 500; options.psdDepth = 16
         let object = try EngineClient.object(options)
         #expect(object["max_file_kb"] as? Int == 500)
+        #expect(object["psd_depth"] as? Int == 16)
         #expect(object["long_edge"] as? Int == 1000)
         #expect(object["on_conflict"] as? String == "skip")
     }

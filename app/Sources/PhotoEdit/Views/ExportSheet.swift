@@ -157,7 +157,7 @@ struct ExportSheet: View {
     }
 
     private var fileSettings: some View {
-        section("file", "文件设置", summary: isJPEG ? (store.exportOptions.maxFileKb.map { "JPEG，\($0) KB 以内" } ?? "JPEG，品质 \(store.exportOptions.quality)") : store.exportOptions.format == "psd" ? "PSD 分层" : store.exportOptions.format == "raw_xmp" ? "RAW 加 XMP" : "PNG") {
+        section("file", "文件设置", summary: isJPEG ? (store.exportOptions.maxFileKb.map { "JPEG，\($0) KB 以内" } ?? "JPEG，品质 \(store.exportOptions.quality)") : store.exportOptions.format == "psd" ? "PSD 分层 · \(store.exportOptions.psdDepth) 位" : store.exportOptions.format == "raw_xmp" ? "RAW 加 XMP" : "PNG") {
             row("格式") {
                 Picker("格式", selection: Binding(get: { store.exportOptions.format ?? "jpeg" }, set: { store.exportOptions.format = $0 })) {
                     Text("JPEG").tag("jpeg")
@@ -167,6 +167,12 @@ struct ExportSheet: View {
                 }.labelsHidden().fixedSize()
             }
             if store.exportOptions.format == "psd" {
+                row("位深") {
+                    Picker("PSD 位深", selection: $store.exportOptions.psdDepth) {
+                        Text("8 位／通道").tag(8)
+                        Text("16 位／通道").tag(16)
+                    }.labelsHidden().fixedSize().accessibilityIdentifier("export-psd-depth")
+                }
                 row("图层") { Text("原图、移除杂物、AI 改图、调色结果各一层").foregroundStyle(.secondary) }
             }
             if store.exportOptions.format == "raw_xmp" {

@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
-from image_io import SRGB
+from image_io import SRGB, transform_rgb_planes
 
 MAX_LONG_EDGE = 20000
 SHARPEN = dict(none=0., screen=.35, print=.7)
@@ -29,6 +29,9 @@ def parse(options):
     quality = options.get('quality', 94)
     if not isinstance(quality, int) or isinstance(quality, bool) or not 1 <= quality <= 100:
         raise ValueError('导出品质应为 1 到 100')
+    psd_depth = options.get('psd_depth', 8)
+    if type(psd_depth) is not int or psd_depth not in (8, 16):
+        raise ValueError('PSD 位深应为 8 或 16 位')
     long_edge = options.get('long_edge', 0)
     if not isinstance(long_edge, int) or isinstance(long_edge, bool) or not 0 <= long_edge <= MAX_LONG_EDGE:
         raise ValueError('长边像素无效')
@@ -67,7 +70,7 @@ def parse(options):
             if logo and not Path(logo).expanduser().is_file():
                 raise ValueError('找不到水印图片')
             watermark = dict(text=text, logo=logo, position=position, opacity=float(opacity), size=float(size))
-    return dict(quality=quality, long_edge=long_edge, sharpen=sharpen, on_conflict=conflict, rename=rename,
+    return dict(quality=quality, psd_depth=psd_depth, long_edge=long_edge, sharpen=sharpen, on_conflict=conflict, rename=rename,
                 subfolder=subfolder, max_kb=max_kb, watermark=watermark, metadata=options.get('metadata', True) is not False)
 
 
@@ -171,9 +174,13 @@ def sharpen(image, mode):
     if not amount:
         return image
     pixels = np.asarray(image, np.float32)
+    return Image.fromarray(np.uint8(np.clip(_sharpen_pixels(pixels, amount) + .5, 0, 255)))
+
+
+def _sharpen_pixels(pixels, amount):
     # 半径跟输出尺寸走，小图和大图的锐化观感才一致。
-    blurred = cv2.GaussianBlur(pixels, (0, 0), max(.6, max(image.size) / 2500))
-    return Image.fromarray(np.uint8(np.clip(pixels + (pixels - blurred) * amount + .5, 0, 255)))
+    blurred = cv2.GaussianBlur(pixels, (0, 0), max(.6, max(pixels.shape[:2]) / 2500))
+    return pixels + (pixels - blurred) * amount
 
 
 def _font(size):
@@ -201,21 +208,70 @@ def _mark(settings, width, height):
     return mark
 
 
-def watermark(image, settings):
-    if not settings:
-        return image
-    mark = _mark(settings, *image.size)
+def _placed_mark(settings, width, height):
+    mark = _mark(settings, width, height)
     # 水印不能比画面大。
-    fit = min(1, image.width * .9 / mark.width, image.height * .9 / mark.height)
+    fit = min(1, width * .9 / mark.width, height * .9 / mark.height)
     if fit < 1:
         mark = mark.resize((max(1, round(mark.width * fit)), max(1, round(mark.height * fit))), Image.Resampling.LANCZOS)
     alpha = mark.getchannel('A').point(lambda value: round(value * settings['opacity']))
-    gap = round(min(image.size) * .025)
-    x = {'top_left': gap, 'bottom_left': gap, 'center': (image.width - mark.width) // 2}.get(settings['position'], image.width - mark.width - gap)
-    y = {'top_left': gap, 'top_right': gap, 'center': (image.height - mark.height) // 2}.get(settings['position'], image.height - mark.height - gap)
+    gap = round(min(width, height) * .025)
+    x = {'top_left': gap, 'bottom_left': gap, 'center': (width - mark.width) // 2}.get(settings['position'], width - mark.width - gap)
+    y = {'top_left': gap, 'top_right': gap, 'center': (height - mark.height) // 2}.get(settings['position'], height - mark.height - gap)
+    return mark, alpha, x, y
+
+
+def watermark(image, settings):
+    if not settings:
+        return image
+    mark, alpha, x, y = _placed_mark(settings, *image.size)
     result = image.copy()
     result.paste(mark.convert('RGB'), (x, y), alpha)
     return result
+
+
+def psd16_layers(rendered, stages, params, settings, info=None):
+    """完成 16 位图层的几何、尺寸、出片锐化和局部叠加。"""
+    from geometry import apply, is_neutral
+    height, width = rendered.shape[:2]
+    limit = settings['long_edge']
+    if not is_neutral(params) or (limit and max(width, height) > limit):
+        rendered = _round_u16(transform_rgb_planes(rendered, lambda plane: resize(apply(plane, params), limit)))
+    height, width = rendered.shape[:2]
+    amount = SHARPEN[settings['sharpen']]
+    if amount:
+        rendered = _round_u16(_sharpen_pixels(rendered.astype(np.float32), amount))
+
+    bar = None
+    if info:
+        from info_bar import bar_image
+        bar = np.asarray(bar_image((width, height), *info), dtype=np.uint16) * 257
+        rendered = np.concatenate((rendered, bar), axis=0)
+    mark_settings = settings['watermark']
+    if mark_settings:
+        mark, alpha, x, y = _placed_mark(mark_settings, width, rendered.shape[0])
+        target = rendered[y:y + mark.height, x:x + mark.width]
+        coverage = np.asarray(alpha, dtype=np.float32)[..., None] / 255
+        mark_rgb = np.asarray(mark.convert('RGB'), dtype=np.float32) * 257
+        target[:] = _round_u16(target * (1 - coverage) + mark_rgb * coverage)
+
+    layers = []
+    for name, stage in stages:
+        if isinstance(stage, np.ndarray):
+            source = stage
+            if not is_neutral(params) or source.shape[:2] != (height, width):
+                source = transform_rgb_planes(source, lambda plane: fit_layer(apply(plane, params), (width, height)))
+            aligned = _round_u16(source * 65535)
+        else:
+            aligned = np.asarray(fit_layer(apply(stage, params), (width, height)), dtype=np.uint16) * 257
+        if bar is not None:
+            aligned = np.pad(aligned, ((0, bar.shape[0]), (0, 0), (0, 0)))
+        layers.append((name, aligned))
+    return layers + [('调色结果', rendered)]
+
+
+def _round_u16(rgb):
+    return np.rint(np.clip(rgb, 0, 65535)).astype(np.uint16)
 
 
 def smart_crop(size, ratio, faces):

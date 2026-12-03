@@ -37,7 +37,7 @@ def meta(path):
     except (OSError,ValueError): pass
     return result
 def _dms(v,p,n): v=float(v); d=abs(v); return f"{int(d)}°{int(d*60%60):02d}′{int(d*3600%60):02d}″{p if v>=0 else n}"
-def with_bar(g, m, place, tz=8):
+def bar_image(size, m, place, tz=8):
     def value(key,formatter):
         try: return formatter(float(m[key])) if m.get(key) is not None else ''
         except (ValueError,TypeError,ZeroDivisionError): return ''
@@ -49,10 +49,18 @@ def with_bar(g, m, place, tz=8):
     except (ValueError,TypeError,KeyError): pass
     l2='  '.join(filter(None,[value('lat',lambda x:_dms(x,'N','S')),value('lon',lambda x:_dms(x,'E','W')),value('alt',lambda x:f'海拔 {round(x)} m')]))
     r2='  '.join(filter(None,[value('f',lambda x:f'{x:g}mm'),value('fn',lambda x:f'f/{x:.1f}'),value('t',lambda x:f'1/{round(1/x)}s' if x<1 else f'{x:g}s'),value('iso',lambda x:f'ISO {x:g}'),date]))
-    W,H=g.size; bar=int(max(W,H)*0.055); c=Image.new('RGB',(W,H+bar),(250,250,248)); c.paste(g,(0,0)); d=ImageDraw.Draw(c)
-    fs=int(bar*0.24); y=H+bar//2; pad=int(W*0.03)
+    W,H=size; bar=max(1,int(max(W,H)*0.055)); c=Image.new('RGB',(W,bar),(250,250,248)); d=ImageDraw.Draw(c)
+    fs=max(1,int(bar*0.24)); small=max(1,int(fs*0.72)); y=bar//2; pad=int(W*0.03)
     d.text((pad,y-int(fs*0.7)),place,font=F(fs,'Bold'),fill=(30,30,30),anchor='lm')
-    d.text((pad,y+int(fs*0.75)),l2,font=F(int(fs*0.72),'Normal'),fill=(130,130,130),anchor='lm')
+    d.text((pad,y+int(fs*0.75)),l2,font=F(small,'Normal'),fill=(130,130,130),anchor='lm')
     d.text((W-pad,y-int(fs*0.7)),m.get('model') or '',font=F(fs,'Bold'),fill=(30,30,30),anchor='rm')
-    d.text((W-pad,y+int(fs*0.75)),r2,font=F(int(fs*0.72),'Normal'),fill=(130,130,130),anchor='rm')
+    d.text((W-pad,y+int(fs*0.75)),r2,font=F(small,'Normal'),fill=(130,130,130),anchor='rm')
     return c
+
+
+def with_bar(image, m, place, tz=8):
+    bar = bar_image(image.size, m, place, tz)
+    composite = Image.new('RGB', (image.width, image.height + bar.height))
+    composite.paste(image, (0, 0))
+    composite.paste(bar, (0, image.height))
+    return composite

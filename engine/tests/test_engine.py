@@ -743,6 +743,40 @@ class EngineTests(unittest.TestCase):
             self.assertEqual({pixels.shape for _,pixels in captured},{captured[-1][1].shape})
             self.assertGreater(captured[1][1][...,0].mean(),150)
 
+    def test_psd16_export_retains_sub_byte_tones_and_layer_alignment(self):
+        import struct
+        from zlib import decompress
+        with TemporaryDirectory() as folder:
+            engine,asset,destination=self.export_fixture(Path(folder),(192,128))
+            ramp=13000+np.arange(192,dtype=np.uint16)*7
+            samples=np.broadcast_to(ramp[None,:,None],(128,192,3)).astype(np.float32)/65535
+            image=Image.fromarray(np.uint8(np.rint(samples*255)))
+            params=self.neutral_params()
+            params.update(flip='h',crop=[.125,.125,.75,.75])
+            with patch('service.load_pixels',return_value=(image,samples)), patch('info_bar.meta',return_value={}):
+                exported=engine.export([dict(id=asset.id,params=params)],destination,
+                    dict(format='psd',psd_depth=16,info_bar=True,place='SuiTone',watermark=dict(text='SuiTone')))
+            data=Path(exported['files'][0]).read_bytes()
+            channels,height,width,depth,mode=struct.unpack_from('>HIIHH',data,12)
+            self.assertEqual((channels,height,width,depth,mode),(3,103,144,16,3))
+            self.assertIn('原图'.encode('utf-16-be'),data)
+            self.assertIn('调色结果'.encode('utf-16-be'),data)
+            info=data.index(b'8BIMLr16')+8
+            offset=info+4
+            self.assertEqual(struct.unpack_from('>h',data,offset)[0],2)
+            # 图层记录之后是按同一顺序写入的逐通道数据。
+            first_record=offset+2
+            first_channel_size=struct.unpack_from('>I',data,first_record+20)[0]
+            second_record=first_record+52+struct.unpack_from('>I',data,first_record+48)[0]
+            first_channel=second_record+52+struct.unpack_from('>I',data,second_record+48)[0]
+            self.assertEqual(struct.unpack_from('>H',data,first_channel)[0],2)
+            base=np.frombuffer(decompress(data[first_channel+2:first_channel+first_channel_size]),dtype='>u2').reshape(height,width)
+            np.testing.assert_array_equal(base[30],ramp[::-1][24:168])
+            self.assertFalse(base[96:].any())
+            composite=np.frombuffer(data[-height*width*6:],dtype='>u2').reshape(3,height,width)
+            self.assertGreater(np.count_nonzero(composite[:,30,:]%257),400)
+            self.assertGreater(np.unique(composite[0,30]).size,100)
+
     def test_export_stays_under_a_file_size_limit(self):
         import export_output
         image=Image.effect_noise((3000,2000),80).convert('RGB')

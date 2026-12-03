@@ -295,21 +295,25 @@ def antialiased_outline(inside,width,fill=None):
     return np.uint8(np.clip(comp*255+.5,0,255))
 
 
-def replay_operations(asset,stages=None):
+def replay_operations(asset,stages=None,keep_depth=False):
     """按原尺寸重放这张照片的编辑操作：移除杂物在原图上重做；换成生成图时直接改用存下的生成图（RAW 浮点像素随之丢弃）。
 
     传 stages 时把每一步的结果按 (名字, 图) 记下来，导出分层 PSD 用。
     """
     image,pixels=load_pixels(asset.path)
-    if stages is not None:stages.append(['原图',image.convert('RGB')])
+    if stages is not None:stages.append(['原图',pixels if keep_depth and pixels is not None else image.convert('RGB')])
     removed=generated_count=0
     for op in asset.operations:
         if op.get('geometry'):
             import geometry as geometry_module
             image = geometry_module.apply(image, op['geometry'])
-            pixels = None
+            from image_io import transform_rgb_planes
+            def transform(rgb):
+                return transform_rgb_planes(rgb,lambda plane:geometry_module.apply(plane,op['geometry']))
+            pixels = np.clip(transform(pixels),0,1) if keep_depth and pixels is not None else None
             if stages is not None:
-                for stage in stages:stage[1]=geometry_module.apply(stage[1],op['geometry'])
+                for stage in stages:
+                    stage[1]=transform(stage[1]) if isinstance(stage[1],np.ndarray) else geometry_module.apply(stage[1],op['geometry'])
             continue
         if op.get('generated'):
             path=Path(op['generated'])
@@ -323,7 +327,7 @@ def replay_operations(asset,stages=None):
         image,mask=remove(image,**op)
         if pixels is not None: pixels=np.where((np.asarray(mask)>0)[...,None],np.asarray(image,np.float32)/255,pixels)
         removed+=1
-        if stages is not None:stages.append(['移除杂物 %d'%removed,image])
+        if stages is not None:stages.append(['移除杂物 %d'%removed,pixels if keep_depth and pixels is not None else image])
     return image,pixels
 
 
@@ -824,7 +828,7 @@ class Engine:
                     self.progress=dict(done=state['done'],total=len(items),name=name)
         jobs=list(enumerate(zip(items,qualities)))
         workers=1
-        if output_format!='raw_xmp':
+        if output_format!='raw_xmp' and not (output_format=='psd' and settings['psd_depth']==16):
             try:workers=export_workers(self.asset(items[0]['id']),len(items))
             except (OSError,ValueError):pass  # 首张无法读取时仍逐张导出。
         if workers>1:
@@ -956,22 +960,33 @@ class Engine:
         if settings['on_conflict']=='skip' and (batch/(stem+suffix)).exists():return None
         p=parameters(item.get('params',{}))
         stages=[] if output_format=='psd' else None
-        image,pixels=replay_operations(asset,stages)
+        high_depth=output_format=='psd' and settings['psd_depth']==16
+        if high_depth:
+            image,pixels=replay_operations(asset,stages,keep_depth=True)
+        else:
+            image,pixels=replay_operations(asset,stages)
         # 共用全图统计和缓存选区，在原尺寸逐条带计算颜色，避免 8K 照片占满内存。
         with lock:preview,_=self.quality_analysis(asset.id,quality)
         if quality['denoise'] or quality['scale']!=1:
             from enhance import prepare_quality
             image,pixels=prepare_quality(image,pixels,**quality)
         image,pixels=export_output.shrink_source(image,pixels,p,settings['long_edge'])
-        rendered=render_full(image,p,preview,pixels=pixels)
+        rendered=render_full(image,p,preview,pixels=pixels,depth=16 if high_depth else 8)
         del image,pixels
-        rendered=geometry_module.apply(rendered,p)
-        rendered=export_output.resize(rendered,settings['long_edge'])
-        rendered=export_output.sharpen(rendered,settings['sharpen'])
+        info=None
         if options.get('info_bar'):
-            from info_bar import with_bar,meta
-            rendered=with_bar(rendered,meta(str(asset.path)),options.get('place',''))
-        rendered=export_output.watermark(rendered,settings['watermark'])
+            from info_bar import meta
+            info=(meta(str(asset.path)), options.get('place',''))
+        if high_depth:
+            layers=export_output.psd16_layers(rendered,stages,p,settings,info)
+        else:
+            rendered=geometry_module.apply(rendered,p)
+            rendered=export_output.resize(rendered,settings['long_edge'])
+            rendered=export_output.sharpen(rendered,settings['sharpen'])
+            if info is not None:
+                from info_bar import with_bar
+                rendered=with_bar(rendered,*info)
+            rendered=export_output.watermark(rendered,settings['watermark'])
         exif=source_exif(asset.path) if settings['metadata'] else None
         with lock:
             path=batch/(stem+suffix); n=2
@@ -979,9 +994,11 @@ class Engine:
             reserved.add(path)
         if output_format=='psd':
             import psd
-            # 下层是修图前后的每一步，都和成片对齐；最上面是调色后的成片（含水印和信息条时也在这层）。
-            layers=[(name,np.asarray(export_output.fit_layer(geometry_module.apply(stage,p),rendered.size))) for name,stage in stages]
-            psd.write(path,layers+[('调色结果',np.asarray(rendered.convert('RGB')))])
+            if not high_depth:
+                # 下层记录修图步骤，最上面是调色后的成片。
+                layers=[(name,np.asarray(export_output.fit_layer(geometry_module.apply(stage,p),rendered.size))) for name,stage in stages]
+                layers.append(('调色结果',np.asarray(rendered.convert('RGB'))))
+            psd.write(path,layers)
         elif settings['max_kb'] and output_format=='jpeg':
             with path.open('xb') as handle:handle.write(export_output.limited_jpeg(rendered,settings['max_kb'],settings['quality'],exif)[0])
         else:save_new(rendered,path,quality=settings['quality'],exif=exif)

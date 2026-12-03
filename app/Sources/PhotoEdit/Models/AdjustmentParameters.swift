@@ -372,6 +372,7 @@ struct ExportOptions: Codable, Equatable, Sendable {
     var denoise = false
     var scale = 1
     var quality = 94
+    var psdDepth = 8
     var longEdge = 0
     var sharpen = "none"
     var onConflict = "rename"
@@ -383,7 +384,7 @@ struct ExportOptions: Codable, Equatable, Sendable {
     /// JPEG 文件大小上限（KB）。先降品质，还超就缩小尺寸。
     var maxFileKb: Int?
 
-    enum CodingKeys: String, CodingKey { case format, infoBar, place, lut, denoise, scale, quality, longEdge, sharpen, onConflict, rename, subfolder, watermark, metadata, maxFileKb }
+    enum CodingKeys: String, CodingKey { case format, infoBar, place, lut, denoise, scale, quality, psdDepth, longEdge, sharpen, onConflict, rename, subfolder, watermark, metadata, maxFileKb }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(format, forKey: .format)
@@ -391,6 +392,7 @@ struct ExportOptions: Codable, Equatable, Sendable {
         try c.encode(place, forKey: .place)
         try c.encode(lut, forKey: .lut)
         try c.encode(quality, forKey: .quality)
+        try c.encode(psdDepth, forKey: .psdDepth)
         try c.encode(longEdge, forKey: .longEdge)
         try c.encode(sharpen, forKey: .sharpen)
         try c.encode(onConflict, forKey: .onConflict)
@@ -412,6 +414,7 @@ struct ExportOptions: Codable, Equatable, Sendable {
         denoise = try c.decodeIfPresent(Bool.self, forKey: .denoise) ?? false
         scale = try c.decodeIfPresent(Int.self, forKey: .scale) ?? 1
         quality = try c.decodeIfPresent(Int.self, forKey: .quality) ?? 94
+        psdDepth = try c.decodeIfPresent(Int.self, forKey: .psdDepth) ?? 8
         longEdge = try c.decodeIfPresent(Int.self, forKey: .longEdge) ?? 0
         sharpen = try c.decodeIfPresent(String.self, forKey: .sharpen) ?? "none"
         onConflict = try c.decodeIfPresent(String.self, forKey: .onConflict) ?? "rename"
