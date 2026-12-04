@@ -83,14 +83,18 @@ final class WorkspaceStore {
     var portraitEditingPhotoID: String?
     var toneControlFocus: ToneControlFocus?
 
+    var canEditPortrait: Bool {
+        guard let photo = current, photo.ready, targets.count == 1,
+              analysisAttemptAssetID == photo.assetID, let analysis else { return false }
+        return ["face-light", "face-spots", "face-balance"].contains { analysis.regions[$0]?.available == true }
+    }
+
     func openPortraitControls() {
-        guard let photo = current, !chatting, !toneControlsBlocked else { return }
+        guard let photo = current, canEditPortrait, !chatting, !toneControlsBlocked else { return }
         stopSharpDetail()
         finishEditing()
-        if targets.count != 1 { selectPhoto(photo.id, modifiers: []) }
         selectLocalRegion(nil)
         portraitEditingPhotoID = photo.id
-        if analysis == nil { loadAnalysis() }
         inspectorTab = "adjust"
         grid = false
     }
@@ -735,14 +739,17 @@ final class WorkspaceStore {
         versionPreview = nil
         let firstSelected = selected.count > 1 && id.map { selectedIDs.contains($0) } == true ? selected.first?.id : id
         let changedPhoto = currentID != firstSelected
-        if changedPhoto { assistantHistoryStart = chatMessages.count }
+        if changedPhoto {
+            assistantHistoryStart = chatMessages.count
+            suggestions = []; suggestionSource = "local"
+        }
         if changedPhoto || selected.count > 1 { portraitEditingPhotoID = nil }
         if changedPhoto && inspectorTab == "crop" {
             cropEditing = false
             cropDraft = nil
             inspectorTab = lastMainTab
         }
-        currentID = firstSelected; clearAnalysis("换照片"); overlay = ""; clearRepairSelection(); localRegion = nil
+        currentID = firstSelected; clearAnalysis("换照片"); showLocalOverlay(nil); clearRepairSelection(); localRegion = nil
         analysisTask?.cancel(); analysisTask = nil; analysisAssetID = nil; analysisError = nil; analysisLoading = false
         // 裁切框跟着照片一起换：不重置的话，上一张框好的范围会画在新照片上。
         cropDraft = current.map { $0.parameters.crop ?? [0, 0, 1, 1] }

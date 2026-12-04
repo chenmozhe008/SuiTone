@@ -50,7 +50,7 @@ struct AdjustPanel: View {
             VStack(alignment: .leading, spacing: 20) {
                 if store.current == nil {
                     Text("导入照片后可在这里调整。").font(.callout).foregroundStyle(.secondary)
-                } else if store.portraitEditingPhotoID == store.currentID {
+                } else if store.canEditPortrait && store.portraitEditingPhotoID == store.currentID {
                     portraitSection
                 } else if let region = store.localRegion {
                     localSection(region)
@@ -61,7 +61,6 @@ struct AdjustPanel: View {
                             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.blue.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
                     }
-                    Button("人像精修", systemImage: "person.crop.circle") { store.openPortraitControls() }
                     styleSection
                     group("light", "光线", master: \.light, auto: true) {
                         slider("曝光", \.exposure, -3...3, reset: 0) { String(format: "%+.1f", $0) }
@@ -323,12 +322,18 @@ struct AdjustPanel: View {
                     HStack { ProgressView().controlSize(.small); Text("正在识别画面区域…").font(.callout).foregroundStyle(.secondary) }
                 }
             } else if availableRegions.isEmpty {
-                Text("没有识别到可单独调整的区域。可以使用选区工具手动选择，或调整整张照片。")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if !store.canEditPortrait {
+                    Text("没有识别到可单独调整的区域。可以使用选区工具手动选择，或调整整张照片。")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 Text("自动识别区域和手动选区，点击后单独调整；也可以在照片上点选。")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 regionChips(selected: nil)
+            }
+            if !store.grid && store.canEditPortrait {
+                Button("人像精修", systemImage: "person.crop.circle") { store.openPortraitControls() }
+                    .accessibilityIdentifier("portrait-retouch")
             }
         }
     }

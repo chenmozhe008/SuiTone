@@ -139,7 +139,7 @@ struct AssistantPanel: View {
             store.loadAPIKey()
             if store.usesAPI && !store.assistantReady { store.settingsTab = "chat" }
         }
-        .task(id: "\(store.current?.assetID ?? "")|\(store.assistantProvider)|\(store.visionEnabled)|\(store.assistantReady)|\(store.apiCredentials?.model ?? "")") {
+        .task(id: "\(store.currentAlbumID ?? "")|\(store.current?.assetID ?? "")|\(store.assistantProvider)|\(store.visionEnabled)|\(store.assistantReady)|\(store.apiCredentials?.model ?? "")") {
             if let assetID = store.current?.assetID { await store.loadSuggestions(for: assetID) }
             else { store.suggestions = [] }
         }
@@ -190,7 +190,7 @@ struct AssistantPanel: View {
             }
             bubbleFooter(message, isLatestAssistant: isLatestAssistant)
             if isLatestAssistant && message.changeID != nil && !message.wasUndone && store.current != nil {
-                if store.portraitChange(for: message) {
+                if store.canEditPortrait && store.portraitChange(for: message) {
                     Button("去微调人像", systemImage: "slider.horizontal.3") { store.openPortraitControls() }
                         .disabled(store.toneControlsBlocked || store.chatting)
                         .accessibilityIdentifier("portrait-controls-handoff")

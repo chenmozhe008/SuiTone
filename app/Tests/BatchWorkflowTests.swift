@@ -19,6 +19,10 @@ import Testing
 
     @Test func portraitHandoffTracksTheEditedPhotoAndSupportsUndo() {
         let s = store(["a", "b"])
+        s.photos[0].ready = true
+        s.analysisAttemptAssetID = "a"
+        s.analysis = AnalysisResponse(regions: ["face-light": RegionInfo(area: 0.2, confidence: 1, available: true)],
+                                      overlays: [:], cacheHit: false, analysisMs: 1, inferenceCount: 1)
         let original = s.photos[0].snapshot
         s.photos[0].parameters.faceLight = 0.75
         let change = s.recordChange("人脸补光", before: ["a": original])
@@ -33,6 +37,25 @@ import Testing
         #expect(s.current?.parameters.faceLight == 0.25 && s.current?.parameters.temperature == 0)
         s.selectPhoto("b", modifiers: [])
         #expect(!s.portraitChange(for: message) && s.portraitEditingPhotoID == nil)
+    }
+
+    @Test func portraitControlsNeedACurrentFaceAndCloseWhenAlbumsChange() {
+        let s = store(["person", "venue"])
+        s.photos[0].ready = true
+        #expect(!s.canEditPortrait)
+        s.openPortraitControls()
+        #expect(s.portraitEditingPhotoID == nil)
+        s.analysisAttemptAssetID = "person"
+        s.analysis = AnalysisResponse(regions: ["face-light": RegionInfo(area: 0.2, confidence: 1, available: true)],
+                                      overlays: [:], cacheHit: false, analysisMs: 1, inferenceCount: 1)
+        #expect(s.canEditPortrait)
+        s.openPortraitControls()
+        #expect(s.portraitEditingPhotoID == "person")
+        s.overlay = "face-light"
+        s.resetAlbumConversation()
+        #expect(s.portraitEditingPhotoID == nil && s.overlay.isEmpty)
+        s.selectPhoto("venue", modifiers: [])
+        #expect(!s.canEditPortrait && s.overlay.isEmpty)
     }
 
     private func store(_ names: [String]) -> WorkspaceStore {

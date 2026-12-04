@@ -22,13 +22,14 @@ struct CullMetrics: Decodable, Equatable {
     var isRaw: Bool? = nil
 
     var sceneKey: String { scene ?? "scene" }
-    static let sceneOrder = ["portrait", "group", "stage", "audience", "landscape", "night", "scene"]
+    static let sceneOrder = ["portrait", "group", "stage", "audience", "establishing", "landscape", "night", "scene"]
     static func sceneTitle(_ key: String) -> String {
         switch key {
         case "portrait": return "人像特写"
         case "group": return "合影与人物"
         case "stage": return "舞台与发言"
         case "audience": return "观众与会场"
+        case "establishing": return "空镜"
         case "landscape": return "室外风光"
         case "night": return "夜景与暗场"
         default: return "其他场景"
@@ -40,6 +41,7 @@ struct CullMetrics: Decodable, Equatable {
         case "group": return "person.3"
         case "stage": return "mic"
         case "audience": return "person.2.wave.2"
+        case "establishing": return "camera.aperture"
         case "landscape": return "mountain.2"
         case "night": return "moon.stars"
         default: return "photo"
