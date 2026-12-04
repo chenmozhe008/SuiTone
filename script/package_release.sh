@@ -36,6 +36,7 @@ done
 # ── 1. 引擎打成独立可执行文件 ────────────────────────────────
 bold "编译引擎（PyInstaller，约 1–2 分钟）"
 # 用 onedir：onefile 每次启动都要解压 100 MB 以上，冷启动要十几秒，界面会先于引擎就绪。
+# MediaPipe 的 C 库通过 importlib.resources 查找，需显式收集资源包和动态库。
 ( cd "${ROOT}/engine" && "${VENV}/bin/pyinstaller" --noconfirm --onedir --name suitone-engine \
     --distpath "${PYI}/dist" --workpath "${PYI}/build" --specpath "${PYI}" \
     --hidden-import assistant --hidden-import ai_recommendation --hidden-import image_edit \
@@ -43,6 +44,7 @@ bold "编译引擎（PyInstaller，约 1–2 分钟）"
     --hidden-import suggestions --hidden-import smart --hidden-import recommendations \
     --hidden-import enhance --hidden-import geometry --hidden-import inpaint --hidden-import match \
     --hidden-import render --hidden-import info_bar --hidden-import lut --hidden-import vision --hidden-import masks_v2 \
+    --hidden-import mediapipe.tasks.c --collect-binaries mediapipe \
     service.py >/dev/null 2>&1 ) || die "引擎编译失败，去掉 >/dev/null 看报错。"
 ENGINE_DIR="${PYI}/dist/suitone-engine"
 [[ -x "${ENGINE_DIR}/suitone-engine" ]] || die "没有产出引擎可执行文件。"
