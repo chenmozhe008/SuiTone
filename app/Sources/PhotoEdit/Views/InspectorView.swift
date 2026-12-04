@@ -117,7 +117,7 @@ struct InspectorView: View {
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(selected ? Color.cyan.opacity(0.6) : Color.white.opacity(0.10)))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
-            .disabled(store.busy || store.importing || store.repairDraft != nil)
+            .disabled(store.busy || (store.importing && !store.canReviewDuringImport) || store.repairDraft != nil)
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

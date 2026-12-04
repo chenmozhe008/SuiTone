@@ -136,11 +136,11 @@ extension WorkspaceStore {
     var currentAlbum: LibraryAlbum? { albums.first { $0.id == currentAlbumID } }
 
     /// 图集名：一批照片来自同一个文件夹就用文件夹名，否则用张数。
-    func albumTitle(for urls: [URL]) -> String {
+    func albumTitle(for urls: [URL], expectedCount: Int? = nil) -> String {
         let folders = Set(urls.map { $0.hasDirectoryPath ? $0.lastPathComponent : $0.deletingLastPathComponent().lastPathComponent })
         if folders.count == 1, let name = folders.first, !name.isEmpty { return name }
         if urls.count == 1, let only = urls.first { return only.deletingPathExtension().lastPathComponent }
-        return "\(photos.count) 张照片"
+        return "\(expectedCount ?? photos.count) 张照片"
     }
 
     func libraryPhoto(_ snapshot: EditSnapshot, id: String) -> LibraryPhoto? {
@@ -188,7 +188,7 @@ extension WorkspaceStore {
         return step.id
     }
 
-    /// 导入完成：第一批照片开一个新图集；往已有工作区里添照片就并进当前图集。
+    /// 第一批照片开一个新图集；往已有工作区里添照片就并进当前图集。
     func adoptImportedPhotos(intoNewAlbum: Bool, title: String, source: String) {
         guard !photos.isEmpty else { return }
         if intoNewAlbum || currentAlbumID == nil {

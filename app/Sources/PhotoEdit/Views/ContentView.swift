@@ -109,9 +109,9 @@ private struct WorkspaceHeader: View {
             if !store.photos.isEmpty {
                 HStack(spacing: 6) {
                     Button { store.undo() } label: { Label("撤销", systemImage: "arrow.uturn.backward") }
-                        .help("撤销上一步（⌘Z）").disabled(!store.canUndo || store.controlsBlocked)
+                        .help("撤销上一步（⌘Z）").disabled(!store.canUndo || store.undoBlocked)
                     Button { store.redo() } label: { Label("重做", systemImage: "arrow.uturn.forward") }
-                        .help("重做（⇧⌘Z）").disabled(!store.canRedo || store.controlsBlocked)
+                        .help("重做（⇧⌘Z）").disabled(!store.canRedo || store.redoBlocked)
                     Button { showingHistory.toggle() } label: { Label("历史记录", systemImage: "clock.arrow.circlepath") }
                         .help("查看调整历史")
                         .popover(isPresented: $showingHistory, arrowEdge: .bottom) {
@@ -273,6 +273,9 @@ private struct WorkspaceStatus: View {
             Divider().frame(height: 16)
             if store.busy || store.rendering || store.batchProgress { ProgressView().controlSize(.mini) }
             Text(store.status).font(.caption).lineLimit(1)
+            if store.importing && store.canReviewDuringImport {
+                Text("可先调整已导入的单张").font(.caption).foregroundStyle(.secondary)
+            }
             if store.batchProgress {
                 if store.progressTotal > 0 {
                     ProgressView(value: Double(store.progressDone), total: Double(store.progressTotal))

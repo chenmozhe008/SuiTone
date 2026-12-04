@@ -18,9 +18,9 @@ struct HistoryPanel: View {
 
             HStack(spacing: 10) {
                 Button { store.undo() } label: { Label("撤销", systemImage: "arrow.uturn.backward") }
-                    .help("撤销上一步（⌘Z）").disabled(!store.canUndo || store.controlsBlocked)
+                    .help("撤销上一步（⌘Z）").disabled(!store.canUndo || store.undoBlocked)
                 Button { store.redo() } label: { Label("重做", systemImage: "arrow.uturn.forward") }
-                    .help("重做（⇧⌘Z）").disabled(!store.canRedo || store.controlsBlocked)
+                    .help("重做（⇧⌘Z）").disabled(!store.canRedo || store.redoBlocked)
                 Spacer(minLength: 0)
             }.buttonStyle(.borderless).font(.callout)
                 .padding(.horizontal, 12).padding(.bottom, 6)

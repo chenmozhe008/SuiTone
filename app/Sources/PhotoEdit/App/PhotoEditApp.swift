@@ -59,8 +59,8 @@ struct PhotoEditApp: App {
                 Button("导出照片…") { store.showExportOptions = true }.keyboardShortcut("e",modifiers:[.command,.shift]).disabled(store.targets.isEmpty || store.controlsBlocked)
             }
             CommandGroup(replacing: .undoRedo) {
-                Button("撤销") { store.undoCommand() }.keyboardShortcut("z").disabled(!store.canUndo || store.controlsBlocked)
-                Button("重做") { store.redoCommand() }.keyboardShortcut("z",modifiers:[.command,.shift]).disabled(!store.canRedo || store.controlsBlocked)
+                Button("撤销") { store.undoCommand() }.keyboardShortcut("z").disabled(!store.canUndo || store.undoBlocked)
+                Button("重做") { store.redoCommand() }.keyboardShortcut("z",modifiers:[.command,.shift]).disabled(!store.canRedo || store.redoBlocked)
                 Divider()
                 // 和 Photoshop 一样：⌘[ 退一步、⌘] 进一步，不用记 ⌘⇧Z。
                 Button("上一步") { store.undoCommand() }.keyboardShortcut("[")
