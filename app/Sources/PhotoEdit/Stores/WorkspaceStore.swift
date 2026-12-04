@@ -301,8 +301,6 @@ final class WorkspaceStore {
     var cullGroups: [String: Int] = [:]
     var cullProgress = 0
     var cullFailed: Set<String> = []
-    /// 拖动「效果强度」滑杆时的实时 GPU 混合值（0–1），松手并完成引擎重绘后清零。
-    var liveEffectStrength: Double? = nil
     var showAutoImport = false
     /// 用户的个人审美偏好（1–2 句话），对话调色时自动带给 AI
     var tastePreference: String = UserDefaults.standard.string(forKey: "tastePreference") ?? "" {
@@ -415,7 +413,7 @@ final class WorkspaceStore {
     var aiSuggestionCache: [String: [SuggestionCard]] = [:]
     var chatDraft = ""
     var chatMessages: [ChatMessage] = []
-    var variantApplied: [UUID: [EditSnapshot]] = [:]
+    var assistantHistoryStart = 0
     var chatting = false
     var assistantJobID: String?
     var assistantCancellationRequested = false
@@ -731,6 +729,7 @@ final class WorkspaceStore {
         versionPreview = nil
         let firstSelected = selected.count > 1 && id.map { selectedIDs.contains($0) } == true ? selected.first?.id : id
         let changedPhoto = currentID != firstSelected
+        if changedPhoto { assistantHistoryStart = chatMessages.count }
         if changedPhoto || selected.count > 1 { portraitEditingPhotoID = nil }
         if changedPhoto && inspectorTab == "crop" {
             cropEditing = false
@@ -800,7 +799,7 @@ final class WorkspaceStore {
             rendering = true
             defer { previewTask = nil; rendering = false }
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(65))
+                try? await Task.sleep(for: .milliseconds(30))
                 let version = previewVersion
                 guard let photo = current else { return }
                 do {
@@ -808,12 +807,17 @@ final class WorkspaceStore {
                     var previewParams = photo.parameters
                     // 裁切页要看到完整画面（含将被裁掉的部分），框才不会错位。
                     let cropMode = cropPreviewing
+                    let edit = editingPhoto == photo.id ? editingOrigin : nil
                     if cropMode { previewParams.crop = nil; previewParams.rotationExpanded = cropExpanded }
-                    let response: PreviewResponse = try await engine.request("preview", body: ["id": photo.assetID, "params": try EngineClient.object(previewParams), "quality": try EngineClient.object(photo.quality)])
-                    if version == previewVersion, currentID == photo.id, current?.assetID == photo.assetID, cropPreviewing == cropMode,
+                    var request: [String: Any] = ["id": photo.assetID, "params": try EngineClient.object(previewParams),
+                                                   "quality": try EngineClient.object(photo.quality)]
+                    if edit != nil { request["interactive"] = true }
+                    let response: PreviewResponse = try await engine.request("preview", body: request)
+                    let stillDragging = edit != nil && editingPhoto == photo.id && editingOrigin == edit
+                    if (version == previewVersion || stillDragging), currentID == photo.id, current?.assetID == photo.assetID, cropPreviewing == cropMode,
                        let i = currentIndex, photos[i].quality == photo.quality {
                         photos[i].previewPath = response.preview
-                        if photos[i].parameters.autoDehaze == true { photos[i].parameters.dehazeAmt = response.dehazeAmt }
+                        if !stillDragging, photos[i].parameters.autoDehaze == true { photos[i].parameters.dehazeAmt = response.dehazeAmt }
                         previewMilliseconds = Date().timeIntervalSince(start) * 1000
                         if !batchProgress { status = "\(photo.lookName) · 预览 \(Int(previewMilliseconds ?? 0)) ms" }
                     }
@@ -827,7 +831,7 @@ final class WorkspaceStore {
         Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0.snapshot) })
     }
 
-    @discardableResult func recordChange(_ label: String, before: [String: EditSnapshot]) -> UUID? {
+    @discardableResult func recordChange(_ label: String, before: [String: EditSnapshot], variant: VariantPreview? = nil) -> UUID? {
         var old: [String: EditSnapshot] = [:], new: [String: EditSnapshot] = [:]
         for (id, origin) in before {
             guard let photo = photos.first(where: { $0.id == id }) else { continue }
@@ -843,7 +847,7 @@ final class WorkspaceStore {
             // 停在原始状态（还没任何历史落点）再改：旧历史都作废，从头记。
             albumSteps = []
         }
-        var change = WorkspaceChange(label: label, before: old, after: new)
+        var change = WorkspaceChange(label: label, before: old, after: new, variant: variant)
         // 撤销栈只在本次运行有效；改动同时记进图集，重启后左侧「历史」里还能看到、能点回去。
         change.stepID = noteStep(label, after: new)
         undoChanges.append(change)
@@ -860,9 +864,10 @@ final class WorkspaceStore {
     }
 
     func finishEditing() {
-        defer { editingOrigin = nil; editingPhoto = nil }
         guard let origin = editingOrigin, let id = editingPhoto else { return }
+        editingOrigin = nil; editingPhoto = nil
         recordChange(origin.label, before: [id: origin])
+        if currentID == id { schedulePreview() }
     }
 
     func update(_ body: (inout AdjustmentParameters) -> Void) {
@@ -983,6 +988,9 @@ final class WorkspaceStore {
         }
         for i in chatMessages.indices where chatMessages[i].changeID == last.id { chatMessages[i].wasUndone = true }
         redoChanges.append(last); applyStates(last.before)
+        if let variant = last.variant, let previous = latestAppliedVariant(in: variant.group) {
+            markVariantSelected(previous.variant, changeID: previous.changeID)
+        }
         if let stepID = last.stepID { albumSteps.removeAll { $0.id == stepID } }
         activeStepID = stepID(afterUndoing: last)
         syncAlbum()
@@ -1026,6 +1034,7 @@ final class WorkspaceStore {
             activeStepID = next.stepID
         }
         undoChanges.append(next)
+        if let variant = next.variant { markVariantSelected(variant, changeID: next.id) }
         status = "已重做：\(next.label) · \(next.after.count) 张"
     }
 

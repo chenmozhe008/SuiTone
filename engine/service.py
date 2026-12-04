@@ -365,6 +365,8 @@ class Engine:
         from image_edit import ImageEditBridge
         self.image_edit=ImageEditBridge(self)
         self.import_hashes={}
+        self.cull_metrics=OrderedDict()
+        self.cull_lock=RLock()
         # AI 生成的新图要跨会话保存（工程重开、导出都要用），不能放会被清理的会话目录。
         self.generated_dir=Path.home()/'Library/Application Support/SuiTone/generated'
 
@@ -381,10 +383,8 @@ class Engine:
     def import_paths(self, paths):
         scanned=self.scan_paths(paths)
         candidates=[Path(p) for p in scanned['paths']]
-        photos, errors, seen = [], scanned['errors'], set()
-        for path in candidates:
-            if path in seen or path.suffix.lower() not in EXTENSIONS: continue
-            seen.add(path)
+        photos, errors = [], scanned['errors']
+        def load(path):
             try:
                 asset = self.import_one(path)
                 with Image.open(asset.image_path) as image:
@@ -392,17 +392,26 @@ class Engine:
                     small = image.resize((16,16)).convert('L')
                 values = np.asarray(small)
                 bits = values>values.mean()
-                similar = None
-                for previous,previous_bits in self.import_hashes.items():
-                    if previous!=asset.id and np.count_nonzero(bits ^ previous_bits) < 18:
-                        similar = previous; break
-                self.import_hashes[asset.id]=bits
-                photos.append(dict(id=asset.id, path=str(path), name=path.name,
-                                   thumbnail=str(asset.thumbnail), original=str(asset.original_path),
-                                   width=size[0], height=size[1], similar_to=similar, _hash=bits))
+                return asset,size,bits
             except Exception as exc:
-                errors.append(f'{path.name}：{exc}')
-        for photo in photos: photo.pop('_hash')
+                return f'{path.name}：{exc}'
+        # 先并行解码 JPEG，再按选择顺序计算相似片；RAW 解码保留逐张峰值内存。
+        if len(candidates)>1 and all(p.suffix.lower() in {'.jpg','.jpeg'} for p in candidates):
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                loaded=list(pool.map(load,candidates))
+        else:
+            loaded=map(load,candidates)
+        for item in loaded:
+            if isinstance(item,str):
+                errors.append(item);continue
+            asset,size,bits=item
+            similar=next((previous for previous,previous_bits in self.import_hashes.items()
+                          if previous!=asset.id and np.count_nonzero(bits ^ previous_bits)<18),None)
+            self.import_hashes[asset.id]=bits
+            photos.append(dict(id=asset.id,path=str(asset.path),name=asset.path.name,
+                               thumbnail=str(asset.thumbnail),original=str(asset.original_path),
+                               width=size[0],height=size[1],similar_to=similar))
         return dict(photos=photos, errors=errors)
 
     def import_one(self, path):
@@ -580,16 +589,20 @@ class Engine:
         context=copy(source)
         context.image=quantize(rgb);context.rgb=rgb;context.lab=rgb2lab(rgb)
         context.dehazed=None
+        context.__dict__.pop('tuning_proxy',None)
         self.quality_analyses[cache_key]=context
         while len(self.quality_analyses)>3:self.quality_analyses.popitem(last=False)
         return context,False
 
-    def preview(self, key, raw, quality=None):
+    def preview(self, key, raw, quality=None, interactive=False):
         start=perf_counter(); p=parameters(raw)
         quality=quality_settings(quality)
         a,cached=self.quality_analysis(key,quality)
         if p['auto_dehaze']:p['dehaze_amt']=a.recommended_dehaze()
-        cache_key=(key,json.dumps(p,sort_keys=True),quality['denoise'],quality['scale'])
+        if interactive and not (p['skin_match'] or p['skin_spot_fade'] or p['group_face_balance']):
+            from tuning import proxy
+            a=proxy(a)
+        cache_key=(key,json.dumps(p,sort_keys=True),quality['denoise'],quality['scale'],a.image.size)
         self.asset(key)
         if cache_key in self.previews:
             self.previews.move_to_end(cache_key)
@@ -597,7 +610,7 @@ class Engine:
                         cache_hit=True,inference_count=segmentation.inference_count,dehaze_amt=p['dehaze_amt'])
         import geometry as geometry_module
         colors = geometry_module.color_params(p)
-        color_key = (key, json.dumps(colors, sort_keys=True), quality['denoise'], quality['scale'])
+        color_key = (key, json.dumps(colors, sort_keys=True), quality['denoise'], quality['scale'], a.image.size)
         if color_key in self.color_previews:
             image = self.color_previews[color_key]
             self.color_previews.move_to_end(color_key)
@@ -903,17 +916,27 @@ class Engine:
 
     def match_exposure(self,reference,items,allow_partial=False):
         import tuning
-        source,_=self.analysis(reference['id'])
         source_params=parameters(reference.get('params',{}))
-        tuning.proxy(source)
+        use_scene_metrics=reference.get('correction')=='scene'
+        if use_scene_metrics:
+            source=self.scene_metrics(reference['id'])
+        else:
+            source,_=self.analysis(reference['id'])
+            tuning.proxy(source)
         results=[];failed=[]
         self.progress=dict(done=0,total=len(items),name='匹配曝光')
         for done,item in enumerate(items):
             try:
                 asset=self.asset(item['id'])
                 self.progress=dict(done=done,total=len(items),name=asset.path.name)
-                context,_=self.analysis(item['id'])
-                results.append(dict(id=item['id'],**tuning.match_exposure(source,source_params,context,parameters(item.get('params',{})))))
+                params=parameters(item.get('params',{}))
+                if use_scene_metrics:
+                    context=self.scene_metrics(item['id'])
+                    exposure=tuning.match_scene_exposure(source,source_params,context)
+                    results.append(dict(id=item['id'],exposure=exposure))
+                else:
+                    context,_=self.analysis(item['id'])
+                    results.append(dict(id=item['id'],**tuning.match_exposure(source,source_params,context,params)))
             except Exception as exc:
                 if not allow_partial:raise
                 failed.append(dict(id=item['id'],error=str(exc)))
@@ -921,19 +944,28 @@ class Engine:
 
     def batch_tone_check(self,source_id,target_ids):
         """统一色调应用到整组前的本地场景体检：区分同场景合适项与跨场景差异项。"""
-        from smart import classify_batch_fit
-        source,_=self.analysis(source_id)
-        targets=[];failed=[]
+        from smart import scene_fit
+        source=self.scene_metrics(source_id)
+        from cull import align_scene_context
+        failed=[];measurements={source_id:source}
         self.progress=dict(done=0,total=len(target_ids),name='分析场景适配')
         for done,tid in enumerate(target_ids):
             try:
                 asset=self.asset(tid)
                 self.progress=dict(done=done,total=len(target_ids),name=asset.path.name)
-                ctx,_=self.analysis(tid)
-                targets.append((tid,ctx))
+                measurements[tid]=self.scene_metrics(tid)
             except Exception as exc:
                 failed.append(dict(id=tid,fit=False,reason='场景检查失败：'+str(exc)))
-        return dict(results=classify_batch_fit(source,targets)+failed)
+        ordered=sorted(measurements,key=lambda key:measurements[key].get('time') or float('inf'))
+        aligned=dict(zip(ordered,align_scene_context([measurements[key] for key in ordered])))
+        adjusted_source=dict(source,scene=aligned[source_id])
+        results=[]
+        for key in target_ids:
+            if key not in measurements:continue
+            reason=scene_fit(adjusted_source,dict(measurements[key],scene=aligned[key]))
+            results.append(dict(id=key,fit=not reason,reason=reason))
+        results+=failed
+        return dict(results=results)
 
     def batch_tone_overview(self,ids):
         import cull
@@ -941,8 +973,7 @@ class Engine:
         measurements=[];skipped=0
         for key in dict.fromkeys(ids):
             try:
-                with Image.open(self.asset(key).image_path) as image:
-                    measurements.append((key,cull.analyze(image,metric_edge=384)))
+                measurements.append((key,self.scene_metrics(key)))
             except (OSError,ValueError,RuntimeError):
                 skipped+=1
         return dict(scenes=cull.tone_representatives(measurements),skipped=skipped)
@@ -984,12 +1015,58 @@ class Engine:
         """一张照片的筛片指标。用原文件量，和调色无关。人脸小图放进这次会话的临时目录。"""
         import cull
         asset=self.asset(key)
+        with self.cull_lock:
+            if key in self.cull_metrics and self.cull_metrics[key][0]:
+                return self.cull_metrics[key][1]
         with Image.open(asset.image_path) as image:
-            return cull.analyze(image,source=asset.path,crops=self.folder)
+            result=cull.analyze(image,source=asset.path,crops=self.folder)
+        with self.cull_lock:
+            self.store_cull_metrics(key,(True,result))
+        return result
+
+    def store_cull_metrics(self,key,entry):
+        self.cull_metrics[key]=entry
+        self.cull_metrics.move_to_end(key)
+        while len(self.cull_metrics)>512:self.cull_metrics.popitem(last=False)
+
+    def scene_metrics(self,key):
+        import cull
+        asset=self.asset(key)
+        with self.cull_lock:
+            if key in self.cull_metrics:return self.cull_metrics[key][1]
+        with Image.open(asset.image_path) as image:
+            result=cull.analyze(image,source=asset.path,metric_edge=480,check_eyes=False)
+        with self.cull_lock:
+            if key not in self.cull_metrics:self.store_cull_metrics(key,(False,result))
+        return result
+
+    def cull_batch(self,ids):
+        from concurrent.futures import ThreadPoolExecutor
+        if not isinstance(ids,list) or len(ids)>24 or not all(isinstance(key,str) for key in ids):
+            raise ValueError('筛片范围无效')
+        def measure(key):
+            try:return self.cull_analyze(key)
+            except (OSError,ValueError,RuntimeError):return None
+        keys=list(dict.fromkeys(ids))
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results=dict(zip(keys,pool.map(measure,keys)))
+        return dict(results={key:item for key,item in results.items() if item is not None},
+                    failed=[key for key,item in results.items() if item is None])
+
+    def event_variants(self,key,raw):
+        shot=self.cull_analyze(key)
+        if shot['scene'] not in ('stage','audience'):return dict(variants=[])
+        from smart import event_variants
+        analysis,_=self.analysis(key)
+        return dict(variants=event_variants(key,parameters(raw),shot,analysis))
 
     def cull_groups(self,items):
         import cull
-        return dict(groups=cull.groups(items))
+        order=sorted(range(len(items)),key=lambda i:items[i].get('time') or float('inf'))
+        aligned=cull.align_scene_context([items[i] for i in order])
+        scenes=[None]*len(items)
+        for i,scene in zip(order,aligned):scenes[i]=scene
+        return dict(groups=cull.groups(items),scenes=scenes)
 
     def smart_crops(self,items,ratio,flips=None):
         """批量比例裁切。保留人脸放不下或原片无法读取的照片。"""
@@ -1206,10 +1283,13 @@ def serve(root, token, watch_stdin=True):
                 if self.path=='/assistant-models':
                     from api_providers import list_models
                     return self.response(200,list_models(data))
+                if self.path=='/cull-batch':
+                    return self.response(200,engine.cull_batch(data['ids']))
                 with engine.lock:
                     if self.path=='/scan':result=engine.scan_paths(data['paths'])
                     elif self.path=='/import': result=engine.import_paths(data['paths'])
                     elif self.path=='/cull-analyze': result=engine.cull_analyze(data['id'])
+                    elif self.path=='/event-variants': result=engine.event_variants(data['id'],data.get('params',{}))
                     elif self.path=='/cull-groups': result=engine.cull_groups(data['items'])
                     elif self.path=='/smart-crops': result=engine.smart_crops(data['items'],data['ratio'],data.get('flips'))
                     elif self.path=='/match-exposure': result=engine.match_exposure(data['reference'],data['items'],data.get('allow_partial') is True)
@@ -1219,7 +1299,9 @@ def serve(root, token, watch_stdin=True):
                     elif self.path=='/local-tone': result=engine.local_tone(data['id'],data['command'],data['params'],data.get('quality'))
                     elif self.path=='/sample-hsl': result=engine.sample_hsl(data['id'],data['params'],data['x'],data['y'],data.get('quality'))
                     elif self.path=='/bake-geometry': result=engine.bake_geometry(data['id'],data.get('params',{}))
-                    elif self.path=='/preview': result=engine.preview(data['id'],data.get('params',{}),data.get('quality'))
+                    elif self.path=='/preview':
+                        options={'interactive':True} if data.get('interactive') is True else {}
+                        result=engine.preview(data['id'],data.get('params',{}),data.get('quality'),**options)
                     elif self.path=='/suggestions': result=engine.suggestions(data['id'])
                     elif self.path=='/region-at': result=engine.region_at(data['id'],data['x'],data['y'],data.get('params'))
                     elif self.path=='/suggestion-apply': result=engine.apply_suggestion(data['id'],data['card_id'],data.get('params',{}),data.get('quality'))

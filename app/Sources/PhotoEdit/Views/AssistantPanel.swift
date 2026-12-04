@@ -166,6 +166,7 @@ struct AssistantPanel: View {
         return !store.chatting && !store.controlsBlocked && !store.targets.isEmpty && !message.isEmpty
             && ((store.assistantReady && store.visionEnabled)
                 || usesLocalTone
+                || (store.targets.count == 1 && WorkspaceStore.requestsEventVariants(message))
                 || (store.photos.count > 1 && BatchToneRequest.interpret(message) != nil))
     }
 
@@ -293,15 +294,15 @@ struct AssistantPanel: View {
                             .help("把这次 AI 调出的色调存进「我的风格」，以后一键复用")
                         let otherCount = store.included.filter { $0.id != photo.id && !$0.isMissing }.count
                         if otherCount > 0 {
-                            Button { store.proposeBatchToneSync(from: photo) } label: {
-                                Label("应用到其余 \(otherCount) 张", systemImage: "square.on.square")
+                            Button { store.proposeBatchToneSync(from: photo, scope: .similar) } label: {
+                                Label("同步相近场景", systemImage: "square.on.square")
                                     .font(.caption.weight(.medium))
                                     .padding(.horizontal, 9).padding(.vertical, 5)
                                     .background(Color(white: 0.23), in: Capsule())
                                     .foregroundStyle(.secondary)
                                     .contentShape(Capsule())
                             }.buttonStyle(.plain).disabled(store.chatting || store.controlsBlocked)
-                                .help("按场景体检后，把当前色调统一同步到其余照片（自动匹配曝光）")
+                                .help("检查其余 \(otherCount) 张，优先同步相近场景并分别校正曝光")
                         }
                     }
                     Spacer(minLength: 4)
@@ -314,24 +315,18 @@ struct AssistantPanel: View {
     }
 
     private var latestGradingControls: some View {
-        let displayedStrength = store.liveEffectStrength ?? (store.current?.parameters.effectStrength ?? 1.0)
+        let displayedStrength = store.current?.parameters.effectStrength ?? 1.0
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Text("效果强度").font(.caption).foregroundStyle(.secondary)
                 Slider(value: Binding(
                     get: { displayedStrength },
-                    set: { v in store.liveEffectStrength = v }
-                ), in: 0...1, onEditingChanged: { editing in
-                    if !editing, let finalStrength = store.liveEffectStrength {
+                    set: { value in
                         store.beginEditing("效果强度")
-                        store.update { $0.effectStrength = finalStrength }
-                        store.finishEditing()
-                        // 稍延后清空实时混合层，等待引擎新预览落盘，避免松手瞬间闪回
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(220))
-                            store.liveEffectStrength = nil
-                        }
+                        store.update { $0.effectStrength = value }
                     }
+                ), in: 0...1, onEditingChanged: { editing in
+                    if !editing { store.finishEditing() }
                 }).controlSize(.small).disabled(store.chatting || store.controlsBlocked)
                 Text("\(Int(round(displayedStrength * 100)))%")
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)

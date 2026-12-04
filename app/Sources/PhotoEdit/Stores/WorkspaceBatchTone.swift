@@ -187,6 +187,7 @@ extension WorkspaceStore {
             }
             let tone = targets.map { Self.copyToneParameters(from: card.sourceParams, onto: $0.parameters) }
             let match = await batchToneExposure(source: source, sourceParams: card.sourceParams, targets: targets, tone: tone)
+            let deferPreviews = targets.count > 6
             var prepared: [(PhotoRecord, PhotoRecord, Bool, String?)] = []
             for (offset, photo) in targets.enumerated() {
                 guard !Task.isCancelled, !assistantCancellationRequested, batchToneSource(card) != nil else { return }
@@ -196,21 +197,23 @@ extension WorkspaceStore {
                 let issue = exposure == nil ? match.failures[photo.assetID] ?? "本次未匹配曝光" : nil
                 var updated = photo
                 if params != photo.parameters {
-                    assistantPhase = "正在预览 \(offset + 1)/\(targets.count) · \(photo.imported.name)"
-                    do {
-                        let result: PreviewResponse = try await engine.request("preview", body: [
-                            "id": photo.assetID, "params": try EngineClient.object(params),
-                            "quality": try EngineClient.object(photo.quality)
-                        ])
-                        updated = prepareParameters(params, name: "统一色调",
-                            notes: [issue == nil ? "自动匹配曝光" : "未匹配曝光"], on: photo)
-                        updated.previewPath = result.preview
-                        updated.ready = true
-                        if updated.parameters.autoDehaze == true { updated.parameters.dehazeAmt = result.dehazeAmt }
-                    } catch {
-                        issues.append(BatchToneIssue(id: photo.id, name: photo.imported.name,
-                            reason: error.localizedDescription, retrySnapshot: photo.snapshot))
-                        continue
+                    updated = prepareParameters(params, name: "统一色调",
+                        notes: [issue == nil ? "按场景校正曝光" : "未匹配曝光"], on: photo)
+                    if !deferPreviews || photo.id == currentID || issue != nil {
+                        assistantPhase = "正在预览 \(offset + 1)/\(targets.count) · \(photo.imported.name)"
+                        do {
+                            let result: PreviewResponse = try await engine.request("preview", body: [
+                                "id": photo.assetID, "params": try EngineClient.object(params),
+                                "quality": try EngineClient.object(photo.quality)
+                            ])
+                            updated.previewPath = result.preview
+                            updated.ready = true
+                            if updated.parameters.autoDehaze == true { updated.parameters.dehazeAmt = result.dehazeAmt }
+                        } catch {
+                            issues.append(BatchToneIssue(id: photo.id, name: photo.imported.name,
+                                reason: error.localizedDescription, retrySnapshot: photo.snapshot))
+                            continue
+                        }
                     }
                 }
                 prepared.append((photo, updated, exposure != nil, issue))
@@ -264,7 +267,8 @@ extension WorkspaceStore {
         struct Failure: Decodable { let id: String; let error: String }
         struct MatchResponse: Decodable { let results: [Matched]; let failed: [Failure]? }
         do {
-            let reference: [String: Any] = ["id": source.assetID, "params": try EngineClient.object(sourceParams)]
+            let reference: [String: Any] = ["id": source.assetID, "params": try EngineClient.object(sourceParams),
+                                           "correction": "scene"]
             let items: [[String: Any]] = try zip(targets, tone).map { photo, parameters in
                 ["id": photo.assetID, "params": try EngineClient.object(parameters)]
             }
@@ -289,16 +293,14 @@ extension WorkspaceStore {
         out.highlightHue = src.highlightHue; out.highlightChroma = src.highlightChroma
         out.midtoneHue = src.midtoneHue; out.midtoneChroma = src.midtoneChroma
         out.colorBalance = src.colorBalance; out.clarity = src.clarity; out.fade = src.fade
-        out.skinProtect = src.skinProtect; out.smooth = src.smooth; out.bright = src.bright
-        out.faceLight = src.faceLight; out.skinDeyellow = src.skinDeyellow; out.skinRosy = src.skinRosy
-        out.skinSpotFade = src.skinSpotFade
-        out.groupFaceBalance = src.groupFaceBalance
+        out.skinProtect = src.skinProtect
         out.whites = src.whites; out.blacks = src.blacks; out.light = src.light
         out.vibrance = src.vibrance; out.texture = src.texture; out.hsl = src.hsl
         out.curves = src.curves
         out.sharpenAmount = src.sharpenAmount; out.sharpenRadius = src.sharpenRadius
         out.sharpenDetail = src.sharpenDetail; out.sharpenMask = src.sharpenMask
         out.enabled = src.enabled
+        out.enabled["portrait"] = dst.enabled["portrait"]
         return out
     }
 

@@ -224,14 +224,12 @@ class EngineTests(unittest.TestCase):
         def asset(key):
             if key == 'missing': raise FileNotFoundError('原图已移开')
             return SimpleNamespace(path=Path(key))
-        engine=SimpleNamespace(asset=asset,analysis=lambda key:(object(),True))
+        engine=SimpleNamespace(asset=asset,analysis=lambda key:(object(),True),
+                               scene_metrics=lambda key:dict(scene='stage',median=100,highlight=.08))
         ids=['first','missing','last']
         reference=dict(id='sample')
         items=[dict(id=key) for key in ids]
-        with patch('tuning.proxy'), patch('tuning.match_exposure',return_value=dict(exposure=.25)), \
-             patch('smart.classify_batch_fit',side_effect=lambda source,targets:[
-                 dict(id=key,fit=True,reason='') for key,context in targets
-             ]):
+        with patch('tuning.proxy'), patch('tuning.match_exposure',return_value=dict(exposure=.25)):
             fit=Engine.batch_tone_check(engine,'sample',ids)['results']
             self.assertEqual({item['id']:item['fit'] for item in fit},{'first':True,'missing':False,'last':True})
             result=Engine.match_exposure(engine,reference,items,allow_partial=True)
@@ -239,6 +237,39 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(result['failed'],[dict(id='missing',error='原图已移开')])
             with self.assertRaisesRegex(FileNotFoundError,'原图已移开'):
                 Engine.match_exposure(engine,reference,items)
+
+    def test_scene_sequence_fills_only_a_similar_shot_between_two_speaker_photos(self):
+        from cull import align_scene_context
+        event=lambda scene,time,bits:dict(scene=scene,time=time,bits=bits)
+        bits=[0]*256
+        first=event('stage',0,bits); last=event('stage',26,bits)
+        middle=event('scene',22,[1]*37+[0]*219)
+        self.assertEqual(align_scene_context([first,middle,last]),['stage','stage','stage'])
+        self.assertEqual(align_scene_context([first,dict(middle,bits=[1]*256),last])[1],'scene')
+        self.assertEqual(align_scene_context([first,middle,dict(last,scene='audience')])[1],'scene')
+
+    def test_event_variants_preserve_local_edits_and_offer_distinct_tones(self):
+        from smart import event_variants
+        context=SimpleNamespace(face_light_mask=np.ones((4,4)),summary=lambda:{})
+        initial=parameters(dict(crop=[.1,.1,.8,.8],local={'sky':{'exposure':-.1}}))
+        choices=event_variants('sample',initial,dict(highlight=.08,median=103),context)
+        self.assertEqual([v['title'] for v in choices],['干净纪实','人物优先','自然暖光'])
+        for variant in choices:
+            self.assertEqual(variant['params']['crop'],initial['crop'])
+            self.assertEqual(variant['params']['local'],initial['local'])
+            self.assertLess(variant['params']['highlights'],0)
+        self.assertGreater(choices[1]['params']['face_light'],choices[0]['params']['face_light'])
+        self.assertGreater(choices[2]['params']['temperature'],choices[0]['params']['temperature'])
+
+    def test_interactive_preview_cannot_replace_the_full_resolution_frame(self):
+        with TemporaryDirectory() as folder:
+            engine,asset,_=self.export_fixture(Path(folder),size=(720,480))
+            params=dict(exposure=.10)
+            fast=engine.preview(asset.id,params,interactive=True)
+            final=engine.preview(asset.id,params)
+            with Image.open(fast['preview']) as image:self.assertEqual(max(image.size),480)
+            with Image.open(final['preview']) as image:self.assertEqual(image.size,(720,480))
+            self.assertNotEqual(fast['preview'],final['preview'])
 
     def test_sharp_detail_matches_export_at_original_pixel_coordinates(self):
         with TemporaryDirectory() as directory:

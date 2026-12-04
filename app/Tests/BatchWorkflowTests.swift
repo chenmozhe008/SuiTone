@@ -214,6 +214,43 @@ import Testing
         #expect(CullDecider.decide(ids: ["a"], metrics: item, groups: [:], criteria: loose)["a"]?.pick == true)
     }
 
+    @Test func exposureChecksAreOptionalAndMoreTolerantForRawPhotos() {
+        let jpeg = metrics(highlight: 0.42)
+        var raw = jpeg
+        raw.isRaw = true
+        var criteria = CullCriteria()
+        #expect(CullDecider.reasons(jpeg, criteria: criteria, medianFocus: 500).reasons.isEmpty)
+        criteria.exposure = true
+        #expect(CullDecider.reasons(jpeg, criteria: criteria, medianFocus: 500).reasons == [.overexposed])
+        #expect(CullDecider.reasons(raw, criteria: criteria, medianFocus: 500).reasons.isEmpty)
+    }
+
+    @Test func aNewAlbumStartsWithItsOwnConversation() {
+        let store = WorkspaceStore()
+        store.chatMessages = [ChatMessage(role: "user", text: "把海面调亮")]
+        store.chatDraft = "继续调天空"
+        store.resetAlbumConversation()
+        #expect(store.chatMessages.isEmpty && store.chatDraft.isEmpty)
+        store.resetAlbumConversation(saved: [SavedChatMessage(role: "user", text: "发言照片")])
+        #expect(store.chatMessages.map(\.text) == ["发言照片"])
+        #expect(store.assistantHistoryStart == 1)
+    }
+
+    @Test func switchingAStyleKeepsLaterHandEdits() throws {
+        let store = WorkspaceStore()
+        let baseline = AdjustmentParameters()
+        var proposed = baseline
+        proposed.temperature = 0.12
+        proposed.highlights = -0.25
+        var handEdited = baseline
+        handEdited.temperature = -0.08
+        handEdited.crop = [0.1, 0.1, 0.8, 0.8]
+        let result = try store.mergeVariant(proposed, from: baseline, into: handEdited)
+        #expect(result.temperature == -0.08)
+        #expect(result.highlights == -0.25)
+        #expect(result.crop == handEdited.crop)
+    }
+
     @Test func blurIsJudgedAgainstTheBatch() {
         let items = ["a": metrics(focus: 900), "b": metrics(focus: 800), "c": metrics(focus: 700), "d": metrics(focus: 40)]
         let result = CullDecider.decide(ids: ["a", "b", "c", "d"], metrics: items, groups: [:], criteria: CullCriteria())

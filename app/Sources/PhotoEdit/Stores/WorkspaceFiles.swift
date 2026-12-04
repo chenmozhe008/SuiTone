@@ -16,6 +16,7 @@ extension WorkspaceStore {
 
     func importURLs(_ urls: [URL], reference: Bool = false, style: ImportStyle = .none) {
         guard !controlsBlocked else { return }
+        guard reference || !chatting else { status = "当前图集正在调色，可先停止对话再导入"; return }
         // 空工作区里导入＝开一个新图集；已经有照片时再导入，照片并进当前图集。
         let startsNewAlbum = photos.isEmpty
         // 加参考图也走撤销栈：拉错了整张照片按 ⌘Z 就能退回去。
@@ -29,26 +30,43 @@ extension WorkspaceStore {
             do {
                 struct Scanned: Decodable { var paths: [String]; var errors: [String] }
                 let scan: Scanned = try await engine.request("scan", body: ["paths": urls.map(\.path)])
+                if !reference, startsNewAlbum, !Task.isCancelled,
+                   let existing = albums.first(where: { Set($0.photos.map(\.path)) == Set(scan.paths) }) {
+                    importing = false
+                    openAlbum(existing)
+                    return
+                }
                 progressTotal = scan.paths.count
                 var failures = scan.errors
                 // 这一轮新加进来的照片。往已有图集里补照片时，光标应该落在新照片上，
                 // 而不是还停在上一张——否则刚导入的照片看上去像没进来。
                 var addedIDs: [String] = []
-                for path in scan.paths {
+                var known = Set(photos.map(\.id))
+                while progressDone < scan.paths.count {
                     if Task.isCancelled { status = "已停止导入，已经读入的照片保留"; break }
-                    status = "\(reference ? "读取参考" : "导入照片") \(progressDone + 1)/\(progressTotal)"
-                    let result: ImportResponse = try await engine.request("import", body: ["paths": [path]])
+                    let start = progressDone
+                    let end = min(start + (start == 0 ? 1 : 16), scan.paths.count)
+                    let paths = Array(scan.paths[start..<end])
+                    status = "\(reference ? "读取参考" : "导入照片") \(start + 1)–\(end)/\(progressTotal)"
+                    let result: ImportResponse
+                    do { result = try await engine.request("import", body: ["paths": paths]) }
+                    catch where Task.isCancelled { status = "已停止导入，已经读入的照片保留"; break }
                     failures += result.errors
+                    var imported: [PhotoRecord] = []
                     for item in result.photos {
                         if reference {
                             if !references.contains(where: { $0.id == item.id }) { references.append(item) }
-                        } else if !photos.contains(where: { $0.id == item.id }) {
+                        } else if known.insert(item.id).inserted {
                             var record = PhotoRecord(imported: item, assetID: item.id)
-                            record.ready = true; photos.append(record)
+                            record.ready = true; imported.append(record)
                             addedIDs.append(item.id)
                         }
                     }
-                    progressDone += 1
+                    photos.append(contentsOf: imported)
+                    if startsNewAlbum, currentID == nil, let first = imported.first {
+                        currentID = first.id; selectedIDs = [first.id]
+                    }
+                    progressDone += paths.count
                 }
                 if !Task.isCancelled { status = reference ? "参考图已就绪" : "照片已导入 · \(included.count) 张" }
                 if !failures.isEmpty { error = failures.joined(separator: "\n") }
@@ -63,14 +81,14 @@ extension WorkspaceStore {
                             grid = addedIDs.count > 1 && inspectorTab != "repair"
                         }
                     }
-                    if !Task.isCancelled {
+                    if !addedIDs.isEmpty {
                         adoptImportedPhotos(intoNewAlbum: startsNewAlbum, title: albumTitle(for: urls),
                                             source: urls.first.map { $0.hasDirectoryPath ? $0.path : $0.deletingLastPathComponent().path } ?? "")
                     }
                     refreshGrid(); loadStyleTiles()
                     if analysis == nil { loadAnalysis() }
                     importing = false
-                    await runStyle(style, on: addedIDs)
+                    if !Task.isCancelled { await runStyle(style, on: addedIDs) }
                 }
             } catch { self.error = error.localizedDescription }
         }

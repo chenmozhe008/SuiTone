@@ -19,6 +19,7 @@ struct CullMetrics: Decodable, Equatable {
     var bits: [Int]
     var scene: String?
     var cropHint: String?
+    var isRaw: Bool? = nil
 
     var sceneKey: String { scene ?? "scene" }
     static let sceneOrder = ["portrait", "group", "stage", "audience", "landscape", "night", "scene"]
@@ -62,7 +63,7 @@ struct CullCriteria: Equatable {
     var eyeSensitivity = 0.5
     var blurry = true
     var blurSensitivity = 0.5
-    var exposure = true
+    var exposure = false
     var burst = true
 
     /// 灵敏度 0.5 时闭眼线是 0.42：实测闭眼 0.44–0.68，睁眼不超过 0.28。
@@ -83,8 +84,9 @@ enum CullDecider {
             reasons.append(.blurry)
         }
         if criteria.exposure {
-            if metrics.highlight > 0.35 { reasons.append(.overexposed) }
-            if metrics.shadow > 0.6 || metrics.median < 12 { reasons.append(.underexposed) }
+            let raw = metrics.isRaw == true
+            if metrics.highlight > (raw ? 0.55 : 0.35) { reasons.append(.overexposed) }
+            if metrics.shadow > (raw ? 0.78 : 0.6) || metrics.median < (raw ? 6 : 12) { reasons.append(.underexposed) }
         }
         return (reasons, closed)
     }
@@ -125,31 +127,49 @@ enum CullDecider {
 }
 
 extension WorkspaceStore {
-    /// 没量过的照片逐张量，已有结果的不重复。可以中途关掉窗口。
+    /// 分小批回传，已有结果不重复。可以中途关掉窗口。
     func analyzeForCulling() async {
         let items = photos
-        cullProgress = items.filter { cullMetrics[$0.assetID] != nil }.count
-        for photo in items where cullMetrics[photo.assetID] == nil {
+        let pending = items.filter { cullMetrics[$0.assetID] == nil }
+        cullProgress = items.count - pending.count
+        cullFailed = []
+        struct Measured: Decodable {
+            let results: [String: CullMetrics]
+            let failed: [String]
+        }
+        for start in stride(from: 0, to: pending.count, by: 12) {
             if Task.isCancelled { return }
+            let group = pending[start..<min(start + 12, pending.count)]
             do {
-                let result: CullMetrics = try await engine.request("cull-analyze", body: ["id": photo.assetID])
-                cullMetrics[photo.assetID] = result
-            } catch { cullFailed.insert(photo.id) }
-            cullProgress += 1
+                let batch: Measured = try await engine.request("cull-batch", body: ["ids": group.map(\.assetID)])
+                guard !Task.isCancelled else { return }
+                cullMetrics.merge(batch.results, uniquingKeysWith: { _, newest in newest })
+                let failed = Set(batch.failed)
+                cullFailed.formUnion(group.filter { failed.contains($0.assetID) }.map(\.id))
+            } catch {
+                guard !Task.isCancelled else { return }
+                cullFailed.formUnion(group.map(\.id))
+            }
+            cullProgress += group.count
         }
         await refreshCullGroups()
     }
 
     private func refreshCullGroups() async {
-        struct Response: Decodable { var groups: [Int?] }
-        struct Item: Encodable { var bits: [Int]; var time: Double? }
-        let measured = photos.compactMap { photo in cullMetrics[photo.assetID].map { (photo.id, $0) } }
+        struct Response: Decodable { var groups: [Int?]; var scenes: [String?]? }
+        struct Item: Encodable { var bits: [Int]; var time: Double?; var scene: String? }
+        let measured = photos.compactMap { photo in cullMetrics[photo.assetID].map { (photo, $0) } }
         guard measured.count > 1 else { return }
         do {
-            let items = try measured.map { try EngineClient.object(Item(bits: $0.1.bits, time: $0.1.time)) }
+            let items = try measured.map { try EngineClient.object(Item(bits: $0.1.bits, time: $0.1.time, scene: $0.1.scene)) }
             let response: Response = try await engine.request("cull-groups", body: ["items": items])
             var groups: [String: Int] = [:]
-            for (entry, group) in zip(measured, response.groups) { if let group { groups[entry.0] = group } }
+            for (entry, group) in zip(measured, response.groups) { if let group { groups[entry.0.id] = group } }
+            if let scenes = response.scenes {
+                for (entry, scene) in zip(measured, scenes) where scene != nil {
+                    cullMetrics[entry.0.assetID]?.scene = scene
+                }
+            }
             cullGroups = groups
         } catch { self.error = error.localizedDescription }
     }

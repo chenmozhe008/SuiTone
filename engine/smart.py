@@ -345,6 +345,43 @@ def apply_operations(params,operations,analysis,selected=None):
     return parameters(p),notes
 
 
+def event_variants(key,params,shot,analysis):
+    """为同一张活动照片给出三种适合交付的起点。"""
+    highlight=-.25 if shot['highlight']>.055 else -.12
+    shadow=.13 if shot['median']<115 else .06
+    face=bool(params['enabled'].get('portrait',True) and analysis.face_light_mask.any())
+    person=analysis.summary().get('person',{}).get('available',False)
+    options=[
+        ('干净纪实',dict(highlights=highlight,shadows=shadow,contrast=.08,face_light=.14 if face else 0),
+         ['收住窗户和屏幕亮部','保留现场白平衡，适合活动记录']),
+        ('人物优先' if face or person else '会场层次',
+         dict(highlights=highlight-.07,shadows=shadow+.08,contrast=.13,clarity=.08,
+              local_person_exposure=.14 if person else 0,
+              face_light=.44 if face else 0),
+         ['提起暗部层次，保住大屏高光', '优先提亮识别到的人物区域' if face or person else '适度增加现场层次']),
+        ('自然暖光',dict(highlights=highlight,shadows=shadow+.07,contrast=-.08,temperature=.32,
+                        saturation=.08,face_light=.23 if face else 0),
+         ['整体微暖，保留现场灯光颜色','适合活动回顾和社交平台']),
+    ]
+    result=[]
+    for title,delta,notes in options:
+        changes=[dict(parameter=name,mode='add',value=value) for name,value in delta.items() if value]
+        adjusted,_=apply_operations(params,changes,analysis)
+        result.append(dict(id=key,title=title,params=adjusted,notes=notes))
+    return result
+
+
+def scene_fit(source,target):
+    a,b=source['scene'],target['scene']
+    if a!=b:
+        return '场景暂无法确认，建议先复看' if 'scene' in (a,b) else '拍摄场景不同，建议按各组样张分别调整'
+    if abs(source['median']-target['median'])>48:
+        return '整体明暗差距过大'
+    if target['highlight']>.25 and target['highlight']-source['highlight']>.18:
+        return '目标照片亮部较多，建议单独处理'
+    return ''
+
+
 def classify_batch_fit(source_analysis, target_analyses):
     """把同一套色调应用到图集其余照片前的场景体检（纯本地快速判断，不耗 AI 费用）。
     返回 [(id, fit: bool, reason: str), ...]：
