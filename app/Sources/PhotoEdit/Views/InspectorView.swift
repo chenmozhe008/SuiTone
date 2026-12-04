@@ -59,6 +59,8 @@ struct InspectorView: View {
         }.background(Color(white: 0.15))
             .onChange(of: store.inspectorTab) { old, tab in
                 if tab != "adjust" {
+                    store.styleTileTask?.cancel()
+                    store.styleFillTask?.cancel()
                     store.stopTargetedMix(); store.stopSharpDetail()
                     store.toneControlFocus = nil
                 }
@@ -104,14 +106,19 @@ struct InspectorView: View {
 
     private func mainTab(_ title: String, icon: String, id: String) -> some View {
         let selected = store.inspectorTab == id
-        return Button { store.inspectorTab = id } label: {
+        return Button {
+            store.finishEditing()
+            store.inspectorTab = id
+        } label: {
             Label(title, systemImage: icon).font(.body.weight(.semibold))
                 .frame(maxWidth: .infinity).frame(height: 42)
                 .foregroundStyle(selected ? Color.white : Color(white: 0.82))
                 .background(selected ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color(white: 0.24), in: RoundedRectangle(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(selected ? Color.cyan.opacity(0.6) : Color.white.opacity(0.10)))
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(store.controlsBlocked).accessibilityAddTraits(selected ? .isSelected : [])
+        }.buttonStyle(.plain)
+            .disabled(store.busy || store.importing || store.repairDraft != nil)
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

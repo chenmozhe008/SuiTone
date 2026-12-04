@@ -45,12 +45,7 @@ struct PhotoCanvas: View {
                             }
                         }.frame(width:w,height:h)
                     }
-                    if let liveStrength = store.liveEffectStrength, !store.showOriginal, !photo.parameters.hasGeometry {
-                        LocalPhoto(path: photo.imported.original).frame(width: w, height: h)
-                        LocalPhoto(path: displayPath(photo)).frame(width: w, height: h).opacity(liveStrength)
-                    } else {
-                        LocalPhoto(path:displayPath(photo)).frame(width:w,height:h)
-                    }
+                    LocalPhoto(path:displayPath(photo)).frame(width:w,height:h)
                     if splitActive {
                         let x=w*store.splitPosition
                         LocalPhoto(path:photo.imported.original).frame(width:w,height:h)

@@ -64,19 +64,29 @@ import Testing
                                    title: "暖调", params: warm, notes: [], preview: "/warm.png")
         let second = VariantPreview(group: group, photoID: source.id, baseline: source.snapshot,
                                     title: "冷调", params: cool, notes: [], preview: "/cool.png")
+        store.chatMessages = [ChatMessage(role: "assistant", text: "调色方案", variants: [first, second])]
         store.applyVariant(first)
         #expect(store.current?.parameters.temperature == 0.3)
         store.applyVariant(second)
         #expect(store.current?.parameters.temperature == -0.3)
         store.undo(); store.previewTask?.cancel()
         #expect(store.current?.parameters.temperature == 0.3)
+        #expect(store.chatMessages[0].selectedVariantID == first.id)
+        store.redo(); store.previewTask?.cancel()
+        #expect(store.current?.parameters.temperature == -0.3)
+        #expect(store.chatMessages[0].selectedVariantID == second.id)
+        store.undo(); store.previewTask?.cancel()
         store.applyVariant(second)
         #expect(store.current?.parameters.temperature == -0.3)
         store.undo(); store.previewTask?.cancel()
         store.change("手动调整") { $0.exposure = 0.5 }
         store.applyVariant(second)
         #expect(store.current?.parameters.exposure == 0.5)
-        #expect(store.current?.parameters.temperature == 0.3)
+        #expect(store.current?.parameters.temperature == -0.3)
+        #expect(store.status.contains("保留期间的手动调整"))
+        store.photos[0].assetID = "new-bottom-image"
+        store.applyVariant(first)
+        #expect(store.current?.parameters.temperature == -0.3)
         #expect(store.status.contains("重新生成"))
         store.previewTask?.cancel()
     }

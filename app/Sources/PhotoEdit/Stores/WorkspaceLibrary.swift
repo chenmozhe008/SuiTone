@@ -191,17 +191,6 @@ extension WorkspaceStore {
     /// 导入完成：第一批照片开一个新图集；往已有工作区里添照片就并进当前图集。
     func adoptImportedPhotos(intoNewAlbum: Bool, title: String, source: String) {
         guard !photos.isEmpty else { return }
-        let paths = Set(photos.map { $0.imported.path })
-        // 同一批照片再导入一次，不该在左边多出一条一模一样的图集。
-        if let existing = albums.first(where: { Set($0.photos.map(\.path)) == paths }) {
-            currentAlbumID = existing.id
-            albumSteps = existing.steps
-            activeStepID = existing.steps.last?.id
-            albums.removeAll { $0.id == existing.id }
-            albums.insert(existing, at: 0)
-            syncAlbum()
-            return
-        }
         if intoNewAlbum || currentAlbumID == nil {
             var album = LibraryAlbum(id: UUID().uuidString, title: title, source: source,
                                      createdAt: Date(), updatedAt: Date(), cover: photos.first?.imported.path,
@@ -215,6 +204,7 @@ extension WorkspaceStore {
             currentAlbumID = album.id
             albumSteps = []
             activeStepID = nil
+            resetAlbumConversation()
         }
         syncAlbum()
     }
@@ -224,6 +214,7 @@ extension WorkspaceStore {
     /// 打开一个图集：重新导入源文件，再把存下的调整盖上去。
     func openAlbum(_ album: LibraryAlbum) {
         guard !controlsBlocked else { return }
+        guard !chatting else { status = "当前图集正在调色，可先停止对话再切换"; return }
         let existing = Set(photos.map { $0.imported.path })
         let missing = album.photos.filter { !FileManager.default.fileExists(atPath: $0.path) }
         let available = album.photos.filter { FileManager.default.fileExists(atPath: $0.path) }
@@ -271,9 +262,7 @@ extension WorkspaceStore {
                 photos = records; undoChanges = []; redoChanges = []
                 currentAlbumID = album.id; albumSteps = album.steps
                 activeStepID = album.steps.last?.id
-                chatMessages = album.chat.map {
-                    ChatMessage(role: $0.role, text: $0.text, notes: $0.notes, wasUndone: $0.wasUndone)
-                }
+                resetAlbumConversation(saved: album.chat)
                 selectedIDs = Set(records.prefix(1).map(\.id))
                 grid = records.count > 1
                 activate(records.first?.id); refreshGrid()
@@ -333,12 +322,14 @@ extension WorkspaceStore {
 
     /// 删除一个图集：只删记录，不动磁盘上的照片。
     func deleteAlbum(_ id: String) {
+        guard id != currentAlbumID || !chatting else { status = "当前图集正在调色，可先停止对话"; return }
         guard let album = albums.first(where: { $0.id == id }) else { return }
         albums.removeAll { $0.id == id }
         writeLibrary()
         if currentAlbumID == id {
             currentAlbumID = nil; albumSteps = []
             photos = []; references = []; selectedIDs = []; currentID = nil
+            resetAlbumConversation()
             clearAnalysis("删除图集"); overlay = ""; undoChanges = []; redoChanges = []; activeStepID = nil
             status = "已移除图集「\(album.title)」，照片文件未删除"
         }
@@ -356,13 +347,25 @@ extension WorkspaceStore {
     /// 清空工作区，准备导入新的一批照片（原来的图集留在列表里）。
     func startFreshWorkspace() {
         guard !controlsBlocked else { return }
+        guard !chatting else { status = "当前图集正在调色，可先停止对话再新建图集"; return }
         finishEditing()
         syncAlbum()
         photos = []; references = []; selectedIDs = []; currentID = nil
         currentAlbumID = nil; albumSteps = []
+        resetAlbumConversation()
         clearAnalysis("新建工作区"); overlay = ""; undoChanges = []; redoChanges = []; grid = false; activeStepID = nil
         status = "已新建图集，请选择照片"
         chooseImport()
+    }
+
+    func resetAlbumConversation(saved: [SavedChatMessage] = []) {
+        batchToneOverviewTask?.cancel(); batchToneOverviewTask = nil
+        chatMessages = saved.map {
+            ChatMessage(role: $0.role, text: $0.text, notes: $0.notes, wasUndone: $0.wasUndone)
+        }
+        assistantHistoryStart = chatMessages.count
+        chatDraft = ""
+        references = []; referenceScopes = [:]
     }
 
     // MARK: - 历史

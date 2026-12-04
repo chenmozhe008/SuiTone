@@ -62,7 +62,7 @@ def proxy(analysis):
     small.lab = rgb2lab(small.rgb)
     small.dehazed = None
     small.indoor_share = getattr(analysis, 'indoor_share', 0.)
-    for name in ('water', 'sky', 'land', 'person', 'skin', 'subject', 'background'):
+    for name in ('water', 'sky', 'land', 'person', 'skin', 'subject', 'background', 'face_light_mask'):
         if hasattr(analysis, name):
             setattr(small, name, cv2.resize(np.asarray(getattr(analysis, name), np.float32), image.size,
                                             interpolation=cv2.INTER_AREA).astype(np.float64))
@@ -396,6 +396,15 @@ def _match_value(small, params, key, low, high, base, error_of):
         if abs(error) < MATCH_TOLERANCE:
             break
     return best
+
+
+def match_scene_exposure(reference,params,target):
+    """用同场景的原片中间调估计小幅曝光补偿，限制大屏、白衣等亮部溢出。"""
+    def linear_median(shot):
+        return (max(shot['median'],16.)/255.)**2.2
+    correction=float(np.clip(np.log2(linear_median(reference)/linear_median(target)),-.45,.45))
+    if target['highlight']>.12:correction=min(correction,.1)
+    return float(np.clip(params['exposure']+correction,*MATCH_EV))
 
 
 def match_exposure(reference, reference_params, analysis, params):

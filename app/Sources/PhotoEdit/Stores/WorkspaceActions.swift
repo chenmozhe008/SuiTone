@@ -7,7 +7,7 @@ extension WorkspaceStore {
     /// 首屏只算看得见的 6 款：先问推荐，再按推荐顺序出图；剩下的过一会儿补。
     /// 之前一次算 34 款要 2 秒多，而首屏只显示 6 格，剩下的时间都是白等。
     func loadStyleTiles() {
-        guard let photo=current, photo.ready else{return}
+        guard inspectorTab == "adjust", let photo=current, photo.ready else{return}
         // 这一组首屏已经有了就不重复算；换照片时 tiles 会被清空，自然会重来。
         let headline = styleHeadline(for: styleFamily)
         if styleGuideAssetID == photo.assetID, headline.allSatisfy({ styleTiles[$0] != nil }) { return }
@@ -278,7 +278,8 @@ extension WorkspaceStore {
     }
 
     func refreshGrid() {
-        let ids = included.map(\.id)
+        guard grid else { return }
+        let ids = included.filter { $0.parameters != AdjustmentParameters() || $0.quality != QualitySettings() }.map(\.id)
         Task {
             for id in ids {
                 guard let photo = photos.first(where: { $0.id == id }), photo.ready, photo.previewPath == nil else { continue }

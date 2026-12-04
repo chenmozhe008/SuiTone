@@ -61,14 +61,19 @@ import Testing
         #expect(restored.photos[0].parameters.exposure == 0.5)
 
         second.openAlbum(restored)
-        await waitUntil { second.photos.count == 2 && second.photos.allSatisfy { $0.ready && $0.previewPath != nil } }
+        await waitUntil { second.photos.count == 2 && second.photos.allSatisfy(\.ready) && second.current?.previewPath != nil }
         #expect(second.photos.count == 2)
-        #expect(second.photos.allSatisfy { $0.ready && $0.previewPath != nil })
+        #expect(second.photos.allSatisfy { $0.ready })
         #expect(second.currentAlbumID == restored.id)
         let reopened = try #require(second.photos.first)
         #expect(reopened.parameters.exposure == 0.5)
         #expect(reopened.parameters.saturation == 1.4)
         #expect(second.albumSteps.count == 1)
+        let unedited = try #require(second.photos.last)
+        #expect(unedited.previewPath == nil && FileManager.default.fileExists(atPath: unedited.imported.original))
+        second.selectPhoto(unedited.id, modifiers: [])
+        await waitUntil { second.current?.previewPath != nil }
+        #expect(second.current?.id == unedited.id && second.current?.previewPath != nil)
         second.previewTask?.cancel()
     }
 

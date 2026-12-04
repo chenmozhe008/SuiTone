@@ -87,9 +87,51 @@ extension WorkspaceStore {
             sendLocalTone(commands, message: message, items: items)
             return
         }
+        if items.count == 1, let photo = items.first, Self.requestsEventVariants(message) {
+            chatDraft = ""
+            sendEventVariants(message, photo: photo)
+            return
+        }
         guard assistantReady, visionEnabled else { return }
         chatDraft = ""
         sendAssistant(message, items: items)
+    }
+
+    static func requestsEventVariants(_ text: String) -> Bool {
+        let words = text.filter { !$0.isWhitespace && !"，。！？,!?.、".contains($0) }
+        let pattern = "^(你|帮我|给我|请)?(给我)?(调|调整|做|出|给)?(适合发小红书的)?(三个|三种|三套|3个|3种|3套)(不同的?|可对比的)?(风格|版本|方案|调色方案)(我看看|看看)?$"
+        return words.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    private func sendEventVariants(_ message: String, photo: PhotoRecord) {
+        finishEditing()
+        let album = currentAlbumID
+        chatting = true; assistantApplying = true; assistantCancellationRequested = false
+        assistantPhase = "正在检查活动场景"
+        assistantTask = Task {
+            var handedOff = false
+            defer {
+                if !handedOff { chatting = false; assistantApplying = false; assistantTask = nil; assistantPhase = "" }
+            }
+            struct Result: Decodable { var variants: [AssistantVariant] }
+            let result: Result? = try? await engine.request("event-variants", body: [
+                "id": photo.assetID, "params": try EngineClient.object(photo.parameters)
+            ])
+            guard !Task.isCancelled, !assistantCancellationRequested, currentAlbumID == album else { return }
+            if let variants = result?.variants, !variants.isEmpty {
+                chatMessages.append(ChatMessage(role: "user", text: message))
+                await presentVariants(variants, reply: "按活动现场的光线做了三套。先对照人脸、窗户和屏幕，再从喜欢的一套继续微调。", items: [photo])
+                syncAlbum()
+            } else if assistantReady && visionEnabled {
+                handedOff = true
+                assistantApplying = false
+                sendAssistant(message, items: [photo])
+            } else {
+                chatMessages.append(ChatMessage(role: "user", text: message))
+                chatMessages.append(ChatMessage(role: "assistant", text: "本机的三套方案适合发言或会场照片。当前片可以先从「调整」里的风格比较起步。"))
+                syncAlbum()
+            }
+        }
     }
 
     func sendAssistant(_ message: String, items: [PhotoRecord],
@@ -106,7 +148,7 @@ extension WorkspaceStore {
                   items.contains(where: { $0.id == photo.id }) else { return nil }
             return (photo.assetID, removalOperation(box))
         }()
-        let history = chatMessages.suffix(12).map { ["role": $0.role, "text": $0.text] }
+        let history = chatMessages.dropFirst(assistantHistoryStart).suffix(12).map { ["role": $0.role, "text": $0.text] }
         let taste = tastePreference.trimmingCharacters(in: .whitespacesAndNewlines)
         chatMessages.append(ChatMessage(role: "user", text: message))
         syncAlbum()
@@ -133,7 +175,7 @@ extension WorkspaceStore {
                 if assistantCancellationRequested { await cancelAssistantJob(started.id) }
                 while !Task.isCancelled {
                     let result: AssistantJob = try await engine.get("assistant-status", query: [URLQueryItem(name: "id", value: started.id)])
-                    if sampleScope != nil, currentAlbumID != album { await cancelAssistantJob(started.id); return }
+                    if currentAlbumID != album { await cancelAssistantJob(started.id); return }
                     if assistantCancellationRequested {
                         chatMessages.append(ChatMessage(role: "assistant", text: "已取消，本次没有应用调整。"))
                         return
@@ -176,6 +218,7 @@ extension WorkspaceStore {
                     try? await Task.sleep(for: .milliseconds(600))
                 }
             } catch {
+                guard currentAlbumID == album else { return }
                 let text = assistantCancellationRequested ? "已取消，本次没有应用调整。" : error.localizedDescription + "。本次设置未改变。"
                 chatMessages.append(ChatMessage(role: "assistant", text: text))
             }
@@ -229,27 +272,39 @@ extension WorkspaceStore {
             status = "请先回到生成方案时的照片"; return
         }
         let snapshot = source.snapshot
-        guard snapshot == variant.baseline || (variantApplied[variant.group] ?? []).contains(snapshot) else {
-            status = "照片已修改，请重新生成方案，避免覆盖后续调整"; return
+        guard source.assetID == variant.baseline.assetID else {
+            status = "底图已更换，请为当前底图重新生成方案"; return
         }
-        var prepared = prepareParameters(variant.params, name: variant.title, notes: variant.notes, on: source)
-        prepared.previewPath = variant.preview; prepared.ready = true
+        let messageIndex = chatMessages.lastIndex(where: { $0.variants.contains { $0.id == variant.id } })
+        let applied = latestAppliedVariant(in: variant.group)
+        let previous = applied?.variant.params ?? variant.baseline.parameters
+        let directlyApplicable = source.parameters == previous
+        let params: AdjustmentParameters
+        if directlyApplicable {
+            params = variant.params
+        } else {
+            do {
+                params = try mergeVariant(variant.params, from: previous, into: source.parameters)
+            } catch {
+                status = "方案无法合并，请重新生成"; return
+            }
+        }
+        var prepared = prepareParameters(params, name: variant.title, notes: variant.notes, on: source)
+        let canReusePreview = params == variant.params && source.quality == variant.baseline.quality
+        prepared.previewPath = canReusePreview ? variant.preview : source.previewPath
+        prepared.ready = true
         guard commitPrepared(prepared, expected: snapshot) else { return }
-        variantApplied[variant.group, default: []].append(prepared.snapshot)
-        let changeID = recordChange("应用方案：" + variant.title, before: [source.id: snapshot])
+        let changeID = recordChange("应用方案：" + variant.title, before: [source.id: snapshot], variant: variant)
         // 原地更新该条多方案消息的选中态、参数明细和撤销按钮，不再每次点击都刷一条新气泡。
         var batchScope: BatchToneScope?
-        if let index = chatMessages.lastIndex(where: { $0.variants.contains(where: { $0.id == variant.id }) }) {
-            chatMessages[index].selectedVariantID = variant.id
-            chatMessages[index].notes = variant.notes
-            chatMessages[index].changeID = changeID
-            chatMessages[index].wasUndone = false
+        if let index = messageIndex {
+            markVariantSelected(variant, changeID: changeID ?? (applied?.variant.id == variant.id ? applied?.changeID : nil))
             if checkBatch { batchScope = chatMessages[index].sampleBatchScope }
         }
         NSApp?.keyWindow?.makeFirstResponder(nil)
         syncAlbum()
-        status = "正在预览并应用方案：" + variant.title
-        refreshGrid()
+        status = directlyApplicable ? "已应用方案：" + variant.title : "已合并方案，保留期间的手动调整"
+        if !canReusePreview { schedulePreview() }
         if let batchScope {
             for i in chatMessages.indices where chatMessages[i].batchTone?.sourcePhotoID == source.id
                 && chatMessages[i].batchTone?.state == "proposed" {
@@ -257,6 +312,45 @@ extension WorkspaceStore {
             }
             proposeBatchToneSync(from: prepared, scope: batchScope)
         }
+    }
+
+    func latestAppliedVariant(in group: UUID) -> (variant: VariantPreview, changeID: UUID)? {
+        for change in undoChanges.reversed() {
+            if change.jumpStepID != nil { break }
+            if let variant = change.variant, variant.group == group { return (variant, change.id) }
+        }
+        return nil
+    }
+
+    func markVariantSelected(_ variant: VariantPreview, changeID: UUID?) {
+        guard let index = chatMessages.lastIndex(where: { $0.variants.contains { $0.id == variant.id } }) else { return }
+        chatMessages[index].selectedVariantID = variant.id
+        chatMessages[index].notes = variant.notes
+        chatMessages[index].changeID = changeID
+        chatMessages[index].wasUndone = false
+    }
+
+    func mergeVariant(_ proposed: AdjustmentParameters, from baseline: AdjustmentParameters,
+                      into current: AdjustmentParameters) throws -> AdjustmentParameters {
+        func same(_ first: Any?, _ second: Any?) -> Bool {
+            NSDictionary(dictionary: ["value": first ?? NSNull()])
+                .isEqual(NSDictionary(dictionary: ["value": second ?? NSNull()]))
+        }
+        func merge(_ base: [String: Any], _ desired: [String: Any], _ actual: [String: Any]) -> [String: Any] {
+            var result = actual
+            for key in Set(base.keys).union(desired.keys) where !same(base[key], desired[key]) {
+                if same(base[key], actual[key]) {
+                    result[key] = desired[key]
+                } else if let a = actual[key] as? [String: Any],
+                          let b = base[key] as? [String: Any], let d = desired[key] as? [String: Any] {
+                    result[key] = merge(b, d, a)
+                }
+            }
+            return result
+        }
+        let fields = try merge(EngineClient.object(baseline), EngineClient.object(proposed), EngineClient.object(current))
+        let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(AdjustmentParameters.self, from: JSONSerialization.data(withJSONObject: fields))
     }
 
     /// 对话页有多套方案时，按 ←/→ 直接在方案间切换预览（单张照片或已点选过方案时优先切方案）。
@@ -283,6 +377,7 @@ extension WorkspaceStore {
     /// 清空当前图集的对话记录（不动照片调整）。
     func clearCurrentChat() {
         chatMessages = []
+        assistantHistoryStart = 0
         syncAlbum()
     }
 

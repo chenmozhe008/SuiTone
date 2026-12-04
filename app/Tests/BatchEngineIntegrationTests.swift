@@ -9,8 +9,7 @@ import Testing
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     }
 
-    private func photo(_ url: URL, gray: CGFloat) throws {
-        let size = NSSize(width: 64, height: 48)
+    private func photo(_ url: URL, gray: CGFloat, size: NSSize = NSSize(width: 64, height: 48)) throws {
         let image = NSImage(size: size)
         image.lockFocus()
         NSColor(calibratedWhite: gray, alpha: 1).setFill(); NSRect(origin: .zero, size: size).fill()
@@ -37,6 +36,35 @@ import Testing
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("out"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("watch"), withIntermediateDirectories: true)
         return folder
+    }
+
+    @Test func draggingShowsAFrameBeforeTheEditEnds() async throws {
+        let folder = try fixtureFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("drag.png")
+        try photo(source, gray: 0.4, size: NSSize(width: 720, height: 480))
+        let store = makeStore(folder)
+        store.importURLs([source])
+        await waitUntil { store.current?.previewPath != nil && store.previewTask == nil }
+        let original = try #require(store.current?.previewPath)
+        func pixelWidth(_ path: String) throws -> Int {
+            let data = try Data(contentsOf: URL(fileURLWithPath: path))
+            return try #require(NSBitmapImageRep(data: data)?.pixelsWide)
+        }
+        let originalWidth = try pixelWidth(original)
+        try #require(originalWidth > 480)
+        store.beginEditing("曝光")
+        store.update { $0.exposure = 0.3 }
+        await waitUntil { store.current?.previewPath != original }
+        let during = try #require(store.current?.previewPath)
+        #expect(store.editingOrigin != nil && store.undoChanges.isEmpty)
+        #expect(try pixelWidth(during) == 480)
+        store.update { $0.exposure = 0.46 }
+        store.finishEditing()
+        await waitUntil { store.previewTask == nil }
+        let final = try #require(store.current?.previewPath)
+        #expect(try pixelWidth(final) == originalWidth)
+        #expect(store.current?.parameters.exposure == 0.46 && store.undoChanges.count == 1)
     }
 
     @Test func matchExposureThenExportWithPresetOptions() async throws {

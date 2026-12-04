@@ -12,6 +12,7 @@ struct WorkspaceChange {
     var label:String
     var before:[String:EditSnapshot]
     var after:[String:EditSnapshot]
+    var variant: VariantPreview? = nil
     /// 对应图集里那一条历史记录（撤销时一起抹掉）
     var stepID:String? = nil
     /// 「回到历史某一步」的跳转操作：存目标步骤 id。跳转不新增历史条目，

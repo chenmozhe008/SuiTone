@@ -33,6 +33,9 @@ def load_image(path, long=None):
                            check=True, capture_output=True)
             return load_image(target, long=long)
     with Image.open(path) as source:
+        if long and source.format == 'JPEG' and max(source.size) > long:
+            scale = long / max(source.size)
+            source.draft(None, tuple(max(1, int(length * scale + .5)) for length in source.size))
         im = ImageOps.exif_transpose(source)
         profile = source.info.get('icc_profile')
         if profile:

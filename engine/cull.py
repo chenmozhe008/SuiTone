@@ -115,7 +115,7 @@ def capture_time(path):
         return None
 
 
-def analyze(image, source=None, crops=None, metric_edge=EDGE):
+def analyze(image, source=None, crops=None, metric_edge=EDGE, check_eyes=True):
     """量一张照片。crops 是目录时把人脸小图存进去，确认时能直接看清谁闭眼。"""
     from masks_v2 import vision_cull_signals
     image = ImageOps.exif_transpose(image).convert('RGB')
@@ -123,7 +123,7 @@ def analyze(image, source=None, crops=None, metric_edge=EDGE):
     image.thumbnail((metric_edge, metric_edge))
     rgb = np.asarray(image)
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-    faces, eyes_checked = _faces(rgb)
+    faces, eyes_checked = _faces(rgb) if check_eyes else ([],False)
     if signals is not None:
         faces = _add_face_boxes(faces, signals['faces'])
         eyes_checked = eyes_checked and all(face['blink'] is not None for face in faces)
@@ -142,8 +142,10 @@ def analyze(image, source=None, crops=None, metric_edge=EDGE):
     shadow_ratio = float((gray <= 5).mean())
     scene = _classify_scene(rgb, faces, median_l, shadow_ratio, None if signals is None else signals['labels'])
     crop_hint = _crop_hint(faces)
+    from image_io import RAW_EXTENSIONS
     return dict(focus=_focus(gray), faces=faces, eyes_checked=eyes_checked,
                 highlight=float((gray >= 250).mean()), shadow=shadow_ratio, median=median_l,
+                is_raw=source is not None and Path(source).suffix.lower() in RAW_EXTENSIONS,
                 time=capture_time(source) if source else None, bits=(bits > bits.mean()).astype(int).ravel().tolist(),
                 scene=scene, crop_hint=crop_hint)
 
@@ -152,17 +154,24 @@ def _classify_scene(rgb, faces, median_l, shadow_ratio, labels=None):
     """秒级场景归类：把同类型照片真正分到一起，方便按组筛片与统一调色。"""
     if labels is not None:
         score = lambda name: labels.get(name, 0.)
+        largest = max(((f['box'][2]-f['box'][0])*(f['box'][3]-f['box'][1]) for f in faces), default=0.)
+        seating=max(score('furniture'), score('desk'), score('table'), score('seat'))
+        if score('podium')>=.26 or (score('podium')>=.12 and score('people')>=.4) or score('stage')>=.24:
+            return 'stage'
         if ((score('auditorium') >= .34 and score('people') >= .2)
-                or (score('crowd') >= .48 and max(score('furniture'),score('table'),score('seat')) >= .18)):
+                or (score('crowd') >= .39 and seating >= .18)):
             return 'audience'
-        if (score('podium') >= .18 or score('stage') >= .24
-                or (score('curtain') >= .25 and max(score('sign'),score('spotlight')) >= .14)):
+        # 近处只有讲师、留下大量会场画面的广角照，不能当成肖像特写。
+        speaker_in_room=(len(faces)<=2 and largest<.012 and score('people')>=.65
+                         and score('crowd')<.38 and score('wood_processed')>=.55
+                         and score('window')>=.45 and seating>=.12 and rgb.shape[1]>rgb.shape[0])
+        if speaker_in_room or (score('curtain') >= .25 and max(score('sign'),score('spotlight')) >= .14):
             return 'stage'
         if len(faces) >= 3 or (score('people') >= .55 and score('crowd') >= .18
                                 and max(score('sign'),score('screenshot'),score('banner')) >= .12):
             return 'group'
         if faces:
-            return 'portrait'
+            return 'portrait' if largest >= .012 else 'scene'
         if median_l < 58. or shadow_ratio > .35:
             return 'night'
         if max(score('outdoor'),score('sky'),score('mountain'),score('beach')) >= .42:
@@ -213,6 +222,23 @@ def groups(items):
                 current += 1
             size = 1
     return assigned
+
+
+def align_scene_context(items):
+    """同一段相近的拍摄中，只补齐被两侧强证据夹住的未分类照片。"""
+    scenes=[item.get('scene') for item in items]
+    def near(a,b):
+        at,bt=a.get('time'),b.get('time')
+        return (at is not None and bt is not None and abs(at-bt)<=30
+                and 'bits' in a and 'bits' in b
+                and np.count_nonzero(np.asarray(a['bits'])!=np.asarray(b['bits']))<=SIMILAR_BITS_NEAR)
+    for i in range(1,len(items)-1):
+        before,current,after=items[i-1:i+2]
+        label=before.get('scene')
+        if (current.get('scene')=='scene' and label in ('stage','audience') and after.get('scene')==label
+                and near(before,current) and near(current,after)):
+            scenes[i]=label
+    return scenes
 
 
 def tone_representatives(items):
