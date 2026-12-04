@@ -2,7 +2,7 @@
 import argparse
 from collections import OrderedDict
 from copy import copy, deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,6 +20,7 @@ from PIL import Image
 from analysis import Analysis
 from grade import grade, grade_array, quantize, rgb2lab
 from image_io import EXTENSIONS, load_image, load_pixels, save_new
+from preview_cache import PreviewCache, source_identity
 import segmentation
 from paths import ASSETS
 
@@ -214,6 +215,7 @@ class Asset:
     fingerprint: tuple
     operations: list = field(default_factory=list)
     pixels_path: Path | None = None
+    source_identity: tuple | None = None
 
 
 def _alive(pid):
@@ -350,7 +352,10 @@ class Engine:
         self.folder.mkdir(parents=True)
         (self.folder/'owner.pid').write_text(str(os.getpid()))
         segmentation.cache_dir = self.root/'tmp/app-cache/segmentation'
+        self.source_previews = PreviewCache(self.root/'tmp/app-cache/source-preview')
+        self.source_previews.prune()
         self.assets = {}
+        self.import_locks = tuple(RLock() for _ in range(32))
         self.analyses = OrderedDict()
         self.previews = OrderedDict()
         self.color_previews = OrderedDict()
@@ -412,24 +417,48 @@ class Engine:
             photos.append(dict(id=asset.id,path=str(asset.path),name=asset.path.name,
                                thumbnail=str(asset.thumbnail),original=str(asset.original_path),
                                width=size[0],height=size[1],similar_to=similar))
+        self.source_previews.prune()
         return dict(photos=photos, errors=errors)
 
     def import_one(self, path):
         stat = path.stat()
         fingerprint = (stat.st_size, stat.st_mtime_ns)
-        key = sha256(str(path).encode()+str(fingerprint).encode()).hexdigest()[:24]
-        if key in self.assets: return self.assets[key]
-        im,pixels = load_pixels(path,long=1200)
+        identity = source_identity(stat) if path.suffix.lower() in {'.jpg','.jpeg'} else None
+        key = sha256(str(path).encode()+str(identity or fingerprint).encode()).hexdigest()[:24]
+        with self.import_locks[int(key[:2],16) % len(self.import_locks)]:
+            if key in self.assets:
+                return self.asset(key)
+            return self.prepare_import(path, key, fingerprint, identity)
+
+    def prepare_import(self, path, key, fingerprint, identity):
         preview = self.folder/(key+'-source.png')
         thumb = self.folder/(key+'-thumb.jpg')
-        save_new(im, preview)
-        small = im.copy(); small.thumbnail((200,160))
-        save_new(small, thumb)
+        entry = self.source_previews.entry(path, identity) if identity is not None else None
+        cached = False
+        if entry is not None and entry.is_dir():
+            # Check that the existing original can still be opened before using its cached image.
+            with path.open('rb'):
+                cached = self.source_previews.restore(entry, preview, thumb)
         pixels_path=None
-        if pixels is not None:
-            pixels_path=self.folder/(key+'-pixels.npy')
-            with pixels_path.open('xb') as handle: np.save(handle,pixels)
-        asset = Asset(key,path,preview,preview,thumb,fingerprint,pixels_path=pixels_path)
+        try:
+            if not cached:
+                im,pixels = load_pixels(path,long=1200)
+                save_new(im, preview)
+                im.thumbnail((200,160))
+                save_new(im, thumb)
+                if pixels is not None:
+                    pixels_path=self.folder/(key+'-pixels.npy')
+                    with pixels_path.open('xb') as handle: np.save(handle,pixels)
+            if identity is not None and source_identity(path.stat()) != identity:
+                raise ValueError('导入期间原图已改变，请重新导入')
+        except Exception:
+            for output in (preview, thumb, pixels_path):
+                if output is not None:
+                    output.unlink(missing_ok=True)
+            raise
+        if entry is not None and not cached:
+            self.source_previews.store(entry, preview, thumb)
+        asset = Asset(key,path,preview,preview,thumb,fingerprint,pixels_path=pixels_path,source_identity=identity)
         self.assets[key] = asset
         return asset
 
@@ -437,7 +466,7 @@ class Engine:
         if key not in self.assets: raise ValueError('照片不在当前会话，请重新导入')
         asset = self.assets[key]
         st = asset.path.stat()
-        if (st.st_size,st.st_mtime_ns)!=asset.fingerprint:
+        if (st.st_size,st.st_mtime_ns)!=asset.fingerprint or (asset.source_identity is not None and source_identity(st)!=asset.source_identity):
             raise ValueError('源文件已改变，请重新导入，避免使用过期分析')
         return asset
 
@@ -701,10 +730,10 @@ class Engine:
             pixels=np.where((np.asarray(mask)>0)[...,None],np.asarray(image,np.float32)/255,pixels)
             pixels_path=self.folder/(new_key+'-pixels.npy')
             with pixels_path.open('xb') as handle:np.save(handle,pixels)
-        self.assets[new_key]=Asset(new_key,asset.path,path,asset.original_path,asset.thumbnail,asset.fingerprint,
-                                  asset.operations+[{k:v for k,v in dict(box=box,classes=classes,keep=keep,strokes=strokes,
-                                                    radius=radius,polygon=polygon,point=point,parts=parts,
-                                                    repair_view=repair_view).items() if v is not None or k=='box'}],pixels_path)
+        operation={k:v for k,v in dict(box=box,classes=classes,keep=keep,strokes=strokes,radius=radius,
+                                      polygon=polygon,point=point,parts=parts,repair_view=repair_view).items()
+                   if v is not None or k=='box'}
+        self.assets[new_key]=replace(asset,id=new_key,image_path=path,operations=asset.operations+[operation],pixels_path=pixels_path)
         return dict(id=new_key,source=str(path),mask=str(mask_path))
 
     def repair_mask(self,key,box,classes=None,keep=None,strokes=None,radius=None,polygon=None,point=None,parts=None,
@@ -813,8 +842,8 @@ class Engine:
         working=image.copy();working.thumbnail((1200,1200),Image.Resampling.LANCZOS)
         new_key=uuid4().hex
         path=self.folder/(new_key+'-source.png');save_new(working,path)
-        self.assets[new_key]=Asset(new_key,asset.path,path,asset.original_path,asset.thumbnail,asset.fingerprint,
-                                  asset.operations+[dict(box=[0.,0.,1.,1.],generated=str(stored))],None)
+        operation=dict(box=[0.,0.,1.,1.],generated=str(stored))
+        self.assets[new_key]=replace(asset,id=new_key,image_path=path,operations=asset.operations+[operation],pixels_path=None)
         return dict(id=new_key,source=str(path),stored=str(stored),width=image.width,height=image.height)
 
     def bake_geometry(self,key,raw):
@@ -831,8 +860,7 @@ class Engine:
         thumb_path=self.folder/(new_key+'-thumb.jpg');save_new(thumb,thumb_path)
         operation=dict(box=[0.,0.,1.,1.],geometry=dict(rotation=int(p['rotation'])%360,angle=float(p['angle']),
                                                        flip=p['flip'],crop=p['crop'],rotation_expanded=p['rotation_expanded']))
-        self.assets[new_key]=Asset(new_key,asset.path,path,asset.original_path,thumb_path,asset.fingerprint,
-                                   asset.operations+[operation],None)
+        self.assets[new_key]=replace(asset,id=new_key,image_path=path,thumbnail=thumb_path,operations=asset.operations+[operation],pixels_path=None)
         self.analyses.pop(key,None)
         return dict(id=new_key,width=baked.width,height=baked.height,operation=operation)
 

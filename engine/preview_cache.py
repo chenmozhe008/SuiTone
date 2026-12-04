@@ -1,0 +1,84 @@
+"""Reusable JPEG previews. Cache entries contain only derived image files."""
+from hashlib import sha256
+import os
+from shutil import rmtree
+from tempfile import TemporaryDirectory
+
+from PIL import Image
+
+MAX_BYTES = 384 * 1024 * 1024
+VERSION = 'jpeg-preview-1200-v1'
+
+
+def source_identity(stat):
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+class PreviewCache:
+    def __init__(self, root):
+        self.root = root
+
+    def entry(self, path, identity):
+        key = sha256(repr((VERSION, str(path), identity)).encode()).hexdigest()
+        return self.root / key
+
+    def restore(self, entry, preview, thumbnail):
+        try:
+            try:
+                os.link(entry / 'preview.png', preview)
+                os.link(entry / 'thumb.jpg', thumbnail)
+                with Image.open(preview) as image:
+                    if image.format != 'PNG' or max(image.size) > 1200:
+                        raise ValueError('Unexpected cached preview')
+                    image.verify()
+                with Image.open(thumbnail) as image:
+                    if image.format != 'JPEG' or image.width > 200 or image.height > 160:
+                        raise ValueError('Unexpected cached thumbnail')
+                    image.load()
+            except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+                preview.unlink(missing_ok=True)
+                thumbnail.unlink(missing_ok=True)
+                rmtree(entry, ignore_errors=True)
+                return False
+            try:
+                os.utime(entry, None)
+            except OSError:
+                pass
+            return True
+        except OSError:
+            return False
+
+    def store(self, entry, preview, thumbnail):
+        try:
+            self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            # Publication is atomic. Interrupted writes stay in the disposable session folder.
+            with TemporaryDirectory(prefix='preview-', dir=preview.parent) as staging:
+                os.link(preview, os.path.join(staging, 'preview.png'))
+                os.link(thumbnail, os.path.join(staging, 'thumb.jpg'))
+                os.rename(staging, entry)
+        except OSError:
+            pass
+
+    def prune(self, limit=MAX_BYTES):
+        try:
+            entries = list(self.root.iterdir())
+        except OSError:
+            return
+        cached = []
+        for entry in entries:
+            if len(entry.name) != 64 or any(c not in '0123456789abcdef' for c in entry.name):
+                continue
+            try:
+                size = (entry / 'preview.png').stat().st_size + (entry / 'thumb.jpg').stat().st_size
+                cached.append((entry.stat().st_mtime_ns, size, entry))
+            except OSError:
+                continue
+        total = sum(size for _, size, _ in cached)
+        for _, size, entry in sorted(cached):
+            if total <= limit:
+                break
+            try:
+                rmtree(entry)
+            except OSError:
+                continue
+            total -= size

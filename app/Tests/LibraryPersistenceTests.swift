@@ -107,6 +107,33 @@ import Testing
         second.previewTask?.cancel()
     }
 
+    @Test @MainActor func testUnreadableOriginalKeepsSavedPhotoAndAdjustments() async throws {
+        let (folder, paths) = try fixture(["present", "temporarily-unreadable"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = makeStore(folder)
+        first.importURLs(paths)
+        await first.importTask?.value
+        let edited = try #require(first.photos.last)
+        first.selectPhoto(edited.id, modifiers: [])
+        first.change("曝光") { $0.exposure = 0.42 }
+        let album = try #require(first.currentAlbum)
+        try Data("invalid image".utf8).write(to: paths[1], options: .atomic)
+
+        let reopened = makeStore(folder)
+        reopened.albums = [album]
+        reopened.openAlbum(album)
+        await waitUntil { !reopened.busy && reopened.currentAlbumID == album.id }
+        #expect(reopened.photos.count == 2)
+        #expect(reopened.photos.last?.isMissing == true)
+        reopened.syncAlbum()
+        #expect(reopened.currentAlbum?.photos.last?.parameters.exposure == 0.42)
+
+        try Self.png.write(to: paths[1], options: .atomic)
+        reopened.openAlbum(try #require(reopened.currentAlbum))
+        await waitUntil { !reopened.busy && reopened.photos.last?.isMissing == false }
+        #expect(reopened.photos.last?.parameters.exposure == 0.42)
+    }
+
     @Test @MainActor func testAlbumWithAllPhotosMissingIsSelectable() async throws {
         let (folder, paths) = try fixture(["missing-only"])
         defer { try? FileManager.default.removeItem(at: folder) }

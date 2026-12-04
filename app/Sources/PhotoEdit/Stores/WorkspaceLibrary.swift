@@ -230,8 +230,9 @@ extension WorkspaceStore {
                 if available.isEmpty { result = ImportResponse(photos: [], errors: []) }
                 else { result = try await engine.request("import", body: ["paths": available.map(\.path)]) }
                 var records: [PhotoRecord] = []
+                let savedByPath = Dictionary(album.photos.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
                 for item in result.photos {
-                    guard let saved = album.photos.first(where: { $0.path == item.path }) else { continue }
+                    guard let saved = savedByPath[item.path] else { continue }
                     struct Restored: Decodable { var id: String; var params: AdjustmentParameters }
                     var restored: Restored?
                     if !(saved.operations.isEmpty && saved.parameters == AdjustmentParameters()) {
@@ -247,7 +248,8 @@ extension WorkspaceStore {
                     records.append(record)
                 }
                 let missingPaths = Set(missing.map(\.path))
-                for saved in missing {
+                let loadedPaths = Set(records.map(\.imported.path))
+                for saved in album.photos where !loadedPaths.contains(saved.path) {
                     let imported = ImportedPhoto(id: "missing:" + saved.path, path: saved.path,
                         name: URL(fileURLWithPath: saved.path).lastPathComponent, thumbnail: "", original: "",
                         width: 1, height: 1, similarTo: nil)
@@ -267,6 +269,8 @@ extension WorkspaceStore {
                 grid = records.count > 1
                 activate(records.first?.id); refreshGrid()
                 status = "已打开「\(album.title)」· \(records.count) 张" + (missingPaths.isEmpty ? "" : " · \(missingPaths.count) 张原图不在原位置")
+                let unreadable = records.count - loadedPaths.count - missingPaths.count
+                if unreadable > 0 { status += " · \(unreadable) 张原图无法读取" }
                 if !result.errors.isEmpty { error = result.errors.joined(separator: "\n") }
             } catch { self.error = error.localizedDescription }
         }

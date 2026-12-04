@@ -1464,6 +1464,81 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(starting.exists());self.assertFalse(interrupted.exists())
         self.assertEqual(sorted(f.name for f in cache.iterdir()),['2'*64+'.npz',writing.name])
 
+    def test_jpeg_preview_survives_restart_and_lru_pruning(self):
+        from service import Engine
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            source=root/'photo.JPG'
+            Image.new('RGB',(1300,900),'forestgreen').save(source)
+            cold=Engine(root)
+            original=cold.import_paths([str(source)])['photos'][0]
+            warm=Engine(root)
+            with patch('service.load_pixels',side_effect=AssertionError('original decoded on cache hit')):
+                result=warm.import_paths([str(source)])
+            reopened=result['photos'][0]
+            self.assertEqual(reopened['id'],original['id'])
+            self.assertEqual(Path(reopened['original']).read_bytes(),Path(original['original']).read_bytes())
+            self.assertEqual(Path(reopened['thumbnail']).read_bytes(),Path(original['thumbnail']).read_bytes())
+            warm.source_previews.prune(limit=0)
+            self.assertEqual(list(warm.source_previews.root.iterdir()),[])
+            self.assertTrue(Path(reopened['original']).is_file())
+            self.assertTrue(source.is_file())
+
+    def test_vision_scene_retries_transient_timeout_before_falling_back(self):
+        import json
+        from collections import OrderedDict
+        from subprocess import TimeoutExpired
+        from masks_v2 import vision_cull_signals
+        calls=[]
+        good=dict(labels={'podium':.8},faces=[])
+        def run(command, capture_output, timeout):
+            calls.append(timeout)
+            output=Path(command[-1])
+            if len(calls)==1:
+                output.write_text('incomplete')
+                raise TimeoutExpired(command,timeout)
+            self.assertFalse(output.exists())
+            output.write_text(json.dumps(good))
+            return SimpleNamespace(returncode=0)
+        with patch('masks_v2._ensure_vision_binary',return_value=Path('/fixture')), patch('masks_v2._cull_cache',OrderedDict()), patch('masks_v2.subprocess.run',side_effect=run):
+            image=Image.new('RGB',(128,96),'salmon')
+            self.assertEqual(vision_cull_signals(image),good)
+            self.assertEqual(vision_cull_signals(image),good)
+        self.assertEqual(calls,[8,20])
+
+    def test_changed_missing_and_corrupt_jpeg_never_reuse_stale_preview(self):
+        import os
+        from service import Engine, load_pixels
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            source=root/'photo.jpg'
+            Image.new('RGB',(140,90),'red').save(source)
+            first=Engine(root)
+            initial=first.import_one(source)
+            entry=first.source_previews.entry(source,initial.source_identity)
+            (entry/'preview.png').unlink()
+            (entry/'preview.png').write_bytes(b'invalid png')
+            repaired=Engine(root)
+            with patch('service.load_pixels',wraps=load_pixels) as decode:
+                self.assertEqual(repaired.import_one(source).id,initial.id)
+                decode.assert_called_once()
+            self.assertEqual((entry/'preview.png').read_bytes(),initial.image_path.read_bytes())
+
+            stat=source.stat()
+            replacement=root/'replacement.jpg'
+            Image.new('RGB',(140,90),'blue').save(replacement)
+            self.assertEqual(replacement.stat().st_size,stat.st_size)
+            os.utime(replacement,ns=(stat.st_atime_ns,stat.st_mtime_ns))
+            os.replace(replacement,source)
+            with self.assertRaisesRegex(ValueError,'源文件已改变'):
+                first.asset(initial.id)
+            current=Engine(root).import_one(source)
+            self.assertNotEqual(current.id,initial.id)
+            with Image.open(current.image_path) as image:
+                self.assertGreater(image.getpixel((2,2))[2],240)
+            source.rename(replacement)
+            self.assertEqual(Engine(root).import_paths([str(source)])['photos'],[])
+
     def test_corrupt_segmentation_cache_is_recomputed(self):
         import hashlib,json
         from collections import OrderedDict
