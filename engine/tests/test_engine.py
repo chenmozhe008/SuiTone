@@ -1452,6 +1452,34 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(probabilities.shape,(2,2,2));self.assertEqual(labels[0],'sky')
             with np.load(cache/(digest+'.npz')) as saved:self.assertEqual(saved['p'].shape,(2,2,2))
 
+    def test_pp_mobileseg_reuses_soft_masks_without_sharing_the_legacy_cache(self):
+        import hashlib, json
+        from collections import OrderedDict
+        import segmentation
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            model=root/'pp-mobileseg';model.mkdir()
+            self.assertEqual(segmentation.model_directory(root),model)
+            legacy=root/'segformer';legacy.mkdir()
+            self.assertEqual(segmentation.model_directory(root),legacy)
+            weights=model/'model.onnx';weights.write_bytes(b'model')
+            config=model/'config.json';config.write_text(json.dumps({'id2label':{'0':'sky','1':'land'}}))
+            image=Image.new('RGB',(8,8),(80,120,140))
+            signature=str((weights.stat().st_mtime_ns,config.stat().st_mtime_ns,'imagenet-512-bicubic-v1'))
+            cache=root/'cache';cache.mkdir()
+            digest=hashlib.sha256(image.tobytes()+signature.encode()).hexdigest()
+            np.savez_compressed(cache/(digest+'.npz'), p=np.zeros((2,128,128),np.float32))
+            logits=np.zeros((1,2,512,512),np.float32)
+            logits[0,0,2::4,2::4]=2
+            session=SimpleNamespace(get_inputs=lambda:[SimpleNamespace(name='input')],run=lambda *args:[logits])
+            with patch.object(segmentation,'MODEL_DIR',model),patch.object(segmentation,'cache_dir',cache),patch.object(segmentation,'_cache',OrderedDict()),patch.object(segmentation,'_session',session):
+                probabilities,labels=segmentation.probabilities(image)
+            self.assertEqual(probabilities.shape,(2,128,128))
+            self.assertEqual(labels,{0:'sky',1:'land'})
+            np.testing.assert_allclose(probabilities[0],.880797,atol=1e-6)
+            np.testing.assert_allclose(probabilities.sum(0),1,atol=1e-6)
+            self.assertEqual(len(list(cache.glob('*.npz'))),2)
+
     def test_vision_check_uses_test_image_and_judges_answer(self):
         from api_providers import vision_check
         import json

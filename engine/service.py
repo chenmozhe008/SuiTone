@@ -1179,8 +1179,8 @@ def serve(root, token, watch_stdin=True):
                 job=parse_qs(urlsplit(self.path).query).get('id',[''])[0]
                 return self.response(200,engine.ai_recommendations.status(job))
             if self.path!='/health': return self.response(404,{'error':'未知操作'})
-            cache=ASSETS
-            return self.response(200,dict(ok=True,missing=[str(cache/p) for p in ['segformer/model.onnx','segformer/config.json','lama/lama_fp32.onnx'] if not (cache/p).is_file()]))
+            required=(*segmentation.model_files(), ASSETS/'lama/lama_fp32.onnx')
+            return self.response(200,dict(ok=True,missing=[str(path) for path in required if not path.is_file()]))
         def do_POST(self):
             if not self.authorized(): return self.response(403,{'error':'当前会话未授权'})
             try:
