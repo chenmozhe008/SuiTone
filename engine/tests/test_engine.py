@@ -42,9 +42,28 @@ class EngineTests(unittest.TestCase):
         self.assertFalse(result['eyes_checked'])
         self.assertEqual([face['blink'] for face in result['faces']],[.2,None,None])
         for labels,expected in (({'podium':.44},'stage'),({'auditorium':.7,'people':.58},'audience'),
-                                ({'sign':.6},'scene'),({'outdoor':.9},'landscape')):
+                                ({'sign':.6},'establishing'),({'outdoor':.9},'landscape')):
             with patch('cull._faces',return_value=([],True)),patch('masks_v2.vision_cull_signals',return_value=dict(labels=labels,faces=[])):
                 self.assertEqual(analyze(image)['scene'],expected)
+
+    def test_event_establishing_shots_are_separate_from_people_and_unrecognized_scenes(self):
+        from cull import analyze
+        image=Image.new('RGB',(300,200),(95,98,103))
+        cases=[
+            ({'sign':.3,'document':.12,'people':.07}, [], 'establishing'),
+            ({'screenshot':.5,'adult':.37}, [], 'establishing'),
+            ({'structure':.94,'window':.79,'wood_processed':.88,'people':.59}, [], 'establishing'),
+            ({'auditorium':.8,'stage':.5}, [], 'establishing'),
+            ({'screenshot':.47,'people':.65,'crowd':.4,'auditorium':.5}, [], 'audience'),
+            ({'stage':.36,'people':.76}, [], 'stage'),
+            ({'sign':.56}, [[.3,.25,.6,.65]], 'portrait'),
+            ({'outdoor':.82,'mountain':.61}, [], 'landscape'),
+            ({'people':.78,'crowd':.72,'document':.18}, [], 'scene'),
+        ]
+        with patch('cull._faces',return_value=([],False)):
+            for labels,faces,expected in cases:
+                with self.subTest(labels=labels), patch('masks_v2.vision_cull_signals',return_value=dict(labels=labels,faces=faces)):
+                    self.assertEqual(analyze(image)['scene'],expected)
 
     def test_tone_representatives_use_each_scene_and_skip_bad_samples_when_possible(self):
         from cull import tone_representatives

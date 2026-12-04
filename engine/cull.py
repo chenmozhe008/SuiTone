@@ -156,6 +156,15 @@ def _classify_scene(rgb, faces, median_l, shadow_ratio, labels=None):
         score = lambda name: labels.get(name, 0.)
         largest = max(((f['box'][2]-f['box'][0])*(f['box'][3]-f['box'][1]) for f in faces), default=0.)
         seating=max(score('furniture'), score('desk'), score('table'), score('seat'))
+        outside=max(score('outdoor'),score('sky'),score('mountain'),score('beach'))
+        people=max(score('people'),score('adult'),score('child'),score('teen'))
+        if not faces and outside<.42 and score('crowd')<.18:
+            display=max(score('sign'),score('screenshot'),score('television'),score('stage'),score('auditorium'))
+            materials=score('document')>=.15 and score('structure')>=.5
+            venue=min(score('structure'),score('window'),score('wood_processed'))>=.72
+            if ((people<.27 and (display>=.22 or materials)) or (people<.42 and score('screenshot')>=.38)
+                    or (people<.62 and venue)):
+                return 'establishing'
         if score('podium')>=.26 or (score('podium')>=.12 and score('people')>=.4) or score('stage')>=.24:
             return 'stage'
         if ((score('auditorium') >= .34 and score('people') >= .2)
@@ -174,7 +183,7 @@ def _classify_scene(rgb, faces, median_l, shadow_ratio, labels=None):
             return 'portrait' if largest >= .012 else 'scene'
         if median_l < 58. or shadow_ratio > .35:
             return 'night'
-        if max(score('outdoor'),score('sky'),score('mountain'),score('beach')) >= .42:
+        if outside >= .42:
             return 'landscape'
         return 'scene'
     if faces:

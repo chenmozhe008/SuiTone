@@ -363,6 +363,9 @@ extension WorkspaceStore {
     }
 
     func resetAlbumConversation(saved: [SavedChatMessage] = []) {
+        portraitEditingPhotoID = nil
+        showLocalOverlay(nil)
+        suggestions = []; suggestionSource = "local"
         batchToneOverviewTask?.cancel(); batchToneOverviewTask = nil
         chatMessages = saved.map {
             ChatMessage(role: $0.role, text: $0.text, notes: $0.notes, wasUndone: $0.wasUndone)
