@@ -74,7 +74,7 @@ enum LocalToneCommand: String {
 extension WorkspaceStore {
     func localToneCommands(for message: String) -> [LocalToneCommand]? {
         guard let commands = LocalToneCommand.interpret(message) else { return nil }
-        return commands == [.matchSkinReference] || !assistantReady || !visionEnabled ? commands : nil
+        return importing || commands == [.matchSkinReference] || !assistantReady || !visionEnabled ? commands : nil
     }
 
     func sendLocalTone(_ commands: [LocalToneCommand], message: String, items: [PhotoRecord]) {

@@ -67,6 +67,42 @@ import Testing
         #expect(store.current?.parameters.exposure == 0.46 && store.undoChanges.count == 1)
     }
 
+    @Test func editingAndMarkingStayInTheNewAlbumWhenImportIsStopped() async throws {
+        let folder = try fixtureFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let inputs = (0..<40).map { folder.appendingPathComponent(String(format: "%02d.png", $0)) }
+        try photo(inputs[0], gray: 0.4, size: NSSize(width: 720, height: 480))
+        for next in inputs.dropFirst() { try FileManager.default.copyItem(at: inputs[0], to: next) }
+        let store = makeStore(folder)
+        store.importURLs(inputs)
+        let deadline = Date().addingTimeInterval(45)
+        while store.currentAlbumID == nil && store.importTask != nil && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let album = try #require(store.currentAlbumID)
+        let current = try #require(store.current)
+        try #require(store.importing && store.photos.count < inputs.count)
+        #expect(!store.toneControlsBlocked && store.controlsBlocked)
+        #expect(!store.canSendChat("把样张色调套到整个图集"))
+        #expect(store.canSendChat("阴影提一点"))
+        store.mark(picked: true, excluded: false)
+        store.change("曝光") { $0.exposure = 0.4 }
+        store.undo()
+        #expect(store.current?.parameters.exposure == 0)
+        store.redo()
+        store.chatDraft = "阴影提一点"
+        store.sendChat()
+        store.stopBatch()
+        await store.importTask?.value
+        await store.assistantTask?.value
+        #expect(store.currentAlbumID == album && store.currentID == current.id)
+        #expect(store.current?.starred == true && store.current?.parameters.exposure == 0.4)
+        #expect((store.current?.parameters.shadows ?? 0) > 0)
+        #expect(store.currentAlbum?.chat.contains { $0.text == "阴影提一点" } == true)
+        #expect(store.currentAlbum?.photos.count == store.photos.count && store.photos.count < inputs.count)
+        #expect(store.currentAlbum?.steps.count == 2)
+    }
+
     @Test func matchExposureThenExportWithPresetOptions() async throws {
         let folder = try fixtureFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

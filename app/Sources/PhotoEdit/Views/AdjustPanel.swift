@@ -98,9 +98,9 @@ struct AdjustPanel: View {
                             .id(ToneControlDestination.sharpen)
                     }.id(ToneControlDestination.texture)
                     regionSection
-                    ReferencePanel(store: store)
+                    ReferencePanel(store: store).disabled(store.importing)
                 }
-            }.padding(16).disabled(store.controlsBlocked)
+            }.padding(16).disabled(store.toneControlsBlocked)
         }
     }
 
@@ -178,14 +178,16 @@ struct AdjustPanel: View {
                     store.loadStyleTiles()
                     store.ensureStyleTiles(for: family)
                 }
-            if store.styleFamily == "mine" { myStyles } else {
+            if store.styleFamily == "mine" {
+                myStyles.disabled(store.importing)
+            } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8), count: 3), spacing: 8) {
                     ForEach(expandedStyles ? styles : Array(styles.prefix(6))) { style in
                         Button { store.applyStyle(style.id) } label: {
                             styleTile(title: style.title, tile: store.styleTiles[style.id], icon: "camera.filters",
                                       selected: store.current?.lookName == style.title,
                                       loading: store.styleTiles[style.id] == nil)
-                        }.buttonStyle(.plain).help(style.detail + "，应用到" + store.scopeLabel)
+                        }.buttonStyle(.plain).disabled(store.importing).help(style.detail + "，应用到" + store.scopeLabel)
                     }
                 }
                 // 放在缩略图正下方：看完前几款，眼睛自然落到这里。
@@ -201,7 +203,7 @@ struct AdjustPanel: View {
                             .frame(maxWidth: .infinity).padding(.vertical, 9)
                             .background(Color(red: 0.17, green: 0.27, blue: 0.34), in: RoundedRectangle(cornerRadius: 8))
                             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(red: 0.35, green: 0.61, blue: 0.73).opacity(0.55)))
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.plain).disabled(store.importing)
                 }
             }
             slider("强度", \.effectStrength, 0...1, reset: 1) { String(format: "%.0f", $0 * 100) }

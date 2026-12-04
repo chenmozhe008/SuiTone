@@ -39,10 +39,12 @@ struct WorkspaceKeyCatcher: NSViewRepresentable {
 
         /// 和 Lightroom 一样的单键。工具页里只留切工具的键，P、X 这些不在画选区时误触。
         private func lightroomKey(_ event: NSEvent, _ store: WorkspaceStore) -> Bool? {
-            switch event.keyCode {
-            case 15: store.inspectorTab = "crop"; return true                 // R
-            case 12: store.inspectorTab = "repair"; return true               // Q
-            default: break
+            if !store.importing {
+                switch event.keyCode {
+                case 15: store.inspectorTab = "crop"; return true             // R
+                case 12: store.inspectorTab = "repair"; return true           // Q
+                default: break
+                }
             }
             guard ["adjust", "chat"].contains(store.inspectorTab) else { return nil }
             let advance = event.modifierFlags.contains(.capsLock)
@@ -80,7 +82,8 @@ struct WorkspaceKeyCatcher: NSViewRepresentable {
                 }()
                 if !isEmptyArrow && (responder is NSTextView || responder is NSTextField) { return false }
             }
-            if NSApp.keyWindow?.attachedSheet == nil, !store.controlsBlocked, !store.photos.isEmpty, let handled = lightroomKey(event, store) { return handled }
+            if NSApp.keyWindow?.attachedSheet == nil, (!store.controlsBlocked || (store.importing && store.canReviewDuringImport)),
+               !store.photos.isEmpty, let handled = lightroomKey(event, store) { return handled }
             switch event.keyCode {
             case 123: if !store.stepVariant(-1) { store.stepPhoto(-1) }; return true   // ←
             case 124: if !store.stepVariant(1) { store.stepPhoto(1) }; return true     // →

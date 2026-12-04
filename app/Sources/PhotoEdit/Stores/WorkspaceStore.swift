@@ -72,6 +72,7 @@ final class WorkspaceStore {
     var grid = false
     var busy = false
     var importing = false
+    var canReviewDuringImport = false
     var batchWorking = false
     var rendering = false
     var progressDone = 0
@@ -83,7 +84,7 @@ final class WorkspaceStore {
     var toneControlFocus: ToneControlFocus?
 
     func openPortraitControls() {
-        guard let photo = current, !chatting, !controlsBlocked else { return }
+        guard let photo = current, !chatting, !toneControlsBlocked else { return }
         stopSharpDetail()
         finishEditing()
         if targets.count != 1 { selectPhoto(photo.id, modifiers: []) }
@@ -121,7 +122,7 @@ final class WorkspaceStore {
     }
 
     func openToneControl(_ destination: ToneControlDestination) {
-        guard let photo = current, !chatting, !controlsBlocked else { return }
+        guard let photo = current, !chatting, !toneControlsBlocked else { return }
         stopSharpDetail()
         finishEditing()
         if targets.count != 1 { selectPhoto(photo.id, modifiers: []) }
@@ -134,7 +135,7 @@ final class WorkspaceStore {
     }
 
     func openAssistantLocalControls(_ region: String) {
-        guard let photo = current, !chatting, !controlsBlocked else { return }
+        guard let photo = current, !chatting, !toneControlsBlocked else { return }
         stopSharpDetail()
         finishEditing()
         if targets.count != 1 { selectPhoto(photo.id, modifiers: []) }
@@ -443,6 +444,11 @@ final class WorkspaceStore {
     var canUndo: Bool { !undoChanges.isEmpty }
     var canRedo: Bool { !redoChanges.isEmpty }
     var controlsBlocked: Bool { busy || importing || batchWorking || repairDraft != nil }
+    var toneControlsBlocked: Bool {
+        busy || batchWorking || repairDraft != nil || (importing && (!canReviewDuringImport || current?.ready != true || targets.count != 1))
+    }
+    var undoBlocked: Bool { toneControlsBlocked || (importing && undoChanges.last?.libraryBefore != nil) }
+    var redoBlocked: Bool { toneControlsBlocked || (importing && redoChanges.last?.libraryAfter != nil) }
     var batchProgress: Bool { importing || batchWorking }
 
     func start() async {
@@ -959,6 +965,7 @@ final class WorkspaceStore {
     func undo() {
         finishEditing()
         finishAnnotationText()
+        guard !importing || !undoBlocked else { return }
         if let last = undoChanges.last, let photoID = last.selectionPhotoID, photoID != currentID {
             status = "请回到编辑这笔内容的照片后撤销"; return
         }
@@ -999,6 +1006,7 @@ final class WorkspaceStore {
 
     func redo() {
         finishAnnotationText()
+        guard !importing || !redoBlocked else { return }
         if let next = redoChanges.last, let photoID = next.selectionPhotoID, photoID != currentID {
             status = "请回到编辑这笔内容的照片后重做"; return
         }

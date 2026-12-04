@@ -3,7 +3,7 @@ import Foundation
 
 extension WorkspaceStore {
     func undoAssistantChange(_ changeID: UUID) {
-        guard !chatting, !controlsBlocked else { return }
+        guard !chatting, !undoBlocked else { return }
         finishEditing()
         guard undoChanges.last?.id == changeID else {
             status = "这次调整之后还有其他操作，请按顺序撤销"
@@ -78,7 +78,7 @@ extension WorkspaceStore {
 
     func sendChat() {
         let message = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !message.isEmpty, !chatting, !controlsBlocked else { return }
+        guard canSendChat(message) else { return }
         if handleBatchToneRequest(message) { return }
         let items = BatchToneRequest.explicitlySelected(message) ? selected.filter { !$0.isMissing } : targets
         guard !items.isEmpty else { return }
@@ -97,6 +97,15 @@ extension WorkspaceStore {
         sendAssistant(message, items: items)
     }
 
+    func canSendChat(_ message: String) -> Bool {
+        guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !chatting, !toneControlsBlocked, !targets.isEmpty else { return false }
+        let batch = BatchToneRequest.interpret(message) != nil
+        let local = localToneCommands(for: message) != nil || (targets.count == 1 && Self.requestsEventVariants(message))
+        if importing { return local && !batch }
+        return local || (assistantReady && visionEnabled) || (photos.count > 1 && batch)
+    }
+
     static func requestsEventVariants(_ text: String) -> Bool {
         let words = text.filter { !$0.isWhitespace && !"，。！？,!?.、".contains($0) }
         let pattern = "^(你|帮我|给我|请)?(给我)?(调|调整|做|出|给)?(适合发小红书的)?(三个|三种|三套|3个|3种|3套)(不同的?|可对比的)?(风格|版本|方案|调色方案)(我看看|看看)?$"
@@ -106,6 +115,7 @@ extension WorkspaceStore {
     private func sendEventVariants(_ message: String, photo: PhotoRecord) {
         finishEditing()
         let album = currentAlbumID
+        let mayUseProvider = !importing
         chatting = true; assistantApplying = true; assistantCancellationRequested = false
         assistantPhase = "正在检查活动场景"
         assistantTask = Task {
@@ -122,7 +132,7 @@ extension WorkspaceStore {
                 chatMessages.append(ChatMessage(role: "user", text: message))
                 await presentVariants(variants, reply: "按活动现场的光线做了三套。先对照人脸、窗户和屏幕，再从喜欢的一套继续微调。", items: [photo])
                 syncAlbum()
-            } else if assistantReady && visionEnabled {
+            } else if mayUseProvider && assistantReady && visionEnabled {
                 handedOff = true
                 assistantApplying = false
                 sendAssistant(message, items: [photo])
@@ -266,7 +276,7 @@ extension WorkspaceStore {
     }
 
     func applyVariant(_ variant: VariantPreview, checkBatch: Bool = false) {
-        guard !controlsBlocked, !chatting else { return }
+        guard !toneControlsBlocked, !chatting else { return }
         finishEditing()
         guard currentID == variant.photoID, let source = current else {
             status = "请先回到生成方案时的照片"; return
@@ -356,7 +366,7 @@ extension WorkspaceStore {
     /// 对话页有多套方案时，按 ←/→ 直接在方案间切换预览（单张照片或已点选过方案时优先切方案）。
     @discardableResult
     func stepVariant(_ delta: Int) -> Bool {
-        guard inspectorTab == "chat", !chatting, !controlsBlocked, let cid = currentID else { return false }
+        guard inspectorTab == "chat", !chatting, !toneControlsBlocked, let cid = currentID else { return false }
         guard let message = chatMessages.last(where: { $0.role == "assistant" && $0.variants.count > 1 && !$0.wasUndone && $0.variants.first?.photoID == cid }) else {
             return false
         }
@@ -383,7 +393,7 @@ extension WorkspaceStore {
 
     /// 一键微调追问胶囊直接发送。
     func sendQuickFollowup(_ prompt: String) {
-        guard !chatting, !controlsBlocked else { return }
+        guard canSendChat(prompt) else { return }
         chatDraft = prompt
         sendChat()
     }

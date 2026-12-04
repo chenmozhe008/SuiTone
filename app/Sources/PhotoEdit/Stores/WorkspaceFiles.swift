@@ -19,13 +19,15 @@ extension WorkspaceStore {
         guard reference || !chatting else { status = "当前图集正在调色，可先停止对话再导入"; return }
         // 空工作区里导入＝开一个新图集；已经有照片时再导入，照片并进当前图集。
         let startsNewAlbum = photos.isEmpty
+        let reviewWhileImporting = !reference && style == .none && !cropEditing && ["adjust", "chat"].contains(inspectorTab)
+        let source = urls.first.map { $0.hasDirectoryPath ? $0.path : $0.deletingLastPathComponent().path } ?? ""
         // 加参考图也走撤销栈：拉错了整张照片按 ⌘Z 就能退回去。
         let referenceOrigin = reference ? referenceState : nil
         finishEditing(); importing = true; progressDone = 0; progressTotal = 0
         status = reference ? "正在读取参考图…" : "正在查找照片…"
         importTask = Task {
             defer {
-                importing = false; importTask = nil
+                canReviewDuringImport = false; importing = false; importTask = nil
             }
             do {
                 struct Scanned: Decodable { var paths: [String]; var errors: [String] }
@@ -63,7 +65,15 @@ extension WorkspaceStore {
                         }
                     }
                     photos.append(contentsOf: imported)
-                    if startsNewAlbum, currentID == nil, let first = imported.first {
+                    if reviewWhileImporting, !imported.isEmpty {
+                        if !canReviewDuringImport, let first = imported.first {
+                            adoptImportedPhotos(intoNewAlbum: startsNewAlbum, title: albumTitle(for: urls, expectedCount: scan.paths.count), source: source)
+                            canReviewDuringImport = true
+                            selectedIDs = [first.id]; grid = false; activate(first.id)
+                        } else {
+                            syncAlbum()
+                        }
+                    } else if startsNewAlbum, currentID == nil, let first = imported.first {
                         currentID = first.id; selectedIDs = [first.id]
                     }
                     progressDone += paths.count
@@ -71,7 +81,7 @@ extension WorkspaceStore {
                 if !Task.isCancelled { status = reference ? "参考图已就绪" : "照片已导入 · \(included.count) 张" }
                 if !failures.isEmpty { error = failures.joined(separator: "\n") }
                 if let origin = referenceOrigin { recordReferenceChange("添加参考图", before: origin) }
-                if !reference {
+                if !reference, !canReviewDuringImport {
                     // 选中并切到刚导入的那张；一次导入多张时才进整批预览。
                     // 裁切框还有未应用的改动时 activate 会先问一句，这时光标没动，选中也别动。
                     if let newest = addedIDs.first {
@@ -82,13 +92,15 @@ extension WorkspaceStore {
                         }
                     }
                     if !addedIDs.isEmpty {
-                        adoptImportedPhotos(intoNewAlbum: startsNewAlbum, title: albumTitle(for: urls),
-                                            source: urls.first.map { $0.hasDirectoryPath ? $0.path : $0.deletingLastPathComponent().path } ?? "")
+                        adoptImportedPhotos(intoNewAlbum: startsNewAlbum, title: albumTitle(for: urls), source: source)
                     }
                     refreshGrid(); loadStyleTiles()
                     if analysis == nil { loadAnalysis() }
                     importing = false
                     if !Task.isCancelled { await runStyle(style, on: addedIDs) }
+                } else if canReviewDuringImport {
+                    importing = false
+                    refreshGrid(); loadStyleTiles()
                 }
             } catch { self.error = error.localizedDescription }
         }

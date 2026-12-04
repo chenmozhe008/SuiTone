@@ -162,12 +162,7 @@ struct AssistantPanel: View {
     }
 
     private var canSend: Bool {
-        let message = store.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !store.chatting && !store.controlsBlocked && !store.targets.isEmpty && !message.isEmpty
-            && ((store.assistantReady && store.visionEnabled)
-                || usesLocalTone
-                || (store.targets.count == 1 && WorkspaceStore.requestsEventVariants(message))
-                || (store.photos.count > 1 && BatchToneRequest.interpret(message) != nil))
+        store.canSendChat(store.chatDraft)
     }
 
     private var usesLocalTone: Bool {
@@ -197,13 +192,13 @@ struct AssistantPanel: View {
             if isLatestAssistant && message.changeID != nil && !message.wasUndone && store.current != nil {
                 if store.portraitChange(for: message) {
                     Button("去微调人像", systemImage: "slider.horizontal.3") { store.openPortraitControls() }
-                        .disabled(store.controlsBlocked || store.chatting)
+                        .disabled(store.toneControlsBlocked || store.chatting)
                         .accessibilityIdentifier("portrait-controls-handoff")
                 }
                 if let region = store.localChangeRegion(for: message) {
                     Button("去微调" + RegionNames.title(region), systemImage: "slider.horizontal.3") {
                         store.openAssistantLocalControls(region)
-                    }.disabled(store.controlsBlocked || store.chatting)
+                    }.disabled(store.toneControlsBlocked || store.chatting)
                 }
                 let controls = store.toneControls(for: message)
                 if !controls.isEmpty {
@@ -211,7 +206,7 @@ struct AssistantPanel: View {
                         ForEach(controls) { control in
                             Button("微调" + control.title, systemImage: control.icon) { store.openToneControl(control) }
                                 .buttonStyle(.bordered).controlSize(.small)
-                                .disabled(store.controlsBlocked || store.chatting)
+                                .disabled(store.toneControlsBlocked || store.chatting)
                                 .accessibilityIdentifier("tone-control-" + control.rawValue)
                         }
                     }
@@ -260,7 +255,7 @@ struct AssistantPanel: View {
             .overlay(RoundedRectangle(cornerRadius: 8)
                 .stroke(isSelected ? ToolAccent.blue.border : Color(white: 0.26), lineWidth: isSelected ? 1.5 : 1))
             .contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(store.chatting || store.controlsBlocked)
+        }.buttonStyle(.plain).disabled(store.chatting || store.toneControlsBlocked)
             .help("点击在大画布预览并应用此方案，可原地切换对比")
     }
 
@@ -268,7 +263,7 @@ struct AssistantPanel: View {
     private func bubbleFooter(_ message: ChatMessage, isLatestAssistant: Bool) -> some View {
         if (message.changeID != nil && !message.wasUndone) || !message.notes.isEmpty {
             if let changeID = message.changeID, !message.wasUndone {
-                let canUndoThis = !store.chatting && !store.controlsBlocked && store.undoChanges.last?.id == changeID
+                let canUndoThis = !store.chatting && !store.undoBlocked && store.undoChanges.last?.id == changeID
                 HStack(spacing: 8) {
                     Button { store.undoAssistantChange(changeID) } label: {
                         Label("撤销", systemImage: "arrow.uturn.backward")
@@ -327,7 +322,7 @@ struct AssistantPanel: View {
                     }
                 ), in: 0...1, onEditingChanged: { editing in
                     if !editing { store.finishEditing() }
-                }).controlSize(.small).disabled(store.chatting || store.controlsBlocked)
+                }).controlSize(.small).disabled(store.chatting || store.toneControlsBlocked)
                 Text("\(Int(round(displayedStrength * 100)))%")
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)
             }.padding(.top, 2)
@@ -338,7 +333,7 @@ struct AssistantPanel: View {
                             .padding(.horizontal, 9).padding(.vertical, 4)
                             .background(Color(white: 0.21), in: Capsule())
                             .contentShape(Capsule())
-                    }.buttonStyle(.plain).disabled(store.chatting || store.controlsBlocked)
+                    }.buttonStyle(.plain).disabled(!store.canSendChat(pill))
                 }
             }
         }
