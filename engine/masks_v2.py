@@ -164,8 +164,13 @@ def vision_cull_signals(image):
             root = Path(folder)
             source, output = root / 'input.jpg', root / 'scene.json'
             work.save(source, quality=92)
-            result = subprocess.run([str(binary), str(source), '--cull-signals', str(output)],
-                                    capture_output=True, timeout=8)
+            command = [str(binary), str(source), '--cull-signals', str(output)]
+            try:
+                result = subprocess.run(command, capture_output=True, timeout=8)
+            except subprocess.TimeoutExpired:
+                # 忙时短暂超时，先重试标签，再退回简化的场景分组。
+                output.unlink(missing_ok=True)
+                result = subprocess.run(command, capture_output=True, timeout=20)
             if result.returncode != 0 or not output.is_file():
                 return None
             signals = json.loads(output.read_text())
