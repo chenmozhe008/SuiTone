@@ -104,6 +104,7 @@ final class WorkspaceStore {
               let change = undoChanges.last(where: { $0.id == message.changeID }),
               let before = change.before[id], let after = change.after[id] else { return false }
         return before.parameters.faceLight != after.parameters.faceLight
+            || before.parameters.skinDeyellow != after.parameters.skinDeyellow
             || before.parameters.skinSpotFade != after.parameters.skinSpotFade
             || before.parameters.groupFaceBalance != after.parameters.groupFaceBalance
     }

@@ -58,6 +58,23 @@ import Testing
         #expect(!s.canEditPortrait && s.overlay.isEmpty)
     }
 
+    @Test func skinCorrectionOpensPortraitControlsAndCanBeUndone() {
+        let s = store(["person"])
+        s.photos[0].ready = true
+        s.analysisAttemptAssetID = "person"
+        s.analysis = AnalysisResponse(regions: ["face-light": RegionInfo(area: 0.2, confidence: 1, available: true)],
+                                      overlays: [:], cacheHit: false, analysisMs: 1, inferenceCount: 1)
+        let original = s.photos[0].snapshot
+        s.photos[0].parameters.skinDeyellow = 0.35
+        let change = s.recordChange("肤色去黄", before: ["person": original])
+        let message = ChatMessage(role: "assistant", text: "", changeID: change)
+        #expect(s.portraitChange(for: message))
+        s.openPortraitControls()
+        #expect(s.portraitEditingPhotoID == "person")
+        s.undo()
+        #expect(s.current?.parameters.skinDeyellow == 0)
+    }
+
     private func store(_ names: [String]) -> WorkspaceStore {
         let store = WorkspaceStore(engine: EngineClient(root: URL(fileURLWithPath: NSTemporaryDirectory())))
         store.libraryDirectory = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("batch-\(UUID().uuidString)")

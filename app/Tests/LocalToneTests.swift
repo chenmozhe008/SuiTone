@@ -41,6 +41,15 @@ import Testing
         #expect(LocalToneCommand.interpret("脸稍微亮一点再把天空压暗一点背景别动") == nil)
     }
 
+    @Test func acceptsSkinColorRequestsAndKeepsTheirScope() {
+        #expect(LocalToneCommand.interpret("肤色黄气收一点背景别动") == [.skinDeyellow])
+        #expect(LocalToneCommand.interpret("帮我把脸稍微提亮一点再把肤色去黄一点，保留皮肤纹理")
+                == [.faceLight, .skinDeyellow])
+        #expect(LocalToneCommand.interpret("肤色去黄，衣服也去黄") == nil)
+        #expect(LocalToneCommand.interpret("肤色去黄，只改我圈的地方") == nil)
+        #expect(LocalToneCommand.interpret("肤色去黄，天空压暗一点") == nil)
+    }
+
     @Test func resultControlsFindOnlyTheChangedAdvancedPanels() {
         let before = AdjustmentParameters()
         var after = before
