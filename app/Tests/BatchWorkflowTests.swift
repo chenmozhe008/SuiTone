@@ -237,6 +237,17 @@ import Testing
         #expect(CullDecider.decide(ids: ["a"], metrics: item, groups: [:], criteria: loose)["a"]?.pick == true)
     }
 
+    @Test func closedEyesSettingAlsoControlsTheBurstScore() {
+        let open = metrics(focus: 300, blink: [0.05])
+        let sharp = metrics(focus: 900, blink: [0.75])
+        var criteria = CullCriteria()
+        let photos = ["a": open, "b": sharp]
+        let burst = ["a": 0, "b": 0]
+        #expect(CullDecider.decide(ids: ["a", "b"], metrics: photos, groups: burst, criteria: criteria)["a"]?.pick == true)
+        criteria.closedEyes = false
+        #expect(CullDecider.decide(ids: ["a", "b"], metrics: photos, groups: burst, criteria: criteria)["b"]?.pick == true)
+    }
+
     @Test func exposureChecksAreOptionalAndMoreTolerantForRawPhotos() {
         let jpeg = metrics(highlight: 0.42)
         var raw = jpeg
