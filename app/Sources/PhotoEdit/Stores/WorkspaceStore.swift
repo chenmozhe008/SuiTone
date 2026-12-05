@@ -1002,6 +1002,7 @@ final class WorkspaceStore {
             return
         }
         for i in chatMessages.indices where chatMessages[i].changeID == last.id { chatMessages[i].wasUndone = true }
+        restoreBatchToneRetry(last, undoing: true)
         redoChanges.append(last); applyStates(last.before)
         if let variant = last.variant, let previous = latestAppliedVariant(in: variant.group) {
             markVariantSelected(previous.variant, changeID: previous.changeID)
@@ -1041,6 +1042,7 @@ final class WorkspaceStore {
             return
         }
         for i in chatMessages.indices where chatMessages[i].changeID == next.id { chatMessages[i].wasUndone = false }
+        restoreBatchToneRetry(next, undoing: false)
         applyStates(next.after)
         if let jumpID = next.jumpStepID {
             // 重做「回到历史某一步」的跳转：不新增历史条目，只在历史里高亮目标那一步。

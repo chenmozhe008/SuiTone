@@ -3,6 +3,7 @@ from hashlib import sha256
 import os
 from shutil import rmtree
 from tempfile import TemporaryDirectory
+from pathlib import Path
 
 from PIL import Image
 
@@ -12,6 +13,14 @@ VERSION = 'jpeg-preview-1200-v1'
 
 def source_identity(stat):
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def source_digest(path):
+    digest = sha256()
+    with path.open('rb') as source:
+        for block in iter(lambda: source.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 class PreviewCache:
@@ -48,13 +57,30 @@ class PreviewCache:
         except OSError:
             return False
 
-    def store(self, entry, preview, thumbnail):
+    def read_digest(self, entry):
+        try:
+            digest = (entry / 'source.sha256').read_text(encoding='ascii').strip()
+        except (OSError, UnicodeError):
+            return None
+        return digest if len(digest) == 64 and all(c in '0123456789abcdef' for c in digest) else None
+
+    def remember_digest(self, entry, preview, digest):
+        try:
+            with TemporaryDirectory(prefix='preview-digest-', dir=preview.parent) as staging:
+                pending = Path(staging) / 'source.sha256'
+                pending.write_text(digest, encoding='ascii')
+                os.replace(pending, entry / pending.name)
+        except OSError:
+            pass
+
+    def store(self, entry, preview, thumbnail, digest):
         try:
             self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
             # Publication is atomic. Interrupted writes stay in the disposable session folder.
             with TemporaryDirectory(prefix='preview-', dir=preview.parent) as staging:
                 os.link(preview, os.path.join(staging, 'preview.png'))
                 os.link(thumbnail, os.path.join(staging, 'thumb.jpg'))
+                (Path(staging) / 'source.sha256').write_text(digest, encoding='ascii')
                 os.rename(staging, entry)
         except OSError:
             pass

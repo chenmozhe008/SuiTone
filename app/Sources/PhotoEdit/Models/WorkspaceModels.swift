@@ -31,6 +31,7 @@ struct WorkspaceChange {
     var libraryAfter: LibraryWorkspaceState? = nil
     var referenceBefore:ReferenceState? = nil
     var referenceAfter:ReferenceState? = nil
+    var batchToneRetry: BatchToneRetryHistory? = nil
 }
 
 /// 参考图面板的完整状态：列表＋每张的学习范围＋当前匹配范围。
@@ -244,6 +245,17 @@ struct BatchToneCard {
         if exposureMatchedCount == appliedCount { return summary + "（已自动匹配曝光）" }
         return summary + "，其中 \(appliedCount - exposureMatchedCount) 张未匹配曝光"
     }
+
+    var resultNotes: [String] {
+        [resultSummary] + issues.map { "\($0.name)：\($0.reason)" }
+    }
+}
+
+struct BatchToneRetryHistory {
+    let messageID: UUID
+    let previousChangeID: UUID?
+    let before: BatchToneCard
+    var after: BatchToneCard
 }
 
 /// 生成新图的确认卡状态：proposed 待确认 / running 生成中 / done 已采用 / failed 失败 / cancelled 已取消 / dismissed 不用了
