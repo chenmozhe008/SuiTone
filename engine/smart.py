@@ -220,7 +220,7 @@ def _human_param_note(key, new_val, old_val, p):
     if key == 'texture': return f'胶片质感 {int(round(new_val * 100))}%'
     if key == 'fade': return f'暗部褪黑 {int(round(new_val * 100))}%'
     if key == 'face_light': return f'人脸补光 {pct(new_val)}'
-    if key == 'skin_deyellow': return f'肤色去黄提亮 {int(round(new_val * 100))}%'
+    if key == 'skin_deyellow': return f'肤色去黄 {int(round(new_val * 100))}%'
     if key == 'skin_rosy': return f'肤色{"增添红润" if new_val >= 0 else "去泛红"} {int(round(abs(new_val) * 100))}%'
     if key == 'skin_spot_fade': return f'淡化小红点 {new_val:.0%}'
     if key == 'group_face_balance': return f'合影暗脸均衡 {new_val:.0%}'

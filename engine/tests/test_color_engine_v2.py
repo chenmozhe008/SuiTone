@@ -182,6 +182,9 @@ class ColorEngineV2Tests(unittest.TestCase):
         # 背景（右侧）像素几乎不动
         bg_de = np.linalg.norm(out[:, 45:75] - base[:, 45:75], axis=-1).mean()
         self.assertLess(bg_de, 0.2)
+        deyellow = rgb2lab(grade_array(img, analysis=an, **dict(neutral(), skin_deyellow=.35)))
+        np.testing.assert_array_equal(deyellow[:, 40:], base[:, 40:])
+        self.assertLess(deyellow[:, :40, 2].mean(), base[:, :40, 2].mean() - 1)
 
     def test_face_light_keeps_other_skin_and_survives_followup(self):
         img = Image.new('RGB', (80, 80), (155, 130, 82))

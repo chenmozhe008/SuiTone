@@ -123,6 +123,8 @@ struct AdjustPanel: View {
                 Text("没有识别到可单独补光的脸。可以用选区工具手动框选。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            portraitSlider("肤色去黄", \.skinDeyellow, in: 0...1).disabled(noFace)
+            portraitOverlay("显示肤色区域", region: "skin").disabled(noFace)
             Divider()
             portraitSlider("淡化小红点", \.skinSpotFade, in: 0...1).disabled(!spots)
                 .accessibilityIdentifier("portrait-spot-fade")

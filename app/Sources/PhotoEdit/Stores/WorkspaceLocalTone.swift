@@ -2,6 +2,7 @@ import Foundation
 
 enum LocalToneCommand: String, CaseIterable {
     case faceLight = "face_light"
+    case skinDeyellow = "skin_deyellow"
     case fadeSkinSpots = "fade_skin_spots"
     case balanceGroupFaces = "balance_group_faces"
     case matchSkinReference
@@ -40,10 +41,16 @@ enum LocalToneCommand: String, CaseIterable {
         }
         guard let first = commands.first else { return nil }
         if commands.count == 1 { return limits.isSubset(of: first.allowedLimits) ? commands : nil }
-        // 两项都只在各自的蒙版生效。排除“只动天空”“背景不动”等与组合冲突的要求。
-        guard !onlyOne, commands.count == 2, Set(commands) == [.faceLight, .darkenSky],
-              limits.isSubset(of: Self.darkenSky.allowedLimits.subtracting(["只动天空"])) else { return nil }
-        return commands
+        guard !onlyOne, commands.count == 2 else { return nil }
+        switch Set(commands) {
+        case [.faceLight, .darkenSky]:
+            // 天空属于背景，组合请求里的“背景不动”需要另行确认。
+            return limits.isSubset(of: Self.darkenSky.allowedLimits.subtracting(["只动天空"])) ? commands : nil
+        case [.faceLight, .skinDeyellow]:
+            return limits.isSubset(of: Self.skinDeyellow.allowedLimits) ? commands : nil
+        default:
+            return nil
+        }
     }
 
     private static func action(for phrase: String) -> Self? {
@@ -53,6 +60,9 @@ enum LocalToneCommand: String, CaseIterable {
              "脸提亮点", "人脸提亮点", "脸稍微提亮点", "人脸稍微提亮点",
              "人脸补光", "脸补一点光":
             .faceLight
+        case "肤色去黄", "肤色去黄一点", "肤色再去一点黄", "肤色的黄气收一点", "肤色黄气收一点",
+             "皮肤去黄", "皮肤的黄气收一点", "肤色别那么黄", "肤色稍微去黄一点":
+            .skinDeyellow
         case "痘印淡一点", "淡化痘印", "小红点淡一点", "淡化脸上的小红点":
             .fadeSkinSpots
         case "合影里暗的脸提亮一点", "合影里暗的脸亮一点", "合影里偏暗的人脸提亮一点", "合影里暗脸提一点", "合影暗脸均衡":
@@ -71,6 +81,7 @@ enum LocalToneCommand: String, CaseIterable {
     private var allowedLimits: Set<String> {
         switch self {
         case .faceLight: ["背景不动", "背景别动", "背景不要动", "背景保持不变", "别动背景", "保留背景亮度"]
+        case .skinDeyellow: Self.faceLight.allowedLimits.union(["保留皮肤纹理", "保留毛孔", "其他不动"])
         case .fadeSkinSpots: ["保留皮肤纹理", "保留毛孔", "背景不动", "其他不动"]
         case .balanceGroupFaces: ["背景不动", "亮的脸不动", "亮脸别动", "其他不动"]
         case .matchSkinReference: ["背景不动", "背景别动", "别动背景", "其他不动", "保留纹理", "保留毛孔", "明暗不变"]

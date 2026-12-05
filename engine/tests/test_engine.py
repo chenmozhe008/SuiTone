@@ -197,13 +197,21 @@ class EngineTests(unittest.TestCase):
         expected=dict(p,face_light=.45)
         result=Engine.local_tone(engine,'photo','face_light',raw)
         self.assertEqual(result['params'],expected)
+        skin=Engine.local_tone(engine,'photo','skin_deyellow',raw)
+        self.assertEqual(skin['params'],dict(p,skin_deyellow=.35))
+        self.assertIn('肤色去黄',skin['notes'][0])
+        disabled=dict(raw,enabled={'portrait':False})
+        blocked=Engine.local_tone(engine,'photo','skin_deyellow',disabled)
+        self.assertEqual(blocked['params'],parameters(disabled))
+        self.assertIn('人像调整已关闭',blocked['notes'][0])
         dark=Engine.local_tone(engine,'photo','darken_sky',raw)['params']
         self.assertEqual(dark,dict(p,local={'sky':{'exposure':-.35,'feather':.7}}))
         self.assertEqual(Engine.local_tone(engine,'photo','fade_skin_spots',raw)['params'],dict(p,skin_spot_fade=.35))
         self.assertEqual(Engine.local_tone(engine,'photo','balance_group_faces',raw)['params'],dict(p,group_face_balance=.35))
         self.assertEqual(raw['local']['sky']['exposure'],-.2)
         cropped=dict(raw,crop=[.5,.6,.5,.4])
-        for command,name in [('face_light','人脸'),('darken_sky','天空'),('fade_skin_spots','小红点'),('balance_group_faces','暗脸')]:
+        for command,name in [('face_light','人脸'),('skin_deyellow','去黄'),('darken_sky','天空'),
+                             ('fade_skin_spots','小红点'),('balance_group_faces','暗脸')]:
             result=Engine.local_tone(engine,'photo',command,cropped)
             self.assertEqual(result['params'],parameters(cropped))
             self.assertIn(name,result['notes'][0])

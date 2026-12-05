@@ -527,18 +527,20 @@ class Engine:
         from geometry import project_mask
         p=parameters(raw)
         self.asset(key)
-        if command in ('face_light','fade_skin_spots','balance_group_faces','darken_sky'):
+        if command in ('face_light','skin_deyellow','fade_skin_spots','balance_group_faces','darken_sky'):
             context,_=self.quality_analysis(key,quality_settings(quality))
-            if command=='face_light':
+            if command in ('face_light','skin_deyellow'):
                 mask=project_mask(context.face_light_mask,p)
                 if not np.any(mask>.05):
-                    return dict(params=p,notes=['当前构图里没有识别到可补光的人脸'])
+                    action = '补光' if command == 'face_light' else '去黄'
+                    return dict(params=p,notes=[f'当前构图里没有识别到可{action}的人脸'])
                 if not p['enabled'].get('portrait',True):
                     return dict(params=p,notes=['人像调整已关闭，可先在调整页开启'])
-                old=p['face_light']
-                new=min(1,round(old+.15,4))
-                p['face_light']=new
-                return dict(params=p,notes=[f'人脸补光 {old:.0%} → {new:.0%}' if new!=old else '人脸补光已达到上限'])
+                label, step = ('人脸补光', .15) if command == 'face_light' else ('肤色去黄', .35)
+                old = p[command]
+                new = min(1, round(old + step, 4))
+                p[command] = new
+                return dict(params=p,notes=[f'{label} {old:.0%} → {new:.0%}' if new!=old else f'{label}已达到上限'])
             if command=='fade_skin_spots':
                 from portrait import has_visible_spots
                 if not has_visible_spots(context,p):
@@ -797,7 +799,7 @@ class Engine:
         from grade import local_mask
         p=parameters(raw)
         context,_=self.analysis(key)
-        if name in ('water','sky','land','person'):
+        if name in ('water','sky','land','person','skin'):
             overlay=context.overlay(name)
         elif name in ('face-light','face-spots','face-balance'):
             if name == 'face-light':
