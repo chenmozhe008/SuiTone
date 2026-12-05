@@ -65,6 +65,22 @@ class EngineTests(unittest.TestCase):
                 with self.subTest(labels=labels), patch('masks_v2.vision_cull_signals',return_value=dict(labels=labels,faces=faces)):
                     self.assertEqual(analyze(image)['scene'],expected)
 
+    def test_distinguishes_seated_crowd_from_speaker_and_uses_stage_detail_only_when_needed(self):
+        from cull import analyze
+        image=Image.new('RGB',(300,220),(100,110,120))
+        audience=dict(labels=dict(people=.91,crowd=.78,podium=.16,chair=.14),
+                      faces=[[.2,.1,.35,.3],[.41,.12,.48,.22],[.62,.15,.69,.25]])
+        speaker=dict(labels=dict(people=.91,screenshot=.148,interior_room=.55),faces=[[.4,.21,.55,.42]])
+        stage_detail=dict(labels=dict(people=.91,microphone=.21,podium=.041),faces=[])
+        headshot=dict(labels=dict(people=.92),faces=speaker['faces'])
+        hall=dict(labels=dict(people=.78,auditorium=.32,crowd=.72,podium=.115),faces=[])
+        hall_detail=dict(labels=dict(podium=.34,auditorium=.40),faces=[])
+        with patch('masks_v2.vision_cull_signals',side_effect=[audience, speaker, stage_detail, headshot, hall, hall_detail]) as vision:
+            for expected in ('audience','stage','portrait','stage'):
+                self.assertEqual(analyze(image,check_eyes=False)['scene'],expected)
+        self.assertEqual([call.args[0].size for call in vision.call_args_list],
+                         [(300,220),(300,220),(200,132),(300,220),(300,220),(250,132)])
+
     def test_tone_representatives_use_each_scene_and_skip_bad_samples_when_possible(self):
         from cull import tone_representatives
         def metrics(scene,median,focus,shadow=0,highlight=0):

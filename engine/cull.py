@@ -118,9 +118,12 @@ def capture_time(path):
 def analyze(image, source=None, crops=None, metric_edge=EDGE, check_eyes=True):
     """量一张照片。crops 是目录时把人脸小图存进去，确认时能直接看清谁闭眼。"""
     from masks_v2 import vision_cull_signals
-    image = ImageOps.exif_transpose(image).convert('RGB')
-    signals = vision_cull_signals(image)
-    image.thumbnail((metric_edge, metric_edge))
+    original = ImageOps.exif_transpose(image).convert('RGB')
+    signals = vision_cull_signals(original)
+    image = original
+    if max(original.size) > metric_edge:
+        image = original.copy()
+        image.thumbnail((metric_edge, metric_edge))
     rgb = np.asarray(image)
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     faces, eyes_checked = _faces(rgb) if check_eyes else ([],False)
@@ -141,6 +144,9 @@ def analyze(image, source=None, crops=None, metric_edge=EDGE, check_eyes=True):
     median_l = float(np.median(gray))
     shadow_ratio = float((gray <= 5).mean())
     scene = _classify_scene(rgb, faces, median_l, shadow_ratio, None if signals is None else signals['labels'])
+    if signals is not None and scene in ('portrait', 'group', 'scene'):
+        if _stage_detail(original, faces, signals['labels'], vision_cull_signals):
+            scene = 'stage'
     crop_hint = _crop_hint(faces)
     from image_io import RAW_EXTENSIONS
     return dict(focus=_focus(gray), faces=faces, eyes_checked=eyes_checked,
@@ -165,7 +171,12 @@ def _classify_scene(rgb, faces, median_l, shadow_ratio, labels=None):
             if ((people<.27 and (display>=.22 or materials)) or (people<.42 and score('screenshot')>=.38)
                     or (people<.62 and venue)):
                 return 'establishing'
-        if score('podium')>=.26 or (score('podium')>=.12 and score('people')>=.4) or score('stage')>=.24:
+        if score('podium')>=.26 or score('stage')>=.24:
+            return 'stage'
+        chairs=max(seating,score('chair'),score('armchair'))
+        if len(faces)>=3 and score('crowd')>=.62 and chairs>=.08:
+            return 'audience'
+        if score('podium')>=.12 and score('people')>=.4:
             return 'stage'
         if ((score('auditorium') >= .34 and score('people') >= .2)
                 or (score('crowd') >= .39 and seating >= .18)):
@@ -200,6 +211,23 @@ def _classify_scene(rgb, faces, median_l, shadow_ratio, labels=None):
     if blue_sky > 0.18 or (w > h * 1.15 and median_l > 95.0):
         return 'landscape'
     return 'scene'
+
+
+def _stage_detail(image, faces, labels, vision):
+    """整图线索不足时，只复看可能是发言的局部，不改变筛片的人脸框。"""
+    width, height = image.size
+    score = lambda name: labels.get(name, 0.)
+    if not faces and score('auditorium')>=.2 and score('crowd')>=.48 and score('podium')>=.08:
+        detail = vision(image.crop((width//12,height*2//5,width-width//12,height)))
+        scores = (detail or {}).get('labels', {})
+        return scores.get('podium',0.)>=.28 and scores.get('auditorium',0.)>=.29
+    if not 1<=len(faces)<=2 or score('people')<.65 or score('crowd')>=.36:
+        return False
+    if score('microphone')<.12 and max(score('screenshot'),score('podium'))<.1:
+        return False
+    detail = vision(image.crop((width//6,height//5,width-width//6,height*4//5)))
+    scores = (detail or {}).get('labels', {})
+    return scores.get('microphone',0.)>=.19 and scores.get('podium',0.)>=.04
 
 
 def _crop_hint(faces):
