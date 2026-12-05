@@ -101,7 +101,8 @@ import Testing
         store.previewTask?.cancel()
     }
 
-    @Test func selectionAndFailureRetryKeepEachPhotosLocalEdits() async throws {
+    @Test(arguments: [false, true])
+    func selectionAndFailureRetryKeepEachPhotosLocalEdits(withInterveningEdit: Bool) async throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let fixture = root.appendingPathComponent("tmp/batch-tone-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: fixture) }
@@ -154,6 +155,7 @@ import Testing
             record.ready = true
             return record
         }
+        store.adoptImportedPhotos(intoNewAlbum: true, title: "批量重试", source: fixture.path)
         store.currentID = store.photos[0].id
         store.selectedIDs = Set(store.photos.enumerated().filter { $0.offset != 5 }.map { $0.element.id })
         store.photos[0].parameters.temperature = 0.45
@@ -189,6 +191,14 @@ import Testing
         #expect(store.photos[2].parameters.temperature == 0.45 && store.photos[2].parameters.exposure == 0)
         #expect(store.photos[3...7].map(\.snapshot) == Array(base[3...7]))
         let firstSuccess = store.photos[1].snapshot
+        let initialChangeID = store.chatMessages.last?.changeID
+        let initialStepID = store.albumSteps.last?.id
+        if withInterveningEdit {
+            let separate = store.photos[5]
+            store.photos[5].parameters.exposure = 0.32
+            store.recordChange("另调一张", before: [separate.id: separate.snapshot])
+        }
+        let beforeRetry = store.photos.map(\.snapshot)
 
         store.executeBatchToneSync(messageID: proposal.id, retry: true)
         await store.assistantTask?.value
@@ -196,16 +206,33 @@ import Testing
         #expect(final.appliedCount == 3 && final.exposureMatchedCount == 3 && final.issues.isEmpty)
         #expect(store.photos[1].snapshot == firstSuccess && store.photos[2].parameters.exposure == -0.25)
         #expect(store.photos[3].parameters.temperature == 0.45 && store.photos[3].previewPath != nil)
-        #expect(store.photos[4...7].map(\.snapshot) == Array(base[4...7]))
+        #expect(store.photos[4...7].map(\.snapshot) == Array(beforeRetry[4...7]))
+        let afterRetry = store.photos.map(\.snapshot)
         struct Calls: Decodable { let scope: [String]; let matches: [[String]] }
         let calls = try JSONDecoder().decode(Calls.self, from: Data(contentsOf: seen))
         #expect(calls.scope == ["good", "exposure", "preview", "manual"])
         #expect(calls.matches.first == ["good", "exposure", "preview"])
         #expect(Set(calls.matches.last ?? []) == ["exposure", "preview"])
-        store.undo(); store.previewTask?.cancel()
-        #expect(store.photos[1].snapshot == firstSuccess && store.photos[2].parameters.exposure == 0)
-        #expect(store.photos[3].snapshot == base[3])
+        if withInterveningEdit {
+            #expect(store.albumSteps.count == 3)
+            store.undo(); store.previewTask?.cancel()
+            #expect(store.photos.map(\.snapshot) == beforeRetry)
+            #expect(store.chatMessages.last?.batchTone?.appliedCount == 2)
+            #expect(store.chatMessages.last?.batchTone?.issues.count == 2)
+            #expect(store.chatMessages.last?.changeID == initialChangeID && store.chatMessages.last?.wasUndone == false)
+            store.undo(); store.previewTask?.cancel()
+            #expect(store.photos[5].snapshot == base[5])
+        } else {
+            #expect(store.undoChanges.count == 1 && store.albumSteps.count == 1)
+            #expect(store.chatMessages.last?.changeID == initialChangeID && store.albumSteps.last?.id == initialStepID)
+            #expect(store.albumSteps.last?.states.count == 3)
+        }
         store.undo(); store.previewTask?.cancel()
         #expect(store.photos.map(\.snapshot) == base)
+        #expect(store.chatMessages.last?.wasUndone == true)
+        let redoCount = withInterveningEdit ? 3 : 1
+        for _ in 0..<redoCount { store.redo(); store.previewTask?.cancel() }
+        #expect(store.photos.map(\.snapshot) == afterRetry)
+        #expect(store.chatMessages.last?.wasUndone == false && store.chatMessages.last?.batchTone?.appliedCount == 3)
     }
 }

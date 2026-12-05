@@ -174,6 +174,8 @@ extension WorkspaceStore {
             return photo
         }
         let previousState = card.state
+        let previousCard = card
+        let previousChangeID = chatMessages[index].changeID
         chatMessages[index].batchTone?.state = "applying"
         chatting = true; assistantApplying = true; assistantCancellationRequested = false
         assistantPhase = "正在匹配 \(targets.count) 张照片的曝光"
@@ -210,8 +212,10 @@ extension WorkspaceStore {
                             updated.ready = true
                             if updated.parameters.autoDehaze == true { updated.parameters.dehazeAmt = result.dehazeAmt }
                         } catch {
+                            let reason = FileManager.default.fileExists(atPath: photo.imported.path)
+                                ? error.localizedDescription : "找不到原片。请放回原位置后重试"
                             issues.append(BatchToneIssue(id: photo.id, name: photo.imported.name,
-                                reason: error.localizedDescription, retrySnapshot: photo.snapshot))
+                                reason: reason, retrySnapshot: photo.snapshot))
                             continue
                         }
                     }
@@ -238,17 +242,64 @@ extension WorkspaceStore {
                 }
             }
             let label = retry ? "重试批量色调" : "统一色调"
-            let changeID = recordChange("\(label)（\(before.count) 张）", before: before)
             card.state = "done"
             card.issues = issues
             card.appliedCount = card.appliedIDs.count
             card.exposureMatchedCount = card.matchedIDs.intersection(card.appliedIDs).count
+            var changeID = recordChange("\(label)（\(before.count) 张）", before: before)
+            if retry, let recordedID = changeID {
+                if let previousChangeID, mergeBatchToneRetry(previousChangeID: previousChangeID, retryID: recordedID) {
+                    changeID = previousChangeID
+                    if let last = undoChanges.indices.last { undoChanges[last].batchToneRetry?.after = card }
+                } else if let last = undoChanges.indices.last {
+                    undoChanges[last].batchToneRetry = BatchToneRetryHistory(messageID: messageID,
+                        previousChangeID: previousChangeID, before: previousCard, after: card)
+                }
+            }
             chatMessages[i].batchTone = card
             if let changeID { chatMessages[i].changeID = changeID }
-            chatMessages[i].notes = [card.resultSummary] + issues.map { "\($0.name)：\($0.reason)" }
+            chatMessages[i].notes = card.resultNotes
             status = card.resultSummary
             syncAlbum()
         }
+    }
+
+    private func mergeBatchToneRetry(previousChangeID: UUID, retryID: UUID) -> Bool {
+        guard undoChanges.count >= 2, let retry = undoChanges.last, retry.id == retryID else { return false }
+        let index = undoChanges.count - 2
+        var previous = undoChanges[index]
+        guard previous.id == previousChangeID else { return false }
+        if let oldStep = previous.stepID, let newStep = retry.stepID {
+            guard albumSteps.count >= 2, albumSteps.last?.id == newStep,
+                  albumSteps[albumSteps.count - 2].id == oldStep else { return false }
+        } else if previous.stepID != nil || retry.stepID != nil {
+            return false
+        }
+
+        // 相邻的重试沿用第一次写入前的参数。若中间有手调，则保留原来的撤销顺序。
+        previous.before.merge(retry.before) { original, _ in original }
+        previous.after.merge(retry.after) { _, latest in latest }
+        let operation = previous.batchToneRetry == nil ? "统一色调" : "重试批量色调"
+        previous.label = "\(operation)（\(previous.after.count) 张）"
+        if retry.stepID != nil, let last = albumSteps.last {
+            albumSteps.removeLast()
+            albumSteps[albumSteps.count - 1].states.merge(last.states) { _, latest in latest }
+            albumSteps[albumSteps.count - 1].label = previous.label
+            activeStepID = previous.stepID
+        }
+        undoChanges.removeLast()
+        undoChanges[index] = previous
+        return true
+    }
+
+    func restoreBatchToneRetry(_ change: WorkspaceChange, undoing: Bool) {
+        guard let history = change.batchToneRetry,
+              let index = chatMessages.firstIndex(where: { $0.id == history.messageID }) else { return }
+        let card = undoing ? history.before : history.after
+        chatMessages[index].batchTone = card
+        chatMessages[index].changeID = undoing ? history.previousChangeID : change.id
+        chatMessages[index].notes = card.resultNotes
+        chatMessages[index].wasUndone = false
     }
 
     private func batchToneSource(_ card: BatchToneCard) -> PhotoRecord? {

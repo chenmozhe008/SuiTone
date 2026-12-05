@@ -20,7 +20,7 @@ from PIL import Image
 from analysis import Analysis
 from grade import grade, grade_array, quantize, rgb2lab
 from image_io import EXTENSIONS, load_image, load_pixels, save_new
-from preview_cache import PreviewCache, source_identity
+from preview_cache import PreviewCache, source_digest, source_identity
 import segmentation
 from paths import ASSETS
 
@@ -216,6 +216,7 @@ class Asset:
     operations: list = field(default_factory=list)
     pixels_path: Path | None = None
     source_identity: tuple | None = None
+    source_digest: str | None = None
 
 
 def _alive(pid):
@@ -440,6 +441,7 @@ class Engine:
             with path.open('rb'):
                 cached = self.source_previews.restore(entry, preview, thumb)
         pixels_path=None
+        digest = self.source_previews.read_digest(entry) if cached else None
         try:
             if not cached:
                 im,pixels = load_pixels(path,long=1200)
@@ -449,16 +451,20 @@ class Engine:
                 if pixels is not None:
                     pixels_path=self.folder/(key+'-pixels.npy')
                     with pixels_path.open('xb') as handle: np.save(handle,pixels)
-            if identity is not None and source_identity(path.stat()) != identity:
-                raise ValueError('导入期间原图已改变，请重新导入')
+            if identity is not None:
+                if not cached:
+                    digest = source_digest(path)
+                if source_identity(path.stat()) != identity:
+                    raise ValueError('导入期间原图已改变，请重新导入')
         except Exception:
             for output in (preview, thumb, pixels_path):
                 if output is not None:
                     output.unlink(missing_ok=True)
             raise
         if entry is not None and not cached:
-            self.source_previews.store(entry, preview, thumb)
-        asset = Asset(key,path,preview,preview,thumb,fingerprint,pixels_path=pixels_path,source_identity=identity)
+            self.source_previews.store(entry, preview, thumb, digest)
+        asset = Asset(key,path,preview,preview,thumb,fingerprint,pixels_path=pixels_path,
+                      source_identity=identity,source_digest=digest)
         self.assets[key] = asset
         return asset
 
@@ -466,7 +472,16 @@ class Engine:
         if key not in self.assets: raise ValueError('照片不在当前会话，请重新导入')
         asset = self.assets[key]
         st = asset.path.stat()
-        if (st.st_size,st.st_mtime_ns)!=asset.fingerprint or (asset.source_identity is not None and source_identity(st)!=asset.source_identity):
+        if asset.source_identity is not None:
+            identity = source_identity(st)
+            if identity != asset.source_identity:
+                # 同一份 JPEG 放回原位后，ctime 或 inode 可能改变。仅在字节一致时沿用已有分析。
+                if (st.st_size != asset.fingerprint[0] or asset.source_digest is None
+                        or source_digest(asset.path) != asset.source_digest
+                        or source_identity(asset.path.stat()) != identity):
+                    raise ValueError('源文件已改变，请重新导入，避免使用过期分析')
+                asset.source_identity = identity
+        elif (st.st_size, st.st_mtime_ns) != asset.fingerprint:
             raise ValueError('源文件已改变，请重新导入，避免使用过期分析')
         return asset
 
@@ -975,6 +990,7 @@ class Engine:
     def batch_tone_check(self,source_id,target_ids):
         """统一色调应用到整组前的本地场景体检：区分同场景合适项与跨场景差异项。"""
         from smart import scene_fit
+        self.pin_batch_source(self.asset(source_id))
         source=self.scene_metrics(source_id)
         from cull import align_scene_context
         failed=[];measurements={source_id:source}
@@ -982,6 +998,7 @@ class Engine:
         for done,tid in enumerate(target_ids):
             try:
                 asset=self.asset(tid)
+                self.pin_batch_source(asset)
                 self.progress=dict(done=done,total=len(target_ids),name=asset.path.name)
                 measurements[tid]=self.scene_metrics(tid)
             except Exception as exc:
@@ -996,6 +1013,18 @@ class Engine:
             results.append(dict(id=key,fit=not reason,reason=reason))
         results+=failed
         return dict(results=results)
+
+    def pin_batch_source(self, asset):
+        """旧预览缓存可能还没有内容校验。先记录这批原片，再允许修改参数。"""
+        identity = asset.source_identity
+        if identity is None or asset.source_digest is not None:
+            return
+        digest = source_digest(asset.path)
+        if source_identity(asset.path.stat()) != identity:
+            raise ValueError('检查期间原图已改变，请重新导入')
+        asset.source_digest = digest
+        entry = self.source_previews.entry(asset.path, identity)
+        self.source_previews.remember_digest(entry, asset.image_path, digest)
 
     def batch_tone_overview(self,ids):
         import cull

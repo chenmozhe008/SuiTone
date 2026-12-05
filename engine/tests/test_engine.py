@@ -310,7 +310,7 @@ class EngineTests(unittest.TestCase):
         def asset(key):
             if key == 'missing': raise FileNotFoundError('原图已移开')
             return SimpleNamespace(path=Path(key))
-        engine=SimpleNamespace(asset=asset,analysis=lambda key:(object(),True),
+        engine=SimpleNamespace(asset=asset,analysis=lambda key:(object(),True),pin_batch_source=lambda asset:None,
                                scene_metrics=lambda key:dict(scene='stage',median=100,highlight=.08))
         ids=['first','missing','last']
         reference=dict(id='sample')
@@ -1551,16 +1551,25 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(sorted(f.name for f in cache.iterdir()),['2'*64+'.npz',writing.name])
 
     def test_jpeg_preview_survives_restart_and_lru_pruning(self):
-        from service import Engine
+        from service import Engine, source_digest
         with TemporaryDirectory() as folder:
-            root=Path(folder)
+            root=Path(folder).resolve()
             source=root/'photo.JPG'
             Image.new('RGB',(1300,900),'forestgreen').save(source)
             cold=Engine(root)
             original=cold.import_paths([str(source)])['photos'][0]
+            entry=cold.source_previews.entry(source,cold.asset(original['id']).source_identity)
+            (entry/'source.sha256').unlink()
+            legacy=Engine(root)
+            with patch('service.source_digest',side_effect=AssertionError('legacy cache read original bytes')):
+                old=legacy.import_one(source)
+            with patch('service.source_digest',wraps=source_digest) as digest:
+                legacy.pin_batch_source(old)
+                digest.assert_called_once_with(source)
             warm=Engine(root)
             with patch('service.load_pixels',side_effect=AssertionError('original decoded on cache hit')):
-                result=warm.import_paths([str(source)])
+                with patch('service.source_digest',side_effect=AssertionError('original hashed on cache hit')):
+                    result=warm.import_paths([str(source)])
             reopened=result['photos'][0]
             self.assertEqual(reopened['id'],original['id'])
             self.assertEqual(Path(reopened['original']).read_bytes(),Path(original['original']).read_bytes())
@@ -1569,6 +1578,29 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(list(warm.source_previews.root.iterdir()),[])
             self.assertTrue(Path(reopened['original']).is_file())
             self.assertTrue(source.is_file())
+
+    def test_original_returned_to_its_path_can_retry_but_changed_bytes_are_rejected(self):
+        import os
+        from service import Engine
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            source=root/'photo.jpg'
+            Image.new('RGB',(140,90),'red').save(source)
+            engine=Engine(root)
+            asset=engine.import_one(source)
+            elsewhere=source.with_suffix('.hold')
+            source.rename(elsewhere)
+            with self.assertRaises(FileNotFoundError):
+                engine.asset(asset.id)
+            elsewhere.rename(source)
+            self.assertIs(engine.asset(asset.id),asset)
+
+            before=source.stat()
+            changed=source.read_bytes()
+            source.write_bytes(changed[:-1]+bytes([changed[-1]^1]))
+            os.utime(source,ns=(before.st_atime_ns,before.st_mtime_ns))
+            with self.assertRaisesRegex(ValueError,'源文件已改变'):
+                engine.asset(asset.id)
 
     def test_vision_scene_retries_transient_timeout_before_falling_back(self):
         import json
