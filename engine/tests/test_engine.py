@@ -19,6 +19,32 @@ from lut import base_lut,write_cube,read_cube,apply
 
 
 class EngineTests(unittest.TestCase):
+    def test_blink_requires_two_visible_eyes_and_matching_eyelids(self):
+        from cull import EYE_LANDMARKS, _blink_score
+
+        def face(aperture):
+            points=[SimpleNamespace(x=.5,y=.5) for _ in range(468)]
+            for i, eye in enumerate(EYE_LANDMARKS):
+                offset=i*.3
+                coords=((.25,.4),(.38,.4),(.28,.4-aperture),(.28,.4+aperture),
+                        (.34,.4-aperture),(.34,.4+aperture))
+                for index,(x,y) in zip(eye,coords):
+                    points[index]=SimpleNamespace(x=x+offset,y=y)
+            return points
+
+        normal=np.eye(4)
+        side=np.eye(4);side[0,2]=.8;side[2,2]=.6
+        lowered=np.eye(4);lowered[1,2]=-.65;lowered[2,2]=.76
+        high=dict(eyeBlinkLeft=.67,eyeBlinkRight=.75)
+        open_eyes=dict(eyeBlinkLeft=.08,eyeBlinkRight=.03)
+        self.assertEqual(_blink_score(face(.008),high,normal,200,200),.67)
+        self.assertEqual(_blink_score(face(.024),open_eyes,normal,200,200),.03)
+        self.assertIsNone(_blink_score(face(.024),high,normal,200,200))
+        self.assertIsNone(_blink_score(face(.008),dict(eyeBlinkLeft=.9,eyeBlinkRight=.16),normal,200,200))
+        for transform in (side,lowered,None):
+            self.assertIsNone(_blink_score(face(.008),high,transform,200,200))
+        self.assertIsNone(_blink_score(face(.008),high,normal,45,45))
+
     def test_culling_tiny_or_narrow_images_returns_serializable_focus(self):
         import json
         from cull import analyze

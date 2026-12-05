@@ -67,7 +67,7 @@ struct CullSheet: View {
                 }
             }
             Divider()
-            criterion("闭眼", detail: eyesUnavailable ? "部分人脸未能判断闭眼" : "每张脸单独判断", isOn: $criteria.closedEyes, value: $criteria.eyeSensitivity)
+            criterion("闭眼", detail: eyesUnavailable ? "看不清的眼部留待复核" : "每张脸单独判断", isOn: $criteria.closedEyes, value: $criteria.eyeSensitivity)
             criterion("虚焦", detail: "和这批照片的清晰度比较", isOn: $criteria.blurry, value: $criteria.blurSensitivity)
             Toggle("过曝和欠曝", isOn: $criteria.exposure).toggleStyle(.checkbox).font(.body.weight(.medium))
             VStack(alignment: .leading, spacing: 3) {
@@ -237,8 +237,9 @@ struct CullSheet: View {
                     }
                 }
             Text(photo.imported.name).font(.callout).lineLimit(1).truncationMode(.middle)
-            Text(reasonText(verdict, pick: pick)).font(.callout).lineLimit(1)
-                .foregroundStyle(verdict?.reasons.isEmpty == false ? Color.orange : Color.secondary)
+            let needsEyeReview = criteria.closedEyes && (metrics[photo.id]?.faces.contains { $0.blink == nil } == true)
+            Text(reasonText(verdict, pick: pick, needsEyeReview: needsEyeReview)).font(.callout).lineLimit(1)
+                .foregroundStyle(verdict?.reasons.isEmpty == false || needsEyeReview ? Color.orange : Color.secondary)
             if let hint = metrics[photo.id]?.cropHint, !hint.isEmpty {
                 Text(hint).font(.caption).foregroundStyle(Color(red: 0.55, green: 0.78, blue: 1.0)).lineLimit(1)
             }
@@ -254,9 +255,10 @@ struct CullSheet: View {
         }.padding(8).background(Color(white: 0.2), in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private func reasonText(_ verdict: CullVerdict?, pick: Bool) -> String {
+    private func reasonText(_ verdict: CullVerdict?, pick: Bool, needsEyeReview: Bool) -> String {
         if let reasons = verdict?.reasons, !reasons.isEmpty { return reasons.map(\.rawValue).joined(separator: "、") }
-        return pick ? "没发现问题" : "手动排除"
+        if !pick { return "手动排除" }
+        return needsEyeReview ? "眼部待复核" : "没发现问题"
     }
 }
 

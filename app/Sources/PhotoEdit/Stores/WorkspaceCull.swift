@@ -95,7 +95,7 @@ enum CullDecider {
 
     /// 连拍里挑最好的：睁眼的人多优先，其次清晰度。
     static func score(_ metrics: CullMetrics, criteria: CullCriteria) -> Double {
-        let known = metrics.faces.compactMap(\.blink)
+        let known = criteria.closedEyes ? metrics.faces.compactMap(\.blink) : []
         let open = known.filter { $0 < criteria.blinkLine }.count
         let closed = known.count - open
         let sharp = metrics.faces.compactMap(\.focus).min() ?? metrics.focus

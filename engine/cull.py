@@ -4,6 +4,7 @@
 eyes_checked=False，界面如实说明没查闭眼，其余指标照常。
 """
 from datetime import datetime
+from math import atan2, degrees, hypot
 from pathlib import Path
 from threading import Lock
 import cv2
@@ -18,6 +19,8 @@ HASH_SIZE = 16
 SIMILAR_BITS, SIMILAR_BITS_NEAR = 26, 64
 BURST_SECONDS = 8
 MODEL = ASSETS / 'face' / 'face_landmarker.task'
+# 两组眼角和两处上下眼睑中的关键点。
+EYE_LANDMARKS = ((33, 133, 160, 144, 158, 153), (263, 362, 385, 380, 387, 373))
 
 _lock = Lock()
 _detector = None
@@ -31,7 +34,7 @@ def _landmarker():
             from mediapipe.tasks import python as tasks
             from mediapipe.tasks.python import vision
             options = vision.FaceLandmarkerOptions(base_options=tasks.BaseOptions(model_asset_path=str(MODEL)),
-                                                   output_face_blendshapes=True, num_faces=12,
+                                                   output_face_blendshapes=True, output_facial_transformation_matrixes=True, num_faces=12,
                                                    min_face_detection_confidence=.3)
             _detector = vision.FaceLandmarker.create_from_options(options)
         except (ImportError, RuntimeError, OSError, ValueError):
@@ -39,8 +42,36 @@ def _landmarker():
     return _detector
 
 
+def _blink_score(points, scores, transform, width, height):
+    """只有两只眼都能可靠判定时才返回分数。"""
+    if transform is None or not np.isfinite(transform).all():
+        return None
+    yaw = degrees(atan2(transform[0, 2], transform[2, 2]))
+    pitch = degrees(atan2(-transform[1, 2], hypot(transform[0, 2], transform[2, 2])))
+    if abs(yaw) > 32 or abs(pitch) > 26:
+        return None
+
+    left, right = scores.get('eyeBlinkLeft'), scores.get('eyeBlinkRight')
+    if left is None or right is None or (max(left, right) >= .42 and min(left, right) < .27):
+        return None
+    blink = min(left, right)
+
+    def distance(a, b):
+        return hypot((points[a].x-points[b].x)*width, (points[a].y-points[b].y)*height)
+
+    for start, end, top_a, bottom_a, top_b, bottom_b in EYE_LANDMARKS:
+        span = distance(start, end)
+        if span < 8:
+            return None
+        aperture = (distance(top_a, bottom_a)+distance(top_b, bottom_b))/(2*span)
+        # 眨眼分数与眼睑间距冲突时，把该张照片留给人工确认。
+        if blink >= .27 and aperture > .18:
+            return None
+    return blink
+
+
 def _faces(rgb):
-    """返回 (人脸列表, 是否查过)。每张脸：归一化框 box、两眼眨眼分数 blink。"""
+    """返回人脸框和可靠的双眼闭合分数，以及模型是否运行成功。"""
     global _detector
     with _lock:
         detector = _landmarker()
@@ -53,11 +84,14 @@ def _faces(rgb):
             _detector = None
             return [], False
     faces = []
-    for points, shapes in zip(result.face_landmarks, result.face_blendshapes):
+    height, width = rgb.shape[:2]
+    transforms = result.facial_transformation_matrixes
+    for index, (points, shapes) in enumerate(zip(result.face_landmarks, result.face_blendshapes)):
         xs, ys = [p.x for p in points], [p.y for p in points]
         scores = {shape.category_name: shape.score for shape in shapes}
+        transform = transforms[index] if index < len(transforms) else None
         faces.append(dict(box=[max(min(xs), 0.), max(min(ys), 0.), min(max(xs), 1.), min(max(ys), 1.)],
-                          blink=(scores.get('eyeBlinkLeft', 0.) + scores.get('eyeBlinkRight', 0.)) / 2))
+                          blink=_blink_score(points, scores, transform, width, height)))
     return faces, True
 
 
@@ -129,7 +163,7 @@ def analyze(image, source=None, crops=None, metric_edge=EDGE, check_eyes=True):
     faces, eyes_checked = _faces(rgb) if check_eyes else ([],False)
     if signals is not None:
         faces = _add_face_boxes(faces, signals['faces'])
-        eyes_checked = eyes_checked and all(face['blink'] is not None for face in faces)
+    eyes_checked = eyes_checked and all(face['blink'] is not None for face in faces)
     for index, face in enumerate(faces):
         face['focus'] = _face_focus(gray, face)
         if crops is not None:
