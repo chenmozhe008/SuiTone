@@ -30,6 +30,17 @@ import Testing
         #expect(LocalToneCommand.interpret("脸亮一点，脸提亮一点") == nil)
     }
 
+    @Test func understandsSpokenWordingWithMissingPunctuation() {
+        #expect(LocalToneCommand.interpret("麻烦帮我把脸稍微提亮一点背景别动") == [.faceLight])
+        #expect(LocalToneCommand.interpret("给人脸稍微提亮点\n背景别动") == [.faceLight])
+        #expect(LocalToneCommand.interpret("先把脸稍微亮一点再 把天空压暗一点灯光别动")
+                == [.faceLight, .darkenSky])
+        #expect(LocalToneCommand.interpret("不要把脸稍微提亮一点背景别动") == nil)
+        #expect(LocalToneCommand.interpret("脸稍微提亮一点背景别动还有衣服变暖") == nil)
+        #expect(LocalToneCommand.interpret("把阴影提一点背景别动") == nil)
+        #expect(LocalToneCommand.interpret("脸稍微亮一点再把天空压暗一点背景别动") == nil)
+    }
+
     @Test func resultControlsFindOnlyTheChangedAdvancedPanels() {
         let before = AdjustmentParameters()
         var after = before

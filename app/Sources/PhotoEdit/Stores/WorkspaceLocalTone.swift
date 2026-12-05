@@ -1,6 +1,6 @@
 import Foundation
 
-enum LocalToneCommand: String {
+enum LocalToneCommand: String, CaseIterable {
     case faceLight = "face_light"
     case fadeSkinSpots = "fade_skin_spots"
     case balanceGroupFaces = "balance_group_faces"
@@ -8,9 +8,13 @@ enum LocalToneCommand: String {
     case darkenSky = "darken_sky"
     case liftShadows = "lift_shadows"
 
+    private static let trailingLimits = Set(allCases.flatMap(\.allowedLimits)).sorted { $0.count > $1.count }
+
     static func interpret(_ message: String) -> [Self]? {
-        let text = message.filter { !$0.isWhitespace }.replacingOccurrences(of: "再把", with: "，把")
-        let parts = text.components(separatedBy: CharacterSet(charactersIn: "，,。；;！!"))
+        let breaks = CharacterSet(charactersIn: "，,。；;！!？?、").union(.newlines)
+        let text = message.filter { !$0.isWhitespace || $0.isNewline }
+            .replacingOccurrences(of: "再把", with: "，把")
+        let parts = text.components(separatedBy: breaks)
         let scopePhrases: Set<String> = ["只动所选照片", "只动我选的"]
         var commands: [Self] = [], limits: Set<String> = []
         var onlyOne = false
@@ -24,8 +28,11 @@ enum LocalToneCommand: String {
             for word in ["只", "把", "给"] where action.hasPrefix(word) {
                 action.removeFirst(word.count)
             }
-            if let command = Self.action(for: action) {
+            let trailingLimit = trailingLimits.first { action.hasSuffix($0) }
+            let instruction = trailingLimit.map { String(action.dropLast($0.count)) } ?? action
+            if let command = Self.action(for: instruction) {
                 commands.append(command)
+                if let trailingLimit { limits.insert(trailingLimit) }
                 onlyOne = onlyOne || phrase.hasPrefix("只")
             } else {
                 limits.insert(phrase)
@@ -41,7 +48,9 @@ enum LocalToneCommand: String {
 
     private static func action(for phrase: String) -> Self? {
         switch phrase {
-        case "脸亮一点", "脸再亮一点", "脸提亮一点", "人脸亮一点", "人脸提亮一点", "人脸稍微提亮一点",
+        case "脸亮一点", "脸再亮一点", "脸提亮一点", "脸稍微亮一点", "脸稍微提亮一点",
+             "人脸亮一点", "人脸提亮一点", "人脸稍微提亮一点",
+             "脸提亮点", "人脸提亮点", "脸稍微提亮点", "人脸稍微提亮点",
              "人脸补光", "脸补一点光":
             .faceLight
         case "痘印淡一点", "淡化痘印", "小红点淡一点", "淡化脸上的小红点":
