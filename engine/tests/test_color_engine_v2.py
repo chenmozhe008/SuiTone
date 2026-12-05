@@ -232,7 +232,7 @@ class ColorEngineV2Tests(unittest.TestCase):
         self.assertIn('没有识别到可单独补光的脸', rejected['notes'][0])
 
     def test_small_face_crop_maps_back_once_and_rejects_other_faces(self):
-        from masks_v2 import _refine_face_landmarks
+        from masks_v2 import _FACE_OVAL, _refine_face_landmarks
         image = Image.new('RGB', (400, 300))
         calls = []
         def points(x, y):
@@ -242,13 +242,18 @@ class ColorEngineV2Tests(unittest.TestCase):
             calls.append(view.size)
             if len(calls) <= 2:
                 return []
-            return [points(0, 0), points(view.width // 2, view.height // 2)]
+            x, y = view.width // 2, view.height // 2
+            side_profile = points(x, y)
+            side_profile[1] = [x - 23, y + 5]
+            side_profile[_FACE_OVAL[0]] = [x - 17, y - 15]
+            side_profile[_FACE_OVAL[1]] = [x + 17, y + 15]
+            return [points(0, 0), side_profile]
 
         box = (.1, .1, .2, .2)
         found = _refine_face_landmarks(image, detect, [box, box])
         self.assertEqual(len(calls), 3)
         self.assertEqual(len(found), 1)
-        np.testing.assert_allclose(found[0][1], [60, 45], atol=1)
+        np.testing.assert_allclose(found[0][_FACE_OVAL].mean(axis=0), [60, 45], atol=1)
 
     def test_apply_operations_supports_hsl_and_new_parameters(self):
         img = _color_blocks()

@@ -204,6 +204,11 @@ def _get_face_detector():
 def _refine_face_landmarks(image, detect, face_boxes):
     width, height = image.size
     landmarks = list(detect(image))
+    def oval_geometry(points):
+        outline = points[_FACE_OVAL]
+        low, high = outline.min(axis=0), outline.max(axis=0)
+        return (low + high) / 2, high - low
+
     # Vision 提供候选位置，只有 MediaPipe 在放大后的局部确认了脸才补进蒙版。
     if face_boxes and not landmarks:
         # 活动照片常把主体放在中上部。全幅失败时补一次较大的取景，
@@ -224,18 +229,19 @@ def _refine_face_landmarks(image, detect, face_boxes):
         if min(face_width, face_height) < 8:
             continue
         x, y = (left + right) / 2, (top + bottom) / 2
-        # 全图已经检到时跳过，避免同一张脸出现重影或重复统计。
-        if any(abs(points[1, 0] - x) < face_width * .45 and abs(points[1, 1] - y) < face_height * .45
-               for points in landmarks):
+        # 侧脸的鼻尖可落到检测框边缘，用脸部轮廓来匹配同一张脸。
+        center = np.array([x, y])
+        tolerance = np.array([face_width, face_height]) * .45
+        if any(np.all(np.abs(oval_geometry(points)[0] - center) < tolerance) for points in landmarks):
             continue
         radius = max(face_width, face_height) * .95
         x0, y0 = max(0, int(x - radius)), max(0, int(y - radius))
         x1, y1 = min(width, int(x + radius + 1)), min(height, int(y + radius + 1))
         for points in detect(image.crop((x0, y0, x1, y1))):
             points = points + [x0, y0]
-            if (abs(points[1, 0] - x) < face_width * .45 and abs(points[1, 1] - y) < face_height * .45
-                    and np.ptp(points[_FACE_OVAL, 0]) <= face_width * 1.2
-                    and np.ptp(points[_FACE_OVAL, 1]) <= face_height * 1.35):
+            face_center, size = oval_geometry(points)
+            if (np.all(np.abs(face_center - center) < tolerance)
+                    and size[0] <= face_width * 1.2 and size[1] <= face_height * 1.35):
                 landmarks.append(points)
                 break
     return landmarks
