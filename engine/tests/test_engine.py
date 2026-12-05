@@ -107,6 +107,23 @@ class EngineTests(unittest.TestCase):
         self.assertEqual([call.args[0].size for call in vision.call_args_list],
                          [(300,220),(300,220),(200,132),(300,220),(300,220),(250,132)])
 
+    def test_recognizes_dim_audience_and_seated_speaker_from_separate_evidence(self):
+        from cull import analyze
+        image = Image.new('RGB', (300, 200), (40, 40, 40))
+        audience = dict(labels=dict(people=.89, conference=.27, crowd=.19, seat=.44, furniture=.44, television=.18),
+                        faces=[])
+        empty_room = dict(labels=dict(audience['labels'], people=.07, crowd=.05), faces=[])
+        speaker = dict(labels=dict(people=.91, laptop=.96, microphone=.08, furniture=.24, podium=.07),
+                       faces=[[.56, .4, .65, .52]])
+        speaker_detail = dict(labels=dict(podium=.25, microphone=.49), faces=[])
+        desk_detail = dict(labels=dict(podium=.06, microphone=.05), faces=[])
+        with patch('masks_v2.vision_cull_signals',
+                   side_effect=[audience, empty_room, speaker, speaker_detail, speaker, desk_detail]) as vision:
+            for expected in ('audience', 'night', 'stage', 'scene'):
+                self.assertEqual(analyze(image, check_eyes=False)['scene'], expected)
+        self.assertEqual([call.args[0].size for call in vision.call_args_list],
+                         [(300, 200), (300, 200), (300, 200), (250, 120), (300, 200), (250, 120)])
+
     def test_tone_representatives_use_each_scene_and_skip_bad_samples_when_possible(self):
         from cull import tone_representatives
         def metrics(scene,median,focus,shadow=0,highlight=0):

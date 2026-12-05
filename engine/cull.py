@@ -224,6 +224,17 @@ def _classify_scene(rgb, faces, median_l, shadow_ratio, labels=None):
         if len(faces) >= 3 or (score('people') >= .55 and score('crowd') >= .18
                                 and max(score('sign'),score('screenshot'),score('banner')) >= .12):
             return 'group'
+        # 背对镜头的观众常没有可见人脸。用座位、屏幕和会场共同佐证，再看亮度。
+        screen = max(score('television'), score('computer'), score('screenshot'))
+        conference = score('conference') >= .25 and max(screen, score('crowd')) >= .14
+        seated = score('crowd') >= .2 or (score('chair') >= .18 and score('desk') >= .23)
+        if (largest < .012 and outside < .35 and people >= .75 and seating >= .18
+                and max(score('seat'), score('chair')) >= .1 and (conference or (screen >= .2 and seated))):
+            return 'audience'
+        # 会场远景的人脸可能太小，仍可用讲台和舞台标识区分发言与观众。
+        if (not faces and people >= .8 and score('crowd') < .12 and score('podium') >= .11
+                and score('auditorium') >= .09 and score('sign') >= .25):
+            return 'stage'
         if faces:
             return 'portrait' if largest >= .012 else 'scene'
         if median_l < 58. or shadow_ratio > .35:
@@ -257,6 +268,13 @@ def _stage_detail(image, faces, labels, vision):
         return scores.get('podium',0.)>=.28 and scores.get('auditorium',0.)>=.29
     if not 1<=len(faces)<=2 or score('people')<.65 or score('crowd')>=.36:
         return False
+    seated_speaker = (len(faces) == 1 and score('laptop') >= .65 and score('microphone') >= .05
+                      and score('furniture') >= .16 and score('crowd') < .22)
+    if seated_speaker:
+        detail = vision(image.crop((width//12, height*2//5, width-width//12, height)))
+        scores = (detail or {}).get('labels', {})
+        if scores.get('microphone', 0.) >= .19 and scores.get('podium', 0.) >= .2:
+            return True
     if score('microphone')<.12 and max(score('screenshot'),score('podium'))<.1:
         return False
     detail = vision(image.crop((width//6,height//5,width-width//6,height*4//5)))
