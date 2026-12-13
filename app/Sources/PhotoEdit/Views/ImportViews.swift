@@ -73,6 +73,10 @@ struct AutoImportSheet: View {
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(ToolAccent.idleBorder))
             .padding(.top, 16)
             HStack(spacing: 8) {
+                Button("照片直播…") {
+                    dismiss()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { store.showPhotoLive = true }
+                }.buttonStyle(.link)
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("确定") { store.updateAutoImport(settings); dismiss() }

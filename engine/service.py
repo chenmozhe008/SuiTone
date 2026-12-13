@@ -1348,6 +1348,8 @@ def asset_size(asset):
 
 
 def serve(root, token, watch_stdin=True):
+    from photo_live_service import LiveHub
+    live=LiveHub()
     engine=Engine(root)
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args): pass
@@ -1362,6 +1364,7 @@ def serve(root, token, watch_stdin=True):
             return secrets.compare_digest(supplied,'Bearer '+token)
         def do_GET(self):
             if not self.authorized(): return self.response(403,{'error':'当前会话未授权'})
+            if self.path=='/photo-live':return self.response(200,live.status())
             if self.path=='/progress':return self.response(200,engine.progress)
             if self.path=='/assistant-providers':return self.response(200,dict(providers=engine.assistant.providers()))
             if self.path=='/styles':
@@ -1393,6 +1396,13 @@ def serve(root, token, watch_stdin=True):
                 length=int(self.headers.get('Content-Length','0'))
                 if not 0<length<=1024*1024: raise ValueError('请求大小无效')
                 data=json.loads(self.rfile.read(length))
+                if self.path=='/photo-live/sample':
+                    with engine.lock: photo=engine.asset(data['id']).image_path
+                    return self.response(200,live.sample(photo))
+                if self.path=='/photo-live/start':return self.response(200,live.start(data))
+                if self.path=='/photo-live/stop':return self.response(200,live.stop())
+                if self.path=='/photo-live/pause':return self.response(200,live.pause(data))
+                if self.path=='/photo-live/review':return self.response(200,live.review(data))
                 if self.path=='/lut-import':
                     from cube_store import import_cube
                     return self.response(200, import_cube(data.get('path')))
@@ -1501,7 +1511,9 @@ def serve(root, token, watch_stdin=True):
             server.shutdown()
         Thread(target=watch,daemon=True).start()
     try: server.serve_forever()
-    finally: server.server_close()
+    finally:
+        live.stop()
+        server.server_close()
 
 
 if __name__=='__main__':

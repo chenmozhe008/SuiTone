@@ -17,6 +17,10 @@ struct FilmstripView: View {
             Spacer(minLength: 12)
             Button("筛片建议…") { store.showCull = true }.disabled(store.controlsBlocked || store.photos.count < 2)
                 .help("查闭眼、虚焦和连拍，你确认后再标记")
+            if !store.photoLiveReview.isEmpty {
+                Button("待复核 \(store.photoLiveReview.count)") { store.showPhotoLiveReview = true }
+                    .buttonStyle(.link).layoutPriority(1)
+            }
             PhotoFilterBar(store: store)
         }.font(.callout).padding(.horizontal, 18).padding(.top, 10)
         ScrollViewReader { proxy in
@@ -57,6 +61,7 @@ struct FilmstripView: View {
                                     }
 
                                 Text(photo.imported.name).font(.system(size: 10)).lineLimit(1)
+                                    .fixedSize(horizontal: false, vertical: true)
                                     .foregroundStyle(photo.id == store.currentID ? .primary : .secondary)
                             }.frame(width: 112).opacity(photo.excluded ? 0.35 : 1)
                         }.buttonStyle(.plain)

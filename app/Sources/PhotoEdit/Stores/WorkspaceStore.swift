@@ -318,6 +318,13 @@ final class WorkspaceStore {
     var cullBackgroundAlbumID: String?
     var cullFailed: Set<String> = []
     var showAutoImport = false
+    var showPhotoLive = false
+    var showPhotoLiveReview = false
+    var photoLiveState = PhotoLiveState()
+    var photoLiveSettings = PhotoLiveSettings()
+    var photoLivePending = false
+    var photoLiveWarning: String?
+    @ObservationIgnored var photoLiveMonitor: Task<Void, Never>?
     /// 用户的个人审美偏好（1–2 句话），对话调色时自动带给 AI
     var tastePreference: String = UserDefaults.standard.string(forKey: "tastePreference") ?? "" {
         didSet { UserDefaults.standard.set(tastePreference, forKey: "tastePreference") }
