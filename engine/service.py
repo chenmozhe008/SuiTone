@@ -1135,6 +1135,53 @@ class Engine:
         return dict(results={key:item for key,item in results.items() if item is not None},
                     failed=[key for key,item in results.items() if item is None])
 
+    def cull_skin_group(self, sample, targets):
+        from analysis import Analysis
+        from match import match_face_color
+        if not isinstance(targets,list) or not 1 <= len(targets) <= 60:
+            raise ValueError('一次可匹配 1–60 张所选照片')
+        ids=[item['id'] for item in targets]
+        if len(ids)!=len(set(ids)) or sample['id'] in ids:
+            raise ValueError('样张和目标不可重复')
+        rendered=self.render_full_png(sample['id'],sample.get('params',{}),sample.get('quality'))
+        with Image.open(rendered['path']) as source:
+            rgb=source.convert('RGB')
+            rgb.thumbnail((1200,1200),Image.Resampling.LANCZOS)
+            reference=Analysis(rgb)
+        changed=[]; skipped=[]
+        for item in targets:
+            key=item['id']
+            try:
+                target,_=self.analysis(key)
+                result=match_face_color(target,[reference],parameters(item.get('params',{})))
+                if result['learned']:
+                    rendered=self.preview(key,result['params'],item.get('quality'))
+                    changed.append(dict(id=key,params=result['params'],preview=rendered['preview']))
+                else: skipped.append(key)
+            except (OSError,ValueError,KeyError,RuntimeError):
+                skipped.append(key)
+        return dict(changes=changed,skipped=skipped)
+
+    def cull_similar_faces(self, ids):
+        # Only after an explicit request; do not persist facial descriptors or return them to the UI.
+        from cull_v2 import face_appearance, similar_people
+        if not isinstance(ids,list) or not 2 <= len(ids) <= 160 or len(set(ids)) != len(ids):
+            raise ValueError('按人物找相似需要选 2–160 张不同照片')
+        items=[]
+        for key in ids:
+            try:
+                asset=self.asset(key)
+                faces=self.cull_analyze(key)['faces']
+                with Image.open(asset.image_path) as original:
+                    img=original.convert('RGB')
+                    img.thumbnail((1024,1024),Image.Resampling.LANCZOS)
+                    rgb=np.asarray(img)
+                people=[dict(appearance=face_appearance(rgb,f['box'])) for f in faces]
+            except (ValueError, OSError, KeyError):
+                people=[]
+            items.append(dict(faces=people))
+        return dict(groups=similar_people(items))
+
     def event_variants(self,key,raw):
         shot=self.cull_analyze(key)
         if shot['scene'] not in ('stage','audience'):return dict(variants=[])
@@ -1377,12 +1424,15 @@ def serve(root, token, watch_stdin=True):
                     return self.response(200,list_models(data))
                 if self.path=='/cull-batch':
                     return self.response(200,engine.cull_batch(data['ids']))
+                if self.path=='/cull-similar-faces':
+                    return self.response(200,engine.cull_similar_faces(data['ids']))
                 with engine.lock:
                     if self.path=='/scan':result=engine.scan_paths(data['paths'])
                     elif self.path=='/import': result=engine.import_paths(data['paths'])
                     elif self.path=='/cull-analyze': result=engine.cull_analyze(data['id'])
                     elif self.path=='/event-variants': result=engine.event_variants(data['id'],data.get('params',{}))
                     elif self.path=='/cull-groups': result=engine.cull_groups(data['items'])
+                    elif self.path=='/cull-skin-group': result=engine.cull_skin_group(data['sample'],data['targets'])
                     elif self.path=='/smart-crops': result=engine.smart_crops(data['items'],data['ratio'],data.get('flips'))
                     elif self.path=='/match-exposure': result=engine.match_exposure(data['reference'],data['items'],data.get('allow_partial') is True)
                     elif self.path=='/batch-tone-check': result=engine.batch_tone_check(data['source_id'],data['target_ids'])
@@ -1418,6 +1468,9 @@ def serve(root, token, watch_stdin=True):
                         import layer_workflow
                         handler=layer_workflow.split if self.path=='/layer-split' else layer_workflow.compose
                         result=handler(engine,data)
+                    elif self.path=='/portrait-studio':
+                        import portrait_studio
+                        result=portrait_studio.process(engine,data)
                     elif self.path=='/adopt-generated': result=engine.adopt_generated(data['id'],data['path'])
                     elif self.path=='/render-full': result=engine.render_full_png(data['id'],data.get('params',{}),data.get('quality'))
                     elif self.path=='/export': result=engine.export(data['items'],data['destination'],data.get('options',{}),

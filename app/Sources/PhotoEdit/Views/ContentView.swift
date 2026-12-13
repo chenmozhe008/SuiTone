@@ -76,6 +76,7 @@ struct ContentView: View {
             if show { openWindow(id: "web-import"); store.showWebImport = false }
         }
         .sheet(isPresented: $store.showCull) { CullSheet(store: store).preferredColorScheme(.dark) }
+        .onChange(of: store.photos.count) { _, _ in store.scheduleCullForNewPhotos() }
         .sheet(isPresented: $store.showShortcuts) { ShortcutsSheet().preferredColorScheme(.dark) }
         .sheet(isPresented: $store.showAutoImport) { AutoImportSheet(store: store).preferredColorScheme(.dark) }
         .sheet(isPresented: $store.showExportOptions) { ExportSheet(store: store).preferredColorScheme(.dark) }
@@ -259,6 +260,11 @@ private struct WorkspaceStatus: View {
                 Button("停止") { store.stopBatch() }.font(.caption).buttonStyle(.link)
             }
             Spacer()
+            if store.cullBackgroundEnabled && store.cullAnalysisRunning {
+                Text("后台筛片 \(store.cullProgress)/\(store.photos.count)")
+                    .font(.caption).monospacedDigit().lineLimit(1)
+                Button("停止筛片") { store.setCullBackground(false) }.font(.caption).buttonStyle(.link)
+            }
             if store.autoImport.enabled {
                 Text("自动导入：\((store.autoImport.folder as NSString).lastPathComponent)，已处理 \(store.autoImportCount) 张").font(.caption).lineLimit(1)
                 Button("停止") { store.updateAutoImport({ var s = store.autoImport; s.enabled = false; return s }()) }.font(.caption).buttonStyle(.link)

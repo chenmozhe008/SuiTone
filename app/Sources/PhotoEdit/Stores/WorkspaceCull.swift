@@ -6,6 +6,12 @@ struct CullFace: Decodable, Equatable {
     var blink: Double?
     var focus: Double?
     var crop: String?
+    var eyeCrop: String? = nil
+    var expression: Expression? = nil
+    struct Expression: Decodable, Equatable {
+        var score: Double
+        var tags: [String]
+    }
 }
 
 struct CullMetrics: Decodable, Equatable {
@@ -20,6 +26,8 @@ struct CullMetrics: Decodable, Equatable {
     var scene: String?
     var cropHint: String?
     var isRaw: Bool? = nil
+    var sceneFeature: [Double]? = nil
+    var qualityHints: [String]? = nil
 
     var sceneKey: String { scene ?? "scene" }
     static let sceneOrder = ["portrait", "group", "stage", "audience", "establishing", "landscape", "night", "scene"]
@@ -67,6 +75,7 @@ struct CullCriteria: Equatable {
     var blurSensitivity = 0.5
     var exposure = false
     var burst = true
+    var considerExpression = false
 
     /// 灵敏度 0.5 时闭眼线是 0.42：实测闭眼 0.44–0.68，睁眼不超过 0.28。
     var blinkLine: Double { 0.57 - 0.3 * eyeSensitivity }
@@ -99,7 +108,8 @@ enum CullDecider {
         let open = known.filter { $0 < criteria.blinkLine }.count
         let closed = known.count - open
         let sharp = metrics.faces.compactMap(\.focus).min() ?? metrics.focus
-        return Double(open - closed * 3) * 4 + log(max(sharp, 1))
+        let expression = criteria.considerExpression ? (metrics.faces.compactMap { $0.expression?.score }.min() ?? 0) : 0
+        return Double(open - closed * 3) * 4 + log(max(sharp, 1)) + 2 * expression
     }
 
     static func decide(ids: [String], metrics: [String: CullMetrics], groups: [String: Int], criteria: CullCriteria) -> [String: CullVerdict] {
@@ -129,42 +139,67 @@ enum CullDecider {
 }
 
 extension WorkspaceStore {
-    /// 分小批回传，已有结果不重复。可以中途关掉窗口。
-    func analyzeForCulling() async {
-        let items = photos
-        let pending = items.filter { cullMetrics[$0.assetID] == nil }
-        cullProgress = items.count - pending.count
-        cullFailed = []
+    var cullBackgroundEnabled: Bool {
+        guard let album = currentAlbumID else { return false }
+        return cullBackgroundAlbumID == album
+    }
+
+    func setCullBackground(_ enabled: Bool) {
+        cullBackgroundAlbumID = enabled ? currentAlbumID : nil
+        scheduleCullForNewPhotos()
+    }
+
+    func scheduleCullForNewPhotos() {
+        guard cullBackgroundEnabled, !cullAnalysisRunning,
+              photos.contains(where: { cullMetrics[$0.assetID] == nil && !cullFailed.contains($0.id) }) else { return }
+        Task(priority: .utility) { await analyzeForCulling(background: true) }
+    }
+
+    /// 分小批回传。关掉筛片窗也可继续修图；只更新启动时的图集。
+    func analyzeForCulling(background: Bool = false) async {
+        guard !cullAnalysisRunning else { return }
+        let album = currentAlbumID
+        cullAnalysisRunning = true
+        defer { cullAnalysisRunning = false }
+        if !background { cullFailed = [] }
         struct Measured: Decodable {
             let results: [String: CullMetrics]
             let failed: [String]
         }
-        for start in stride(from: 0, to: pending.count, by: 12) {
-            if Task.isCancelled { return }
-            let group = pending[start..<min(start + 12, pending.count)]
+        var attempted = Set(photos.filter { cullFailed.contains($0.id) }.map(\.assetID))
+        while !Task.isCancelled, currentAlbumID == album, !background || cullBackgroundEnabled {
+            var group = photos.filter { cullMetrics[$0.assetID] == nil && !attempted.contains($0.assetID) }
+            let chunkSize = background ? 2 : 4
+            if group.count > chunkSize { group = Array(group.prefix(chunkSize)) }
+            guard !group.isEmpty else { break }
+            attempted.formUnion(group.map(\.assetID))
             do {
                 let batch: Measured = try await engine.request("cull-batch", body: ["ids": group.map(\.assetID)])
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, currentAlbumID == album else { return }
                 cullMetrics.merge(batch.results, uniquingKeysWith: { _, newest in newest })
                 let failed = Set(batch.failed)
                 cullFailed.formUnion(group.filter { failed.contains($0.assetID) }.map(\.id))
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, currentAlbumID == album else { return }
                 cullFailed.formUnion(group.map(\.id))
             }
-            cullProgress += group.count
+            cullProgress = photos.filter { cullMetrics[$0.assetID] != nil || cullFailed.contains($0.id) }.count
+            await refreshCullGroups()
         }
-        await refreshCullGroups()
+        guard !Task.isCancelled, currentAlbumID == album else { return }
+        cullProgress = photos.filter { cullMetrics[$0.assetID] != nil || cullFailed.contains($0.id) }.count
     }
 
     private func refreshCullGroups() async {
         struct Response: Decodable { var groups: [Int?]; var scenes: [String?]? }
-        struct Item: Encodable { var bits: [Int]; var time: Double?; var scene: String? }
+        struct Item: Encodable { var bits: [Int]; var time: Double?; var scene: String?; var sceneFeature: [Double]? }
+        let album = currentAlbumID
         let measured = photos.compactMap { photo in cullMetrics[photo.assetID].map { (photo, $0) } }
         guard measured.count > 1 else { return }
         do {
-            let items = try measured.map { try EngineClient.object(Item(bits: $0.1.bits, time: $0.1.time, scene: $0.1.scene)) }
+            let items = try measured.map { try EngineClient.object(Item(bits: $0.1.bits, time: $0.1.time, scene: $0.1.scene, sceneFeature: $0.1.sceneFeature)) }
             let response: Response = try await engine.request("cull-groups", body: ["items": items])
+            guard currentAlbumID == album else { return }
             var groups: [String: Int] = [:]
             for (entry, group) in zip(measured, response.groups) { if let group { groups[entry.0.id] = group } }
             if let scenes = response.scenes {
@@ -174,6 +209,71 @@ extension WorkspaceStore {
             }
             cullGroups = groups
         } catch { self.error = error.localizedDescription }
+    }
+
+    struct SimilarFaceGroup: Identifiable {
+        let id: Int
+        let photos: Set<String>
+        let examplePath: String?
+    }
+
+    /// Explicit local grouping; names and facial features are never saved.
+    func findSimilarCullFaces() async throws -> [SimilarFaceGroup] {
+        struct Entry: Decodable { var photo: Int; var face: Int }
+        struct Result: Decodable { var groups: [[Entry]] }
+        let measured = photos.filter { !(cullMetrics[$0.assetID]?.faces.isEmpty ?? true) }
+        guard measured.count >= 2 else { return [] }
+        guard measured.count <= 160 else { throw EngineError(message: "本机人物对照一次最多 160 张含人物照片。") }
+        let result: Result = try await engine.request("cull-similar-faces", body: ["ids": measured.map(\.assetID)])
+        return result.groups.enumerated().compactMap { idx, group in
+            let members = Set(group.compactMap { measured.indices.contains($0.photo) ? measured[$0.photo].id : nil })
+            guard members.count > 1, let first = group.first, measured.indices.contains(first.photo) else { return nil }
+            let chosen = measured[first.photo]
+            let faces = cullMetrics[chosen.assetID]?.faces ?? []
+            let path = faces.indices.contains(first.face) ? faces[first.face].crop : nil
+            return SimilarFaceGroup(id: idx, photos: members, examplePath: path)
+        }
+    }
+
+    /// The user explicitly approves the visible group. Only apply unchanged targets.
+    func alignCullSkin(sample: PhotoRecord, targets: [PhotoRecord]) {
+        let candidates = targets.filter { $0.id != sample.id && !$0.isMissing && !$0.excluded }
+        guard !controlsBlocked, !candidates.isEmpty, candidates.count <= 60 else { return }
+        guard photos.first(where: { $0.id == sample.id })?.snapshot == sample.snapshot else { return }
+        let album = currentAlbumID
+        batchWorking = true
+        status = "正在匹配所选照片的肤色"
+        batchTask = Task {
+            defer { batchWorking = false; batchTask = nil }
+            do {
+                struct Change: Decodable {
+                    let id: String
+                    let params: AdjustmentParameters
+                    let preview: String
+                }
+                struct Result: Decodable { let changes: [Change]; let skipped: [String] }
+                func body(_ p: PhotoRecord) throws -> [String: Any] {
+                    ["id": p.assetID, "params": try EngineClient.object(p.parameters),
+                     "quality": try EngineClient.object(p.quality)]
+                }
+                let result: Result = try await engine.request("cull-skin-group", body: [
+                    "sample": try body(sample), "targets": try candidates.map(body)])
+                guard !Task.isCancelled, currentAlbumID == album,
+                      photos.first(where: { $0.id == sample.id })?.snapshot == sample.snapshot else { return }
+                var before: [String: EditSnapshot] = [:]
+                for change in result.changes {
+                    guard var proposed = candidates.first(where: { $0.assetID == change.id }) else { continue }
+                    let previous = proposed.snapshot
+                    proposed.parameters = change.params
+                    proposed.previewPath = change.preview
+                    proposed.lookName = "样张肤色匹配"
+                    proposed.notes = ["只匹配脸部肤色，保留原来的明暗、取景和纹理"]
+                    if commitPrepared(proposed, expected: previous) { before[proposed.id] = previous }
+                }
+                recordChange("统一所选照片肤色", before: before)
+                status = "肤色匹配 \(before.count) 张，保留 \(candidates.count - before.count) 张"
+            } catch { status = error.localizedDescription }
+        }
     }
 
     /// 用户确认后才写标记；手动标过的照片不动，什么都不删除。

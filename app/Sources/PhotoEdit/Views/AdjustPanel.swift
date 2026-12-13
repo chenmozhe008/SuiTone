@@ -146,6 +146,8 @@ struct AdjustPanel: View {
             } else if store.analysis != nil {
                 Text("没有识别到可淡化的小红点。").font(.caption).foregroundStyle(.secondary)
             }
+            Divider()
+            PortraitStudioPanel(store: store)
             if balance {
                 Divider()
                 portraitSlider("合影暗脸均衡", \.groupFaceBalance, in: 0...1)
