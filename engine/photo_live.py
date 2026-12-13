@@ -265,7 +265,18 @@ class PhotoLiveQueue:
             if _directory_identity(self.destination.stat(follow_symlinks=False)) != self.destination_identity:
                 raise OSError("交付目录已变化")
             # 断点续做：仅可认领这个项目此前明确记录过、内容也完全一致的交付。
-            if dest.exists() and row.get("publishing") == str(dest) and not dest.is_symlink():
+            recorded_pub = row.get("publishing")
+            same_dest = False
+            if isinstance(recorded_pub, str) and recorded_pub:
+                if recorded_pub == str(dest):
+                    same_dest = True
+                else:
+                    try:
+                        rec_path = Path(recorded_pub)
+                        same_dest = (rec_path.name == dest.name and rec_path.parent.resolve() == dest.parent)
+                    except OSError:
+                        same_dest = False
+            if dest.exists() and same_dest and not dest.is_symlink():
                 if hashlib.sha256(dest.read_bytes()).digest() == hashlib.sha256(data).digest():
                     row.update(status="exported", output=name)
                     return
@@ -398,7 +409,8 @@ def validate_recipes(data):
     result = {}
     ranges = dict(exposure=(-3,3), temperature=(-3,3), tint=(-3,3), highlights=(-1,1),
                   group_face_balance=(0,1), contrast=(-1,4), saturation=(0,2),
-                  vibrance=(-1,1), light=(-1,1), skin_l=(0,100), skin_a=(-128,127), skin_b=(-128,127))
+                  vibrance=(-1,1), light=(-1,1), skin_l=(0,100), skin_a=(-128,127), skin_b=(-128,127),
+                  portrait_smooth=(0,1), portrait_spots=(0,1))
     for key, settings in data.items():
         if not isinstance(settings, dict) or set(settings) - set(ranges):
             raise ValueError("活动方案的参数无效")

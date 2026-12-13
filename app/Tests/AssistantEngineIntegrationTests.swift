@@ -343,10 +343,11 @@ import Testing
         store.sendChat()
         await store.assistantTask?.value
         let message = try #require(store.chatMessages.last)
-        let card = try #require(message.generation)
-        #expect(card.state == "proposed" && card.prompt.contains("雪山"))
+        #expect(store.floatingEditOpen && !store.floatingEditLayers)
+        #expect(store.aiDraft.contains("雪山"))
+        #expect(message.text.contains("改图小窗"))
         #expect(store.photos[0].assetID == image.id)  // 确认前不发送、不改照片
-        store.startGeneration(message.id)
+        store.startAIEdit(prompt: store.aiDraft, onlySelection: false)
         await store.generationTask?.value
         let done = try #require(store.chatMessages.last?.generation)
         #expect(done.state == "done", Comment(rawValue: done.error ?? ""))

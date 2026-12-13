@@ -16,7 +16,7 @@ struct AboutView: View {
     @State private var loadingHistory = false
     @State private var copied = ""
     private let repo = "chenmozhe008/SuiTone"
-    private let email = "327529709@qq.com"
+    private var issuesURL: URL { URL(string: "https://github.com/\(repo)/issues")! }
 
     /// 一条更新记录：线上（GitHub Releases）有就用线上的说明并附上发布页，没有就用 App 自带的 CHANGELOG。
     private struct ReleasedVersion {
@@ -213,12 +213,10 @@ struct AboutView: View {
                     Text("描述操作过程并附上截图，有助于定位和改进。")
                         .font(.callout).foregroundStyle(.secondary)
                     HStack {
-                        Button { sendFeedback() } label: { Label("写反馈邮件", systemImage: "envelope.fill") }
+                        Button { NSWorkspace.shared.open(issuesURL) } label: { Label("在 GitHub 提交问题", systemImage: "arrow.up.right") }
                             .buttonStyle(.borderedProminent).controlSize(.large)
-                        Button { copy(email) } label: { Label(copied == email ? "已复制邮箱" : email, systemImage: "doc.on.doc") }
-                            .controlSize(.large)
                     }
-                    Text("会打开邮件草稿，内容由你确认后发送。")
+                    Text("会在浏览器打开 GitHub Issues，提交后便于持续跟进。")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -226,7 +224,7 @@ struct AboutView: View {
             bullet("进行到哪一步、你希望得到什么结果、实际发生了什么。")
             bullet("问题是否每次都出现；若有报错，请附上完整文字或截图。")
             bullet("照片格式、使用的工具或 AI 服务；请勿发送密钥。")
-            bullet("应用和 macOS 版本；邮件草稿会自动附上，也可以在下方复制。")
+            bullet("应用和 macOS 版本，可在下方一键复制。")
             card {
                 HStack {
                     Text(diagnostics).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
@@ -256,12 +254,6 @@ struct AboutView: View {
     }
     private func copy(_ text: String) {
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string); copied = text
-    }
-    private func sendFeedback() {
-        var url = URLComponents(); url.scheme = "mailto"; url.path = email
-        url.queryItems = [URLQueryItem(name: "subject", value: "随心 AI 修图反馈 v\(AppIdentity.version)"),
-                          URLQueryItem(name: "body", value: "\n\n请描述问题和操作步骤：\n\n\(diagnostics)")]
-        if let url = url.url { NSWorkspace.shared.open(url) }
     }
     @MainActor private func loadHistory() async {
         loadingHistory = true; defer { loadingHistory = false }

@@ -253,3 +253,18 @@ class LiveQueueTests(unittest.TestCase):
         self.assertEqual(list(old.iterdir()),[])
         self.assertEqual(list(self.dest.iterdir()),[])
         self.assertEqual(p.read_bytes(),incoming)
+
+    def test_live_portrait_retouch_only_touches_face_skin(self):
+        from photo_live_render import _soft_portrait_retouch
+        import numpy as np
+        img = np.full((240, 240, 3), [35, 42, 55], dtype=np.uint8)
+        img[60:180, 70:170] = [212, 162, 134]
+        img[124:131, 96:104] = [225, 115, 105]
+        faces = [{'box': [70/240, 60/240, 170/240, 180/240]}]
+        out = _soft_portrait_retouch(img, faces, smooth=0.45, spots=0.5)
+        self.assertTrue(np.array_equal(out[:45, :45], img[:45, :45]))
+        self.assertFalse(np.array_equal(out[124:131, 96:104], img[124:131, 96:104]))
+        ec = self.root / '人像活动.suievent'
+        recipes = dict(speaker=dict(exposure=0.1, portrait_smooth=0.35, portrait_spots=0.25))
+        save_event(ec, recipes)
+        self.assertEqual(load_event(ec), recipes)
