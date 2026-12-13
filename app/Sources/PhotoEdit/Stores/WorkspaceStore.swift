@@ -392,7 +392,11 @@ final class WorkspaceStore {
     var visionConsents: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "visionConsents") ?? []) {
         didSet { UserDefaults.standard.set(Array(visionConsents).sorted(), forKey: "visionConsents") }
     }
+    var extendedVisionReviews: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "extendedVisionReviews") ?? []) {
+        didSet { UserDefaults.standard.set(Array(extendedVisionReviews).sorted(), forKey: "extendedVisionReviews") }
+    }
     var visionEnabled: Bool { visionConsents.contains(assistantProvider) }
+    var extendedVisionReviewEnabled: Bool { visionEnabled && extendedVisionReviews.contains(assistantProvider) }
     var currentProvider: AssistantProvider? { providers.first { $0.id == assistantProvider } }
     var usesAPI: Bool { currentProvider?.isAPI ?? false }
 

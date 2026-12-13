@@ -11,8 +11,10 @@ struct AssistantPanel: View {
                 HStack(spacing: 8) {
                     Menu {
                         Button("打开对话设置…") { store.settingsTab = "chat" }
-                        if (store.currentProvider?.available ?? false) && !store.visionEnabled {
-                            Button("允许 AI 看图…") { showingVisionConsent = true }
+                        if store.currentProvider?.available ?? false {
+                            Button(store.visionEnabled ? "照片发送与复看…" : "允许 AI 看图…") {
+                                showingVisionConsent = true
+                            }
                         }
                     } label: {
                         Text(store.currentProvider?.title ?? "选择对话服务")
@@ -133,8 +135,10 @@ struct AssistantPanel: View {
             else { store.suggestions = [] }
         }
         .sheet(isPresented: $showingVisionConsent) {
-            VisionConsentSheet(destination: visionDestination) {
+            VisionConsentSheet(destination: visionDestination, extended: store.extendedVisionReviewEnabled) { extended in
                 store.visionConsents.insert(store.assistantProvider)
+                if extended { store.extendedVisionReviews.insert(store.assistantProvider) }
+                else { store.extendedVisionReviews.remove(store.assistantProvider) }
                 showingVisionConsent = false
             } cancel: {
                 showingVisionConsent = false
@@ -360,7 +364,8 @@ struct AssistantPanel: View {
 
 private struct VisionConsentSheet: View {
     var destination: String
-    var allow: () -> Void
+    @State var extended: Bool
+    var allow: (Bool) -> Void
     var cancel: () -> Void
 
     var body: some View {
@@ -378,12 +383,15 @@ private struct VisionConsentSheet: View {
                 HStack { Text("发送到").foregroundStyle(.secondary); Spacer(); Text(destination) }
                 HStack { Text("图片大小").foregroundStyle(.secondary); Spacer(); Text("最长边约 1024 像素") }
             }.font(.callout).padding(14).background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
-            Text("调整后最多再发送一次预览以复看。使用自带账号会消耗对应额度；使用 API 密钥时，服务商可能收费。对话调整必须看图，不同意则无法使用对话，滑块和风格不受影响。")
+            Text("通常调整后会再发一次缩小预览用于复看。使用账号会消耗额度，API 服务可能收费。不同意看图不影响滑块和风格。")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).lineSpacing(3)
+            Toggle("允许单张在必要时再复看一次", isOn: $extended)
+            Text("默认关闭。开启后，仅在第一次复看实际修正结果时，再发送一张缩小预览；可能额外计费。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
                 Button("暂不使用", action: cancel).keyboardShortcut(.cancelAction)
-                Button("允许看图", action: allow).buttonStyle(.borderedProminent)
+                Button("允许看图") { allow(extended) }.buttonStyle(.borderedProminent)
             }
         }.padding(24).frame(width: 540)
     }
