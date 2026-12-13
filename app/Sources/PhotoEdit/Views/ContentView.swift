@@ -13,7 +13,9 @@ struct ContentView: View {
                     LibrarySidebar(store: store).frame(width: 216)
                     Divider()
                 }
-                if store.photos.isEmpty {
+                if store.showPhotoLiveReview {
+                    PhotoLiveReviewPanel(store: store)
+                } else if store.photos.isEmpty {
                     WelcomeView(store: store)
                 } else {
                     HSplitView {
@@ -30,7 +32,7 @@ struct ContentView: View {
                                     }
                             }
                             Divider()
-                            FilmstripView(store: store).frame(height: 136)
+                            FilmstripView(store: store).frame(minHeight: 150, idealHeight: 156, maxHeight: 174)
                         }.frame(minWidth: 560)
                         InspectorView(store: store).frame(minWidth: 320, idealWidth: 350, maxWidth: 390)
                             .disabled(store.current?.isMissing == true)
@@ -79,6 +81,7 @@ struct ContentView: View {
         .onChange(of: store.photos.count) { _, _ in store.scheduleCullForNewPhotos() }
         .sheet(isPresented: $store.showShortcuts) { ShortcutsSheet().preferredColorScheme(.dark) }
         .sheet(isPresented: $store.showAutoImport) { AutoImportSheet(store: store).preferredColorScheme(.dark) }
+        .sheet(isPresented: $store.showPhotoLive) { PhotoLiveSheet(store:store).preferredColorScheme(.dark) }
         .sheet(isPresented: $store.showExportOptions) { ExportSheet(store: store).preferredColorScheme(.dark) }
         .sheet(isPresented: $store.showExportFailures) { ExportFailureSheet(store: store).preferredColorScheme(.dark) }
         .sheet(isPresented: Binding(get: { store.settingsTab != nil }, set: { if !$0 { store.settingsTab = nil } })) {
@@ -264,6 +267,15 @@ private struct WorkspaceStatus: View {
                 Text("后台筛片 \(store.cullProgress)/\(store.photos.count)")
                     .font(.caption).monospacedDigit().lineLimit(1)
                 Button("停止筛片") { store.setCullBackground(false) }.font(.caption).buttonStyle(.link)
+            }
+            if store.photoLiveState.running {
+                Text(store.photoLiveState.paused ? "收片暂停" : (store.photoLiveState.active == 0 ? "收片中" : "后台处理 \(store.photoLiveState.active) 张")).font(.caption)
+                Text("本地成片 \(store.photoLiveLocallyExported)").font(.caption).foregroundStyle(.secondary)
+                if (store.photos.isEmpty || store.showPhotoLiveReview) && !store.photoLiveReview.isEmpty {
+                    Button("待复核 \(store.photoLiveReview.count)") { store.showPhotoLiveReview.toggle() }
+                        .font(.caption).buttonStyle(.link)
+                }
+                Button("照片直播") { store.showPhotoLive=true }.font(.caption).buttonStyle(.link)
             }
             if store.autoImport.enabled {
                 Text("自动导入：\((store.autoImport.folder as NSString).lastPathComponent)，已处理 \(store.autoImportCount) 张").font(.caption).lineLimit(1)
