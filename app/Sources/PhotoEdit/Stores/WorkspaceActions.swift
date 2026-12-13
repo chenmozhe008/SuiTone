@@ -4,10 +4,10 @@ extension WorkspaceStore {
     /// 一批算几张：首屏正好 6 格，后台补齐和「展开全部」也按这个粒度分批。
     static let styleTileBatch = 6
 
-    /// 首屏只算看得见的 6 款：先问推荐，再按推荐顺序出图；剩下的过一会儿补。
+    /// 首屏只算看得见的 6 款：先问推荐，再按推荐顺序出图。
     /// 之前一次算 34 款要 2 秒多，而首屏只显示 6 格，剩下的时间都是白等。
     func loadStyleTiles() {
-        guard !importing, inspectorTab == "adjust", let photo=current, photo.ready else{return}
+        guard !importing, inspectorTab == "adjust", styleFamily != "mine", let photo=current, photo.ready else{return}
         // 这一组首屏已经有了就不重复算；换照片时 tiles 会被清空，自然会重来。
         let headline = styleHeadline(for: styleFamily)
         if styleGuideAssetID == photo.assetID, headline.allSatisfy({ styleTiles[$0] != nil }) { return }
@@ -17,16 +17,10 @@ extension WorkspaceStore {
             await fetchStyleGuide(photo)
             guard !Task.isCancelled else { return }
             await fetchStyleTiles(photo, ids: styleHeadline(for: styleFamily))
-            guard !Task.isCancelled else { return }
-            // 用户多半还会点「展开全部」；等预览和滑块先跑完，再悄悄把下一批备好。
-            try? await Task.sleep(for: .milliseconds(900))
-            guard !Task.isCancelled, current?.assetID == photo.assetID else { return }
-            let next = styleOrder(for: styleFamily).map(\.id).filter { styleTiles[$0] == nil }
-            await fetchStyleTiles(photo, ids: Array(next.prefix(Self.styleTileBatch)))
         }
     }
 
-    /// 切换分组或展开全部时，把这一组还没算出来的补齐；每批 6 张，边算边显示。
+    /// 主动展开全部时，把这一组还没算出来的补齐；每批 6 张，边算边显示。
     func ensureStyleTiles(for family: String) {
         guard let photo = current, photo.ready else { return }
         let missing = styleOrder(for: family).map(\.id).filter { styleTiles[$0] == nil }
@@ -69,11 +63,27 @@ extension WorkspaceStore {
 
     /// 展示顺序：推荐的 6 款在前，其余沿用引擎原顺序，一款都不少。
     func styleOrder(for family: String) -> [StylePreset] {
-        let group = styles.filter { $0.creative == (family == "creative") }
-        guard let guide = currentStyleGuide else { return group }
+        let group: [StylePreset]
+        switch family {
+        case "recommended":
+            group = styles
+        case "natural", "creative":
+            group = styles.filter { $0.family == family }
+        default:
+            group = styles.filter { $0.category == family }
+        }
+        guard let guide = currentStyleGuide else {
+            if family == "recommended" {
+                let fallback = ["smart", "clean", "portra", "event_neutral", "bluehour", "studio_product"]
+                let index = Dictionary(uniqueKeysWithValues: fallback.enumerated().map { ($0.element, $0.offset) })
+                return group.filter { index[$0.id] != nil }.sorted { index[$0.id, default: 0] < index[$1.id, default: 0] }
+            }
+            return group
+        }
         let byID = Dictionary(uniqueKeysWithValues: group.map { ($0.id, $0) })
         let head = guide.ids(family).compactMap { byID[$0] }
         guard !head.isEmpty else { return group }
+        if family == "recommended" { return Array(head.prefix(Self.styleTileBatch)) }
         let picked = Set(head.map(\.id))
         return head + group.filter { !picked.contains($0.id) }
     }
@@ -279,7 +289,7 @@ extension WorkspaceStore {
 
     func refreshGrid() {
         guard grid else { return }
-        let ids = included.filter { $0.parameters != AdjustmentParameters() || $0.quality != QualitySettings() }.map(\.id)
+        let ids = included.filter { !$0.parameters.isOriginalLook || $0.quality != QualitySettings() }.map(\.id)
         Task {
             for id in ids {
                 guard let photo = photos.first(where: { $0.id == id }), photo.ready, photo.previewPath == nil else { continue }

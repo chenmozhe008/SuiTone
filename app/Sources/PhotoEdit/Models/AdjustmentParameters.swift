@@ -56,6 +56,12 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
     var saturation = 1.0
     var temperature = 0.0
     var tint = 0.0
+    /// 新照片采用线性白平衡；没有记录版本的旧调整按原来的 Lab 计算。
+    var whiteBalanceVersion = 2
+    var colorDensity = 0.0
+    var highlightRollOff = 0.0
+    var lutId = ""
+    var lutStrength = 1.0
     var highlights = 0.0
     var shadows = 0.0
     var effectStrength = 1.0
@@ -108,7 +114,13 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
     var hasColorAdjustments: Bool {
         var clean = self
         clean.rotation = 0; clean.angle = 0; clean.flip = ""; clean.crop = nil; clean.rotationExpanded = false
+        clean.whiteBalanceVersion = 2
         return clean != AdjustmentParameters()
+    }
+    var isOriginalLook: Bool {
+        var clean = self
+        clean.whiteBalanceVersion = 2
+        return clean == AdjustmentParameters()
     }
     var hasRegionReferenceMatch: Bool { regions.values.contains { $0.referenceCount > 0 } }
     var hasReferenceMatch: Bool { hasRegionReferenceMatch || skinMatch != nil }
@@ -117,6 +129,7 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
     enum CodingKeys:String,CodingKey {
         case water,waterVar,dehazeAmt,autoDehaze,skyHue,autumn,blackWhite,contrast,exposure,saturation
         case temperature,tint,highlights,shadows,effectStrength,skinProtect,smooth,bright,faceLight,skinDeyellow,skinRosy,skinSpotFade,groupFaceBalance,matchStrength,enabled,regions
+        case whiteBalanceVersion,colorDensity,highlightRollOff,lutId,lutStrength
         case shadowHue,shadowChroma,highlightHue,highlightChroma,midtoneHue,midtoneChroma,colorBalance,clarity,fade,hsl
         case whites,blacks,light,vibrance,texture,local,manualMasks
         case curves,sharpenAmount,sharpenRadius,sharpenDetail,sharpenMask,skinMatch
@@ -140,6 +153,17 @@ struct AdjustmentParameters: Codable, Equatable, Sendable {
         saturation=try c.decodeIfPresent(Double.self,forKey:.saturation) ?? saturation
         temperature=try c.decodeIfPresent(Double.self,forKey:.temperature) ?? temperature
         tint=try c.decodeIfPresent(Double.self,forKey:.tint) ?? tint
+        whiteBalanceVersion = try c.decodeIfPresent(Int.self, forKey: .whiteBalanceVersion) ?? 1
+        colorDensity = try c.decodeIfPresent(Double.self, forKey: .colorDensity) ?? 0
+        highlightRollOff = try c.decodeIfPresent(Double.self, forKey: .highlightRollOff) ?? 0
+        lutId = try c.decodeIfPresent(String.self, forKey: .lutId) ?? ""
+        lutStrength = try c.decodeIfPresent(Double.self, forKey: .lutStrength) ?? 1
+        guard [1, 2].contains(whiteBalanceVersion), (0...1).contains(colorDensity),
+              (0...1).contains(highlightRollOff), (0...1).contains(lutStrength),
+              lutId.isEmpty || (lutId.utf8.count == 64 && lutId.allSatisfy({ "0123456789abcdef".contains($0) })) else {
+            throw DecodingError.dataCorruptedError(forKey: .whiteBalanceVersion, in: c,
+                                                   debugDescription: "调色参数或 LUT 编号无效")
+        }
         highlights=try c.decodeIfPresent(Double.self,forKey:.highlights) ?? highlights
         shadows=try c.decodeIfPresent(Double.self,forKey:.shadows) ?? shadows
         effectStrength=try c.decodeIfPresent(Double.self,forKey:.effectStrength) ?? effectStrength

@@ -42,8 +42,8 @@ enum SyncGroup: String, CaseIterable, Identifiable {
     }
     var detail: String {
         switch self {
-        case .light: "曝光、对比、高光、阴影、白色、黑色"
-        case .color: "色温、色调、饱和、鲜艳度"
+        case .light: "曝光、对比、高光与滚降、阴影、白色、黑色"
+        case .color: "色温、色调、饱和、色彩密度、八色混色、LUT"
         case .look: "分离色调、褪色、质感、风格强度"
         case .dehaze: "不勾选时每张保留自己的去雾强度"
         case .portrait: "肤色保护、磨皮、提亮"
@@ -62,13 +62,17 @@ extension AdjustmentParameters {
         case .light:
             exposure = source.exposure; light = source.light; contrast = source.contrast
             highlights = source.highlights; shadows = source.shadows
+            highlightRollOff = source.highlightRollOff; curves = source.curves
             whites = source.whites; blacks = source.blacks; blackWhite = source.blackWhite
         case .color:
             temperature = source.temperature; tint = source.tint
+            whiteBalanceVersion = source.whiteBalanceVersion; colorDensity = source.colorDensity; hsl = source.hsl
+            lutId = source.lutId; lutStrength = source.lutStrength
             saturation = source.saturation; vibrance = source.vibrance
         case .look:
             shadowHue = source.shadowHue; shadowChroma = source.shadowChroma
             highlightHue = source.highlightHue; highlightChroma = source.highlightChroma
+            midtoneHue = source.midtoneHue; midtoneChroma = source.midtoneChroma; colorBalance = source.colorBalance
             fade = source.fade; texture = source.texture
             effectStrength = source.effectStrength; matchStrength = source.matchStrength
         case .dehaze:

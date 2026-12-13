@@ -660,7 +660,7 @@ private struct ExpandableNotesRow: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 12)
-                    Text("查看实际调整（\(notes.count) 项）")
+                    Text("查看画面分析与实际调整")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Spacer()

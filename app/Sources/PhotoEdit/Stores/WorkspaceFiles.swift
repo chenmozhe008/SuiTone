@@ -156,7 +156,8 @@ extension WorkspaceStore {
         }
         defer { progressTask.cancel() }
         do {
-            var options = options; options.lut = false
+            var options = options
+            if options.format == "raw_xmp" { options.lut = false }
             let items: [[String: Any]] = try jobs.map { job in
                 ["id": job.photo.assetID, "output_index": job.index,
                  "params": try EngineClient.object(job.photo.parameters), "quality": try EngineClient.object(job.photo.quality)]

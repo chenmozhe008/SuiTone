@@ -12,7 +12,7 @@ extension WorkspaceStore {
             defer { topazTask = nil }
             do {
                 struct Rendered: Decodable { var path: String }
-                let pristine = photo.parameters == AdjustmentParameters() && photo.operations.isEmpty
+                let pristine = photo.parameters.isOriginalLook && photo.operations.isEmpty
                 let source: URL
                 if pristine {
                     source = URL(fileURLWithPath: photo.imported.path)

@@ -235,7 +235,7 @@ extension WorkspaceStore {
                     guard let saved = savedByPath[item.path] else { continue }
                     struct Restored: Decodable { var id: String; var params: AdjustmentParameters }
                     var restored: Restored?
-                    if !(saved.operations.isEmpty && saved.parameters == AdjustmentParameters()) {
+                    if !(saved.operations.isEmpty && saved.parameters.isOriginalLook) {
                         restored = try? await engine.request("restore", body: ["path": item.path,
                                                                               "params": try EngineClient.object(saved.parameters),
                                                                               "operations": try saved.operations.map(EngineClient.object)])

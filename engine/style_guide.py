@@ -1,6 +1,6 @@
 """按照片内容给风格排序：本机规则，毫秒级，结果可解释。
 
-只决定首屏的顺序，不删除任何风格；用户展开全部时仍能看到 34 款。
+只决定首屏的顺序，不删除任何风格；其余风格按分类浏览。
 """
 from smart import STYLES, STYLE_SCENES, describe
 
@@ -73,9 +73,28 @@ def rank(stats, family, scene=None):
     return ids[:HEADLINE]
 
 
+def rank_recommended(stats, scene=None):
+    """跨组推荐，保留智能自然作比较；同分类至多两款。"""
+    scene = scene or scene_of(stats)
+    picked = ['smart']
+    # 不把兜底「智能自然」占用任何分类名额。
+    counts = {}
+    scored = sorted(enumerate(STYLES), key=lambda item: (-_score(item[1], scene, stats), item[0]))
+    for _, style in scored:
+        if style['id'] in picked or style['id'] == 'true': continue
+        if scene == 'portrait' and style['params'].get('skin_protect', True) is False: continue
+        group = style['category']
+        if counts.get(group, 0) >= 2: continue
+        picked.append(style['id'])
+        counts[group] = counts.get(group, 0) + 1
+        if len(picked) == HEADLINE: break
+    return picked
+
+
 def recommend(analysis):
     """给一张照片的分组推荐：轻微调整和风格化各 6 款，外加一句理由。"""
     stats = describe(analysis)
     scene = scene_of(stats)
     return dict(scene=scene, scene_title=SCENE_TITLES[scene], reason=REASONS[scene],
-                natural=rank(stats, 'natural', scene), creative=rank(stats, 'creative', scene))
+                natural=rank(stats, 'natural', scene), creative=rank(stats, 'creative', scene),
+                recommended=rank_recommended(stats, scene))

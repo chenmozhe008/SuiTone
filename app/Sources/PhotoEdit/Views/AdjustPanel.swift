@@ -10,6 +10,14 @@ struct AdjustPanel: View {
     @State private var wheelsExpanded = false
     @State private var sharpExpanded = false
 
+    init(store: WorkspaceStore) {
+        self.store = store
+        // 定位某项调整时，从第一帧就展示相应分组，避免先折叠再撑开。
+        if let focus = store.toneControlFocus, store.currentID == focus.photoID {
+            _expanded = State(initialValue: [focus.destination.group])
+        }
+    }
+
     private var styles: [StylePreset] {
         store.styleOrder(for: store.styleFamily)
     }
@@ -56,7 +64,7 @@ struct AdjustPanel: View {
                     localSection(region)
                 } else {
                     if store.targets.count > 1, let photo = store.current {
-                        Text("已选择 \(store.targets.count) 张照片。风格预览以第一张「\(photo.imported.name)」为例，调整作用于所选照片。")
+                        Text("已选 \(store.targets.count) 张。风格应用到所选照片，滑块和 LUT 只调整当前的「\(photo.imported.name)」。")
                             .font(.callout).fixedSize(horizontal: false, vertical: true)
                             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.blue.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
@@ -66,6 +74,8 @@ struct AdjustPanel: View {
                         slider("曝光", \.exposure, -3...3, reset: 0) { String(format: "%+.1f", $0) }
                         slider("对比", \.contrast, 0...2, reset: 0) { String(format: "%.0f", $0 * 100) }
                         slider("高光", \.highlights, -1...1, reset: 0)
+                        slider("高光柔化", \.highlightRollOff, 0...1, reset: 0) { String(format: "%.0f%%", $0 * 100) }
+                            .help("平滑收住亮部层次，避免亮处变成一片白。")
                         slider("阴影", \.shadows, -1...1, reset: 0)
                         slider("白色", \.whites, -1...1, reset: 0)
                         slider("黑色", \.blacks, -1...1, reset: 0)
@@ -75,6 +85,9 @@ struct AdjustPanel: View {
                         slider("色温", \.temperature, -1...1, reset: 0)
                         slider("色调", \.tint, -1...1, reset: 0)
                         slider("饱和", \.saturation, 0...2, reset: 1) { String(format: "%+.0f", ($0 - 1) * 100) }
+                        slider("色彩密度", \.colorDensity, 0...1, reset: 0) { String(format: "%.0f%%", $0 * 100) }
+                            .help("让浓色更沉稳，尽量保留中性灰与肤色。")
+                        LookupTableControl(store: store)
                         ColorAdjustmentTools(store: store, mixExpanded: $mixExpanded, wheelsExpanded: $wheelsExpanded)
                     }.id(ToneControlDestination.color)
                     group("texture", "质感", master: \.texture, auto: false, detail: "暗角、柔光、颗粒") {
@@ -167,18 +180,34 @@ struct AdjustPanel: View {
 
     private var styleSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("风格").font(.headline)
-            SegmentedChoice(options: [
-                .init(value: "natural", title: "轻微调整"),
-                .init(value: "creative", title: "风格化调整"),
-                .init(value: "mine", title: "我的风格")
-            ], selection: $store.styleFamily, height: 40, disabled: store.controlsBlocked)
-                .onChange(of: store.styleFamily) { _, family in
-                    expandedStyles = false
-                    // 这一组首屏还没算过就先算，别等展开才发现是空的。
-                    store.loadStyleTiles()
-                    store.ensureStyleTiles(for: family)
-                }
+            HStack {
+                Text("风格").font(.headline)
+                Spacer(minLength: 8)
+                Menu {
+                    styleGroup("智能推荐", "recommended")
+                    Divider()
+                    styleGroup("人像清新", "portrait")
+                    styleGroup("胶片模拟", "film")
+                    styleGroup("商业活动", "event")
+                    styleGroup("风光城市", "landscape")
+                    styleGroup("美食静物", "still")
+                    styleGroup("轻修黑白", "monochrome")
+                    Divider()
+                    styleGroup("我的风格", "mine")
+                    Menu("按调整类型浏览") {
+                        styleGroup("轻微调整", "natural")
+                        styleGroup("风格化调整", "creative")
+                    }
+                } label: {
+                    Text(styleGroupTitle).lineLimit(1)
+                }.fixedSize().controlSize(.small).disabled(store.controlsBlocked)
+                    .accessibilityLabel("选择风格分组")
+            }
+            .onChange(of: store.styleFamily) { _, _ in
+                expandedStyles = false
+                store.styleFillTask?.cancel()
+                store.loadStyleTiles()
+            }
             if store.styleFamily == "mine" {
                 myStyles.disabled(store.importing)
             } else {
@@ -196,6 +225,7 @@ struct AdjustPanel: View {
                     Button {
                         withAnimation(.easeOut(duration: 0.2)) { expandedStyles.toggle() }
                         if expandedStyles { store.ensureStyleTiles(for: store.styleFamily) }
+                        else { store.styleFillTask?.cancel() }
                     } label: {
                         HStack(spacing: 6) {
                             Text(expandedStyles ? "收起" : "展开全部 \(styles.count) 款")
@@ -208,6 +238,22 @@ struct AdjustPanel: View {
                 }
             }
             slider("强度", \.effectStrength, 0...1, reset: 1) { String(format: "%.0f", $0 * 100) }
+        }
+    }
+
+    private var styleGroupTitle: String {
+        ["recommended": "智能推荐", "portrait": "人像清新", "film": "胶片模拟",
+         "event": "商业活动", "landscape": "风光城市", "still": "美食静物",
+         "monochrome": "轻修黑白", "mine": "我的风格",
+         "natural": "轻微调整", "creative": "风格化调整"][store.styleFamily] ?? "智能推荐"
+    }
+
+    private func styleGroup(_ title: String, _ id: String) -> some View {
+        Button {
+            store.styleFamily = id
+        } label: {
+            if store.styleFamily == id { Label(title, systemImage: "checkmark") }
+            else { Text(title) }
         }
     }
 
@@ -238,7 +284,10 @@ struct AdjustPanel: View {
                            loading: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Group {
-                if let tile { LocalPhoto(path: tile, fill: true) }
+                if let tile {
+                    // 风格比较要看同一个完整构图；居中铺满会把人像上方的眼睛裁掉。
+                    Color.clear.overlay { LocalPhoto(path: tile) }
+                }
                 else if loading {
                     // 还在算：给个明确的占位，而不是一张会突然被替换的图标。
                     ZStack {
@@ -247,7 +296,7 @@ struct AdjustPanel: View {
                     }
                 }
                 else { Image(systemName: icon).font(.title3).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity) }
-            }.frame(height: 58).frame(maxWidth: .infinity).background(Color(white: 0.11))
+            }.frame(height: 76).frame(maxWidth: .infinity).background(Color(white: 0.11))
             Text(title).font(.callout).lineLimit(1).padding(.horizontal, 8).padding(.vertical, 6)
         }.background(Color(white: 0.2), in: RoundedRectangle(cornerRadius: 8))
             .clipShape(RoundedRectangle(cornerRadius: 8))
