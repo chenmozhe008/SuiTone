@@ -4,7 +4,20 @@ struct FilmstripView: View {
     @Bindable var store: WorkspaceStore
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) { store.filmstripCollapsed.toggle() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: store.filmstripCollapsed ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(store.filmstripCollapsed ? "展开胶片条" : "收起")
+                        .font(.caption)
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6).padding(.vertical, 3)
+                .background(Color(white: 0.19), in: RoundedRectangle(cornerRadius: 5))
+            }.buttonStyle(.plain).help(store.filmstripCollapsed ? "展开底部胶片条" : "收起胶片条，放大照片视野")
             if store.targets.count > 1 {
                 Text("已选 \(store.targets.count) 张").fontWeight(.semibold)
                 Button("同步…") { store.showSyncOptions = true }.disabled(store.controlsBlocked)
@@ -14,7 +27,7 @@ struct FilmstripView: View {
             } else {
                 Text("当前 1 张").foregroundStyle(.secondary)
             }
-            Spacer(minLength: 12)
+            Spacer(minLength: 10)
             Button("筛片建议…") { store.showCull = true }.disabled(store.controlsBlocked || store.photos.count < 2)
                 .help("查闭眼、虚焦和连拍，你确认后再标记")
             if !store.photoLiveReview.isEmpty {
@@ -22,7 +35,8 @@ struct FilmstripView: View {
                     .buttonStyle(.link).layoutPriority(1)
             }
             PhotoFilterBar(store: store)
-        }.font(.callout).padding(.horizontal, 18).padding(.top, 10)
+        }.font(.callout).padding(.horizontal, 14).frame(height: 34)
+        if !store.filmstripCollapsed {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 10) {
@@ -81,6 +95,7 @@ struct FilmstripView: View {
                 }.padding(.horizontal, 18).padding(.top, 12)
             }.scrollIndicators(.hidden)
                 .onChange(of: store.currentID) { _, id in if let id { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .center) } } }
+        }
         }
         }.background(Color(white: 0.12))
     }

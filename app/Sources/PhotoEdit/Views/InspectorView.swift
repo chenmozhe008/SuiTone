@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// 右栏：「对话」（默认）和「调整」两页；修复、画质由画布工具栏进入，点「完成」回到原来的页。
+/// 右栏：「对话」「调整」「改图」三主工作区常驻保活（切换不销毁、不丢滚动位置）；
+/// 裁切、移除、抠图、画质由画布工具栏进入，点「返回」回到原来的主工作区。
 struct InspectorView: View {
     @Bindable var store: WorkspaceStore
-    private static let titles = ["repair": "移除杂物", "quality": "画质增强", "cutout": "抠图", "selection": "选区", "aiedit": "AI 改图", "crop": "裁切与旋转"]
+    private static let titles = ["repair": "移除杂物", "quality": "画质增强", "cutout": "抠图", "selection": "选区", "crop": "裁切与旋转"]
     private var toolMode: Bool { Self.titles[store.inspectorTab] != nil }
     var body: some View {
         VStack(spacing: 0) {
@@ -20,34 +21,59 @@ struct InspectorView: View {
                     if store.inspectorTab == "crop", store.cropEditing {
                         Text("回车应用").font(.caption).foregroundStyle(.secondary)
                     }
-                }.padding(.horizontal, 16).frame(height: 58)
+                }.padding(.horizontal, 14).frame(height: 46)
             } else {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     mainTab("对话", icon: "bubble.left.and.bubble.right", id: "chat")
                     mainTab("调整", icon: "slider.horizontal.3", id: "adjust")
-                }.padding(.horizontal, 16).frame(height: 58)
+                    mainTab("AI 改图", icon: "sparkles", id: "aiedit", isAI: true)
+                }.padding(.horizontal, 12).frame(height: 46)
                 if let layer = store.scopedLayer {
                     HStack {
                         Text("正在单独调整：\(layer.name)").lineLimit(1)
                         Spacer()
-                        Button("回到整张") { store.exitLayerScope() }.buttonStyle(.plain)
-                    }.font(.callout).padding(.horizontal, 16).frame(height: 32)
-                        .background(ToolAccent.blue.border.opacity(0.11))
+                        Button("返回图层") {
+                            store.exitLayerScope()
+                            store.floatingEditLayers = true
+                            store.inspectorTab = "aiedit"
+                        }.buttonStyle(.plain).foregroundStyle(Color(red: 0.62, green: 0.86, blue: 1))
+                    }.font(.callout).padding(.horizontal, 14).frame(height: 30)
+                        .background(ToolAccent.blue.border.opacity(0.14))
                 }
             }
             Divider()
-            switch store.inspectorTab {
-            case "repair": RepairPanel(store: store)
-            case "quality": QualityPanel(store: store)
-            case "cutout": CutoutPanel(store: store)
-            case "selection": SelectionPanel(store: store)
-            case "aiedit": AIEditPanel(store: store)
-            case "crop": CropPanel(store: store)
-            case "adjust":
-                if let layer = store.scopedLayer {
-                    LayerAdjustPanel(store: store, layer: layer).id((store.current?.assetID ?? "") + layer.id.uuidString)
-                } else { AdjustPanel(store: store) }
-            default: AssistantPanel(store: store)
+            ZStack {
+                // 三大主工作区常驻保活：切页不销毁视图树，彻底保留对话滚动位置、调整子分区与改图草稿。
+                AssistantPanel(store: store)
+                    .opacity(!toolMode && store.inspectorTab == "chat" ? 1 : 0)
+                    .allowsHitTesting(!toolMode && store.inspectorTab == "chat")
+                Group {
+                    if let layer = store.scopedLayer {
+                        LayerAdjustPanel(store: store, layer: layer).id((store.current?.assetID ?? "") + layer.id.uuidString)
+                    } else {
+                        AdjustPanel(store: store)
+                    }
+                }
+                    .opacity(!toolMode && store.inspectorTab == "adjust" ? 1 : 0)
+                    .allowsHitTesting(!toolMode && store.inspectorTab == "adjust")
+                AIEditWorkspacePanel(store: store)
+                    .opacity(!toolMode && store.inspectorTab == "aiedit" ? 1 : 0)
+                    .allowsHitTesting(!toolMode && store.inspectorTab == "aiedit")
+
+                if toolMode {
+                    Group {
+                        switch store.inspectorTab {
+                        case "repair": RepairPanel(store: store)
+                        case "quality": QualityPanel(store: store)
+                        case "cutout": CutoutPanel(store: store)
+                        case "selection": SelectionPanel(store: store)
+                        case "crop": CropPanel(store: store)
+                        default: EmptyView()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(white: 0.15))
+                }
             }
         }.background(Color(white: 0.15))
             .onChange(of: store.inspectorTab) { old, tab in
@@ -57,47 +83,66 @@ struct InspectorView: View {
                     store.stopTargetedMix(); store.stopSharpDetail()
                     store.toneControlFocus = nil
                 }
-                let keepPanel = store.floatingEditOpen && ["chat", "adjust"].contains(tab)
-                if !keepPanel {
+                let isMain = ["chat", "adjust", "aiedit"].contains(tab)
+                if !isMain {
                     if store.floatingEditOpen { store.closeFloatingEdit() }
                     store.finishRepairTransition(to: tab)
                 }
                 if old == "adjust" { store.portraitEditingPhotoID = nil }
                 if old == "cutout" { store.clearRepairSelection() }
-                if !keepPanel { store.repairEnabled = ["repair", "cutout", "selection"].contains(tab) }
+                if tab == "aiedit" {
+                    store.grid = false
+                    store.exitLayerScope()
+                    if !store.floatingEditLayers {
+                        store.openAISelection()
+                    } else {
+                        store.repairEnabled = false
+                    }
+                    if !store.selectionParts.isEmpty, store.selectionOverlay == nil { store.refreshSelection() }
+                } else if isMain {
+                    // 切回对话或调整时暂停画布标注，但保留已标好的标记，切回改图可接着用。
+                    store.finishAnnotationText()
+                    store.repairEnabled = false
+                } else {
+                    store.repairEnabled = ["repair", "cutout", "selection"].contains(tab)
+                }
                 if !store.compareAvailable { store.splitCompare = false }
                 store.cutoutPreview = nil; store.cutoutSnapshot = nil
                 if tab == "cutout" { store.repairTool = "object" }
                 store.overlay = ""; store.showOriginal = false; store.localRegion = nil
-                if tab == "chat" || tab == "adjust" { store.lastMainTab = tab }
+                if isMain { store.lastMainTab = tab }
                 if Self.titles[tab] != nil { store.grid = false }
                 if tab == "adjust" { store.loadStyleTiles(); if store.analysis == nil { store.loadAnalysis() } }
-                // 离开裁切页：还框着就先按框应用，然后把框整个撤掉——
-                // 换到别的页还留着裁切框，会让人以为裁切还开着、点一下又进去了。
                 if old == "crop", tab != "crop" {
                     if store.cropEditing { store.commitCrop() }
                     store.cropEditing = false
                     store.cropDraft = nil
                 }
-                // 离开 AI 改图页：那一轮的选区和临时版本预览都撤掉，回到正常画面。
-                // 切到选区／移除页不算离开——这几个页签共用同一批选区。
-                if old == "aiedit", !["selection", "repair"].contains(tab) { store.leaveAIEdit() }
-                // 进 AI 改图页也要把已有选区画出来，不然不知道这次会改哪一块。
-                if tab == "aiedit", !store.selectionParts.isEmpty, store.selectionOverlay == nil { store.refreshSelection() }
+                if old == "aiedit", !isMain, !["selection", "repair"].contains(tab) { store.leaveAIEdit() }
             }
     }
 
-    private func mainTab(_ title: String, icon: String, id: String) -> some View {
+    private func mainTab(_ title: String, icon: String, id: String, isAI: Bool = false) -> some View {
         let selected = store.inspectorTab == id
         return Button {
             store.finishEditing()
             store.inspectorTab = id
         } label: {
-            Label(title, systemImage: icon).font(.body.weight(.semibold))
-                .frame(maxWidth: .infinity).frame(height: 36)
-                .foregroundStyle(selected ? Color.white : Color(white: 0.82))
-                .background(selected ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color(white: 0.24), in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(selected ? ToolAccent.blue.border.opacity(0.55) : Color.white.opacity(0.10)))
+            Label(title, systemImage: icon).font(.callout.weight(.semibold))
+                .frame(maxWidth: .infinity).frame(height: 32)
+                .foregroundStyle(selected ? Color.white : Color(white: 0.80))
+                .background {
+                    if selected {
+                        if isAI {
+                            RoundedRectangle(cornerRadius: 8).fill(ToolAccent.ai.fill)
+                        } else {
+                            RoundedRectangle(cornerRadius: 8).fill(Color(red: 0.18, green: 0.42, blue: 0.57))
+                        }
+                    } else {
+                        RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.22))
+                    }
+                }
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? (isAI ? ToolAccent.ai.border.opacity(0.65) : ToolAccent.blue.border.opacity(0.55)) : Color.white.opacity(0.08)))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
             .disabled(store.busy || (store.importing && !store.canReviewDuringImport) || store.repairDraft != nil)

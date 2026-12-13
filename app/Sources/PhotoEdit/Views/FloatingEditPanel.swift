@@ -1,120 +1,219 @@
 import SwiftUI
 
-/// 画布内的浮窗，不替换检查器。只有胶囊和面板本身接收鼠标。
-struct FloatingEditPanel: View {
+/// 右栏「AI 改图」全高宽敞工作区（支持自由拉宽 340~520px），顶部双切「即梦 / AI 改图」与「分层画布」。
+struct AIEditWorkspacePanel: View {
     @Bindable var store: WorkspaceStore
-    @State private var displacement: CGSize = .zero
-    @GestureState private var dragging: CGSize = .zero
-    @State private var panelHeight: CGFloat = 0
-    @State private var contentHeight: CGFloat = 230
     @State private var options = FloatingEditOptions()
-    @State private var minimized = false
 
     var body: some View {
-        GeometryReader { canvas in
-            let inset: CGFloat = 18
-            let width = max(0, min(326, canvas.size.width - inset * 2))
-            let availableHeight = max(0, canvas.size.height - inset * 2)
-            if store.floatingEditOpen {
-                VStack(spacing: 0) {
-                    HStack(spacing: 5) {
-                        tab("改图", layers: false)
-                        tab("分层", layers: true)
-                        Spacer()
-                        Image(systemName: "line.3.horizontal")
-                            .foregroundStyle(.secondary)
-                            .font(.system(size: 11))
-                            .frame(minWidth: 40, maxWidth: .infinity, minHeight: 26)
-                            .contentShape(Rectangle())
-                            .gesture(
-                                DragGesture(coordinateSpace: .named("floating-edit-canvas"))
-                                    .updating($dragging) { event, value, _ in value = event.translation }
-                                    .onEnded { event in
-                                        displacement = bounded(event.translation, canvas.size, width, min(panelHeight, availableHeight))
-                                    }
-                            )
-                            .help("拖动小窗")
-                            .accessibilityHidden(true)
-                        Button { withAnimation(.easeOut(duration: 0.16)) { minimized.toggle() } } label: {
-                            Image(systemName: minimized ? "chevron.up" : "chevron.down").frame(width: 24, height: 24)
-                        }.buttonStyle(.plain).foregroundStyle(.secondary)
-                            .help(minimized ? "展开改图小窗" : "收起小窗方便在图上标记（不退出标记状态）")
-                        Button { minimized = false; store.closeFloatingEdit() } label: {
-                            Image(systemName: "xmark").frame(width: 24, height: 24)
-                        }.buttonStyle(.plain).foregroundStyle(.secondary)
-                            .accessibilityLabel("收起 AI 改图")
-                    }.padding(.horizontal, 12).frame(height: 40)
-                    if !minimized {
-                        Divider()
-                        ScrollView {
-                            Group {
-                                if store.floatingEditLayers { LayerPalette(store: store) }
-                                else { AIEditPanel(store: store, compactOptions: options) }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
-                        }.scrollBounceBehavior(.basedOnSize)
-                            .frame(height: min(contentHeight, max(0, availableHeight - 41)))
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                subTab("AI 改图", icon: "sparkles", layers: false)
+                subTab("分层画布", icon: "square.3.layers.3d", layers: true)
+                Spacer(minLength: 4)
+                Text(store.floatingEditLayers ? "拖动照片移动主体" : "下方工具条点选标记")
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .padding(.horizontal, 12).frame(height: 38)
+            .background(Color(white: 0.14))
+            Divider()
+            ScrollView {
+                Group {
+                    if store.floatingEditLayers {
+                        LayerPalette(store: store)
+                    } else {
+                        AIEditPanel(store: store, compactOptions: options)
                     }
                 }
-                .frame(width: width)
-                .background(Color(white: 0.15), in: RoundedRectangle(cornerRadius: 14))
-                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.12)).allowsHitTesting(false) }
-                .shadow(color: .black.opacity(0.42), radius: 16, x: 0, y: 8)
-                .background {
-                    GeometryReader { size in
-                        Color.clear
-                            .onChange(of: size.size.height, initial: true) { _, height in panelHeight = height }
-                    }.allowsHitTesting(false)
-                }
-                .offset(bounded(dragging, canvas.size, width, min(panelHeight, availableHeight)))
-                .padding(inset)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-            } else {
-                Button { store.openFloatingEdit() } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "sparkle").foregroundStyle(ToolAccent.ai.text)
-                        Text("AI 改图")
-                    }
-                    .font(.callout.weight(.medium))
-                    .padding(.horizontal, 12).frame(height: 28)
-                    .background(ToolAccent.idleFill, in: Capsule())
-                    .overlay { Capsule().strokeBorder(ToolAccent.idleBorder) }
-                }.buttonStyle(.plain)
-                    .disabled(store.controlsBlocked || store.current == nil || store.current?.isMissing == true)
-                    .padding(inset)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
             }
         }
-        .coordinateSpace(name: "floating-edit-canvas")
         .onChange(of: store.currentID) { _, _ in options.references.removeAll() }
     }
 
-    private func tab(_ title: String, layers: Bool) -> some View {
+    private func subTab(_ title: String, icon: String, layers: Bool) -> some View {
         let selected = store.floatingEditLayers == layers
         return Button {
-            if layers && store.repairEnabled && store.selectionForAI { store.endFloatingSelection() }
-            if !layers {
+            if layers {
+                store.finishAnnotationText()
+                store.repairEnabled = false
+                store.floatingEditLayers = true
+            } else {
                 store.exitLayerScope()
                 store.floatingEditLayers = false
-                store.beginFloatingSelection()
-            } else {
-                store.floatingEditLayers = true
+                store.openAISelection()
             }
-            minimized = false
         } label: {
-            Text(title).font(.callout.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Color.white : .secondary)
-                .padding(.horizontal, 10).frame(height: 26)
-                .background(selected ? ToolAccent.idleFill : .clear, in: RoundedRectangle(cornerRadius: 6))
+            Label(title, systemImage: icon)
+                .font(.caption.weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Color.white : Color(white: 0.72))
+                .padding(.horizontal, 9).frame(height: 25)
+                .background(selected ? Color(white: 0.25) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
+}
 
-    private func bounded(_ delta: CGSize, _ canvas: CGSize, _ width: CGFloat, _ height: CGFloat) -> CGSize {
-        let horizontal = max(0, canvas.width - width - 36)
-        let vertical = max(0, canvas.height - height - 36)
-        return CGSize(width: min(0, max(-horizontal, displacement.width + delta.width)),
-                      height: min(0, max(-vertical, displacement.height + delta.height)))
+/// Adobe Photoshop 风格画布底部极薄上下文工具条：
+/// 仅在「AI 改图」模式下居中浮于照片下沿，绝不遮挡画面主体，且支持自由拖动。
+struct CanvasContextualBar: View {
+    @Bindable var store: WorkspaceStore
+    @State private var offset: CGSize = .zero
+    @GestureState private var dragging: CGSize = .zero
+
+    private struct BarTool: Identifiable {
+        let id: String
+        let title: String
+        let icon: String
+        let tip: String
+    }
+
+    private var tools: [BarTool] {
+        if store.supportsJimengSelection {
+            return [
+                BarTool(id: "mark", title: "标记", icon: "plus.viewfinder", tip: "点一下标出物件，拖一下框出区域，自动编号「标记1」"),
+                BarTool(id: "brush", title: "画笔", icon: "paintbrush.pointed", tip: "涂抹要改的位置"),
+                BarTool(id: "lasso", title: "圈选", icon: "lasso", tip: "沿边缘圈一圈，松手闭合"),
+                BarTool(id: "ink", title: "涂画", icon: "pencil.tip", tip: "在画面上画线说明修改方向"),
+                BarTool(id: "arrow", title: "箭头", icon: "arrow.up.right", tip: "拖出箭头指出修改位置"),
+                BarTool(id: "text", title: "文字", icon: "textformat", tip: "双击空白写批注文字"),
+            ]
+        }
+        return [
+            BarTool(id: "box", title: "方框", icon: "rectangle.dashed", tip: "拖出方框限定修改区域"),
+            BarTool(id: "brush", title: "画笔", icon: "paintbrush.pointed", tip: "涂抹要改的位置"),
+            BarTool(id: "lasso", title: "套索", icon: "lasso", tip: "沿外沿圈选区域"),
+            BarTool(id: "object", title: "点选", icon: "hand.point.up.left", tip: "点一下自动选中物体轮廓"),
+        ]
+    }
+
+    private var hasAnyMarks: Bool {
+        !store.selectionParts.isEmpty || !store.aiAnnotations.isEmpty
+    }
+
+    var body: some View {
+        VStack {
+            Spacer()
+            HStack(spacing: 4) {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 5).frame(height: 26)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture()
+                            .updating($dragging) { value, state, _ in state = value.translation }
+                            .onEnded { value in
+                                offset = CGSize(width: offset.width + value.translation.width,
+                                                height: offset.height + value.translation.height)
+                            }
+                    )
+                    .help("拖动工具条位置")
+
+                if store.floatingEditLayers {
+                    layerControls
+                } else {
+                    markingControls
+                }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .background(Color(white: 0.13).opacity(0.95), in: RoundedRectangle(cornerRadius: 11))
+            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.white.opacity(0.14)))
+            .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+            .offset(x: offset.width + dragging.width, y: offset.height + dragging.height)
+            .padding(.bottom, 14)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private var markingControls: some View {
+        ForEach(tools) { tool in
+            let active = store.repairEnabled && store.selectionForAI && store.repairTool == tool.id
+            Button {
+                if active {
+                    store.finishAnnotationText()
+                    store.repairEnabled = false
+                } else {
+                    store.openAISelection()
+                    store.repairTool = tool.id
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: tool.icon).font(.system(size: 11, weight: .medium))
+                    Text(tool.title).font(.caption.weight(active ? .semibold : .regular))
+                }
+                .foregroundStyle(active ? Color.white : Color(white: 0.80))
+                .padding(.horizontal, 8).frame(height: 26)
+                .background(active ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain).help(tool.tip)
+        }
+
+        if store.supportsJimengSelection && store.repairEnabled && ["ink", "arrow", "text"].contains(store.repairTool) {
+            Divider().frame(height: 16).padding(.horizontal, 2)
+            HStack(spacing: 5) {
+                ForEach(["red", "yellow", "green", "blue", "white"], id: \.self) { color in
+                    let tint: Color = ["red": .red, "yellow": .yellow, "green": .green, "blue": .cyan, "white": .white][color] ?? .white
+                    Button { store.changeAnnotationColor(color) } label: {
+                        Circle().fill(tint).frame(width: 13, height: 13)
+                            .overlay(Circle().stroke(.white, lineWidth: store.annotationColor == color ? 1.8 : 0))
+                    }.buttonStyle(.plain)
+                }
+            }.padding(.horizontal, 2)
+        } else if store.repairEnabled && store.repairTool == "brush" {
+            Divider().frame(height: 16).padding(.horizontal, 2)
+            Slider(value: $store.brushSize, in: 0.005...0.08).controlSize(.mini).frame(width: 68)
+                .help("笔刷大小")
+        }
+
+        if hasAnyMarks {
+            Divider().frame(height: 16).padding(.horizontal, 2)
+            Button {
+                store.clearRepairSelection()
+                store.clearAnnotations()
+            } label: {
+                Image(systemName: "trash").font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).help("清除全部标记与批注")
+        }
+    }
+
+    @ViewBuilder
+    private var layerControls: some View {
+        if let active = store.activeLayer {
+            Text("\(active.name) · 直接拖动")
+                .font(.caption).foregroundStyle(Color(red: 0.62, green: 0.86, blue: 1))
+                .padding(.horizontal, 6)
+            Divider().frame(height: 16)
+            Button {
+                store.setLayerScope(active)
+            } label: {
+                Text("仅调此层").font(.caption.weight(.medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8).frame(height: 26)
+                    .background(Color(red: 0.18, green: 0.42, blue: 0.57), in: RoundedRectangle(cornerRadius: 7))
+            }.buttonStyle(.plain)
+            Button {
+                store.flipLocalShadow()
+            } label: {
+                Label(store.layerRecipe?.shadow == true ? "取消投影" : "融合光影", systemImage: "sparkles").font(.caption.weight(.medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8).frame(height: 26)
+                    .background(ToolAccent.ai.fill, in: RoundedRectangle(cornerRadius: 7))
+            }.buttonStyle(.plain).disabled(store.layerTask != nil || store.controlsBlocked)
+            Button {
+                store.editLayer(active.id, title: "复位图层") { $0.x = 0; $0.y = 0; $0.scale = 1 }
+            } label: {
+                Text("复位").font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 6).frame(height: 26)
+            }.buttonStyle(.plain)
+        } else {
+            Text("在右侧点击「本机分层」或「AI 拆层」开始编辑图层")
+                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 6)
+        }
     }
 }

@@ -13,6 +13,7 @@ struct AdjustPanel: View {
 
     @Bindable var store: WorkspaceStore
     @State private var subTab: AdjustSubTab = .basic
+    @State private var forceShowPortrait = false
     @State private var expandedStyles = false
     @State private var expanded: Set<String> = ["light", "color"]
     @State private var curvesExpanded = true
@@ -78,8 +79,22 @@ struct AdjustPanel: View {
                 .onChange(of: store.localRegion) { _, region in
                     if region != nil { subTab = .local }
                 }
+                .onChange(of: store.currentID) { _, _ in
+                    forceShowPortrait = false
+                    if subTab == .portrait && !showPortraitTab {
+                        subTab = .basic
+                    }
+                }
             }
         }
+    }
+
+    private var showPortraitTab: Bool {
+        store.canEditPortrait || tabHasEdits(.portrait) || forceShowPortrait
+    }
+
+    private var visibleSubTabs: [AdjustSubTab] {
+        showPortraitTab ? [.style, .basic, .pro, .portrait, .local] : [.style, .basic, .pro, .local]
     }
 
     private func tabHasEdits(_ tab: AdjustSubTab) -> Bool {
@@ -104,7 +119,7 @@ struct AdjustPanel: View {
 
     private var adjustSubTabBar: some View {
         HStack(spacing: 4) {
-            ForEach(AdjustSubTab.allCases) { tab in
+            ForEach(visibleSubTabs) { tab in
                 let selected = subTab == tab
                 Button {
                     store.finishEditing()
@@ -198,6 +213,22 @@ struct AdjustPanel: View {
                             localSection(region)
                         } else {
                             regionSection
+                            if !showPortraitTab {
+                                Divider()
+                                Button {
+                                    forceShowPortrait = true
+                                    subTab = .portrait
+                                } label: {
+                                    HStack {
+                                        Label("手动打开人像精修", systemImage: "face.smiling")
+                                        Spacer()
+                                        Image(systemName: "chevron.right").font(.caption2)
+                                    }
+                                    .font(.caption).foregroundStyle(.secondary)
+                                    .padding(.vertical, 4)
+                                }.buttonStyle(.plain)
+                                    .help("当前照片未自动检测到人脸；如画面中有人像可手动打开人像工具")
+                            }
                         }
                     }
                 }

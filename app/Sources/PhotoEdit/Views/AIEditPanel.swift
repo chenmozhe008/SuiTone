@@ -367,56 +367,109 @@ struct AIEditPanel: View {
 
 
     private var compactBody: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            compactTools
-            if store.repairEnabled && store.selectionForAI {
-                compactInlineToolExtras
-            }
-            if !referencePaths.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
-                        ForEach(Array(referencePaths.enumerated()), id: \.element) { index, path in
-                            Button {
-                                referencePaths.removeAll { $0 == path }
-                            } label: {
-                                LocalPhoto(path: path, fill: true).frame(width: 43, height: 31)
-                                    .clipShape(RoundedRectangle(cornerRadius: 5))
-                                    .overlay(alignment: .bottomLeading) { figureBadge("图\(index + 2)") }
-                            }.buttonStyle(.plain).disabled(editor.hasReferenceMentions)
-                                .accessibilityLabel("移除参考图 \(index + 1)")
-                        }
+        VStack(alignment: .leading, spacing: 14) {
+            // 1. 参考图画廊
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text("参考图（可选 · 输入 @ 引用）").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Spacer()
+                    if limit > 0 {
+                        Text("\(referencePaths.count)/\(limit)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
+                if limit > 0 {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(Array(referencePaths.enumerated()), id: \.element) { index, path in
+                                Button {
+                                    referencePaths.removeAll { $0 == path }
+                                } label: {
+                                    LocalPhoto(path: path, fill: true).frame(width: 72, height: 52)
+                                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.18)))
+                                        .overlay(alignment: .bottomLeading) { figureBadge("图\(index + 2)") }
+                                        .overlay(alignment: .topTrailing) {
+                                            Image(systemName: "xmark.circle.fill").font(.system(size: 12))
+                                                .foregroundStyle(.white, .black).padding(3)
+                                        }
+                                }.buttonStyle(.plain).disabled(editor.hasReferenceMentions)
+                                    .help(editor.hasReferenceMentions ? "先从提示词中删除参考图引用，再移除参考图" : "点一下移除这张参考图")
+                            }
+                            if referencePaths.count < limit {
+                                Button { addReferences() } label: {
+                                    VStack(spacing: 3) {
+                                        Image(systemName: "plus").font(.system(size: 14, weight: .medium))
+                                        Text("添加参考图").font(.caption2)
+                                    }
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 72, height: 52)
+                                    .background(Color(white: 0.19), in: RoundedRectangle(cornerRadius: 7))
+                                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(.white.opacity(0.16)))
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }.scrollIndicators(.hidden)
+                } else {
+                    Text("当前模型不支持附加参考图。").font(.caption).foregroundStyle(.secondary)
+                }
             }
-            composer
+
+            // 2. 宽敞的即梦富文本输入框 + 标记状态指示
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 6) {
+                    Text("修改要求").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Spacer()
+                    if hasSelection {
+                        Button {
+                            onlySelection.toggle()
+                        } label: {
+                            Text(onlySelection ? (isNanoBanana3 ? "仅改标记" : "按标记改（\(max(1, marks))）") : "改整张照片")
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(onlySelection ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color(white: 0.24), in: Capsule())
+                                .foregroundStyle(.white)
+                        }.buttonStyle(.plain).help("点击切换「按标记改」或「改整张照片」")
+                    } else {
+                        Text(store.supportsJimengSelection ? "点照片即可标出位置" : "可框选或直接写要求")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                composer
+            }
+
             if let card, let id = store.aiEditMessageID {
                 GenerationCardView(store: store, messageID: id, card: card)
             }
             if referenceOverLimit {
                 Text("这个模型最多支持 \(limit) 张参考图。").font(.caption).foregroundStyle(.secondary)
             }
-            HStack(spacing: 7) {
-                modelMenu
-                if ["gemini", "jimeng", "mock"].contains(service?.id ?? ""), !onlySelection {
-                    Menu(aspectRatio == "auto" ? "原比例" : aspectRatio) {
-                        Button("原比例") { aspectRatio = "auto" }
-                        ForEach(ratios, id: \.self) { ratio in Button(ratio) { aspectRatio = ratio } }
-                    }.fixedSize().help("生成比例")
-                }
-                if isNanoBanana3 || service?.id == "ideogram" {
-                    Menu(isNanoBanana3 ? imageSize : "画质") {
-                        if isNanoBanana3 {
-                            ForEach(["1K", "2K", "4K"], id: \.self) { size in Button(size) { compactOptions?.imageSize = size } }
-                            if !onlySelection {
-                                Divider()
-                                Toggle("透明背景", isOn: Binding(get: { transparent }, set: { compactOptions?.transparent = $0 }))
+
+            // 3. 模型、比例与画质设置 + 全宽生成按钮
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    modelMenu
+                    if ["gemini", "jimeng", "mock"].contains(service?.id ?? ""), !onlySelection {
+                        Menu(aspectRatio == "auto" ? "原比例" : aspectRatio) {
+                            Button("原比例") { aspectRatio = "auto" }
+                            ForEach(ratios, id: \.self) { ratio in Button(ratio) { aspectRatio = ratio } }
+                        }.fixedSize().help("生成比例")
+                    }
+                    if isNanoBanana3 || service?.id == "ideogram" {
+                        Menu(isNanoBanana3 ? imageSize : "画质") {
+                            if isNanoBanana3 {
+                                ForEach(["1K", "2K", "4K"], id: \.self) { size in Button(size) { compactOptions?.imageSize = size } }
+                                if !onlySelection {
+                                    Divider()
+                                    Toggle("透明背景", isOn: Binding(get: { transparent }, set: { compactOptions?.transparent = $0 }))
+                                }
+                            } else {
+                                ForEach(ideogramTiers, id: \.id) { tier in Button(tier.title) { setIdeogramTier(tier.id) } }
                             }
-                        } else {
-                            ForEach(ideogramTiers, id: \.id) { tier in Button(tier.title) { setIdeogramTier(tier.id) } }
-                        }
-                    }.fixedSize().help("生成画质与背景")
-                }
-                Spacer(minLength: 0)
+                        }.fixedSize().help("生成画质与背景")
+                    }
+                    Spacer(minLength: 0)
+                }.controlSize(.small)
+
                 if store.imageServiceReady {
                     Button {
                         if service?.id == "mock" { submitCompact() }
@@ -429,20 +482,62 @@ struct AIEditPanel: View {
                             showingConsent = true
                         }
                     } label: {
-                        Text(store.generationTask == nil ? "生成" : "生成中…").font(.callout.weight(.semibold))
-                            .padding(.horizontal, 10).frame(height: 26)
-                            .background(ToolAccent.ai.fill, in: RoundedRectangle(cornerRadius: 6))
+                        Label(store.generationTask == nil ? (onlySelection && hasSelection ? "按标记生成新版本" : "生成新版本") : "正在生成…", systemImage: "sparkles")
+                            .font(.callout.weight(.semibold))
+                            .frame(maxWidth: .infinity).frame(height: 34)
+                            .background(ToolAccent.ai.fill, in: RoundedRectangle(cornerRadius: 8))
                     }
                     .buttonStyle(.plain).foregroundStyle(.white)
                     .disabled(store.generationTask != nil || store.controlsBlocked || editor.isEmpty
                               || (onlySelection && !hasSelection) || referenceOverLimit)
                 } else {
-                    Button("设置…") { store.settingsTab = "image" }
+                    Button {
+                        store.settingsTab = "image"
+                    } label: {
+                        Label("配置 AI 改图服务…", systemImage: "gearshape")
+                            .font(.callout.weight(.medium))
+                            .frame(maxWidth: .infinity).frame(height: 32)
+                            .background(Color(white: 0.24), in: RoundedRectangle(cornerRadius: 8))
+                    }.buttonStyle(.plain)
                 }
             }
-            .controlSize(.small)
             if isNanoBanana3 && transparent && !onlySelection {
-                Text("输出透明背景").font(.caption).foregroundStyle(.secondary)
+                Text("将输出透明背景 PNG").font(.caption).foregroundStyle(.secondary)
+            }
+
+            // 4. 直观生成版本对比画廊
+            if store.photoVersions.count > 1 {
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("生成版本（原图永不覆盖）").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Spacer()
+                        if let path = store.current?.operations.last?.generated {
+                            Button("另存 PNG…") { store.saveLayerPNG(path) }
+                                .buttonStyle(.link).font(.caption)
+                        }
+                    }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8), count: 3), spacing: 8) {
+                        ForEach(Array(store.photoVersions.enumerated()), id: \.offset) { index, version in
+                            let isCurrent = (store.versionPreview == nil && index == store.photoVersions.count - 1) || store.versionPreview == version.path
+                            Button {
+                                store.versionPreview = index == store.photoVersions.count - 1 ? nil : version.path
+                            } label: {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    LocalPhoto(path: version.path, fill: true)
+                                        .frame(height: 54).frame(maxWidth: .infinity)
+                                        .clipped()
+                                    Text(index == store.photoVersions.count - 1 ? "当前" : version.title)
+                                        .font(.caption2).lineLimit(1)
+                                        .padding(.horizontal, 6).padding(.vertical, 4)
+                                }
+                                .background(Color(white: 0.19), in: RoundedRectangle(cornerRadius: 7))
+                                .clipShape(RoundedRectangle(cornerRadius: 7))
+                                .overlay(RoundedRectangle(cornerRadius: 7).stroke(isCurrent ? ToolAccent.ai.border : .clear, lineWidth: 1.5))
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
             }
         }
         .onAppear {
@@ -674,7 +769,7 @@ struct AIEditPanel: View {
                               if showMention { showMention = false }
                               if compact { store.aiDraft = editor.text }
                           })
-                .frame(height: showMention ? 80 : 72)
+                .frame(height: showMention ? 112 : 98)
             if showMention { mentionList }
         }
         .padding(10)
