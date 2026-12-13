@@ -32,6 +32,7 @@ DEFAULTS = dict(water=[54., -17., -7.], water_var=.6, dehaze_amt=1., sky_hue=-10
                 skin_protect=True, smooth=0., bright=0., face_light=0., skin_deyellow=0., skin_rosy=0.,
                 skin_spot_fade=0., group_face_balance=0.,
                 match_strength=1., skin_match=None, enabled={}, regions={},auto_dehaze=True,
+                white_balance_version=1,color_density=0.,highlight_roll_off=0.,lut_id='',lut_strength=1.,
                 temperature=0.,tint=0.,highlights=0.,shadows=0.,effect_strength=1.,
                 shadow_hue=-160.,shadow_chroma=0.,highlight_hue=65.,highlight_chroma=0.,fade=0.,
                 midtone_hue=0.,midtone_chroma=0.,color_balance=0.,clarity=0.,hsl={},
@@ -43,6 +44,7 @@ LIMITS = dict(water_var=(0, 2), dehaze_amt=(0, 1), sky_hue=(-180, 180), autumn=(
               smooth=(0, 1), bright=(0, 1), face_light=(-1, 1), skin_deyellow=(0, 1), skin_rosy=(-1, 1),
               skin_spot_fade=(0, 1), group_face_balance=(0, 1),
               match_strength=(0, 1),temperature=(-2.5,2.5),tint=(-2.5,2.5),
+              color_density=(0,1),highlight_roll_off=(0,1),
               highlights=(-1,1),shadows=(-1,1),effect_strength=(0,1),
               shadow_hue=(-180,180),shadow_chroma=(0,30),highlight_hue=(-180,180),highlight_chroma=(0,30),fade=(0,1),
               midtone_hue=(-180,180),midtone_chroma=(0,30),color_balance=(-1,1),clarity=(-1,1),
@@ -122,6 +124,12 @@ def parameters(raw):
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or not low <= value <= high:
             raise ValueError('参数超出可用范围')
     for key, limits in LIMITS.items(): number(p[key], *limits)
+    if type(p['white_balance_version']) is not int or p['white_balance_version'] not in (1, 2):
+        raise ValueError('不支持这个白平衡版本')
+    number(p['lut_strength'], 0, 1)
+    if p['lut_id'] != '':
+        from cube_store import validate_id
+        validate_id(p['lut_id'])
     if p['skin_match'] is not None:
         recipe = p['skin_match']
         if not isinstance(recipe,dict) or set(recipe)-{'a_shift','b_shift','strength','geometry'}:
@@ -658,6 +666,10 @@ class Engine:
         if interactive and not (p['skin_match'] or p['skin_spot_fade'] or p['group_face_balance']):
             from tuning import proxy
             a=proxy(a)
+        if p['lut_id'] and p['lut_strength'] and p['enabled'].get('color', True):
+            # 缓存命中前检查内容库，避免删改后预览仍成功、导出才发现错误。
+            from cube_store import resolve_cube
+            resolve_cube(p['lut_id'])
         cache_key=(key,json.dumps(p,sort_keys=True),quality['denoise'],quality['scale'],a.image.size)
         self.asset(key)
         if cache_key in self.previews:
@@ -968,7 +980,7 @@ class Engine:
         failed=[o for o in outcomes if isinstance(o,dict)]
         if failed and not files and not report_failures:raise ValueError(failed[0]['error'])
         return dict(directory=str(batch),files=files,failed=failed,skipped=sum(o is None for o in outcomes),
-                    lut_note='LUT 只包含全局曝光、对比与饱和；分区、自动黑白点、去雾、修补和人像不包含在内。')
+                    lut_note='LUT 近似保存全局颜色和影调，包括已导入的 LUT；不含局部、自动黑白点、去雾、纹理、修补和人像。')
 
     def match_exposure(self,reference,items,allow_partial=False):
         import tuning
@@ -1307,7 +1319,7 @@ def serve(root, token, watch_stdin=True):
             if self.path=='/assistant-providers':return self.response(200,dict(providers=engine.assistant.providers()))
             if self.path=='/styles':
                 from smart import STYLES
-                return self.response(200,dict(styles=[{k:style[k] for k in ['id','title','detail','family']} for style in STYLES]))
+                return self.response(200,dict(styles=[{k:style[k] for k in ['id','title','detail','family','category']} for style in STYLES]))
             if self.path.startswith('/assistant-status?'):
                 from urllib.parse import parse_qs,urlsplit
                 job=parse_qs(urlsplit(self.path).query).get('id',[''])[0]
@@ -1334,6 +1346,16 @@ def serve(root, token, watch_stdin=True):
                 length=int(self.headers.get('Content-Length','0'))
                 if not 0<length<=1024*1024: raise ValueError('请求大小无效')
                 data=json.loads(self.rfile.read(length))
+                if self.path=='/lut-import':
+                    from cube_store import import_cube
+                    return self.response(200, import_cube(data.get('path')))
+                if self.path=='/lut-list':
+                    from cube_store import list_cubes
+                    return self.response(200, dict(cubes=list_cubes()))
+                if self.path=='/lut-validate':
+                    from cube_store import resolve_cube
+                    cube=resolve_cube(data.get('id'))
+                    return self.response(200, dict(size=cube.size))
                 if self.path=='/image-edit-start':return self.response(200,engine.image_edit.start(data))
                 if self.path=='/image-edit-cancel':return self.response(200,engine.image_edit.cancel(data['id']))
                 if self.path=='/sharp-detail':

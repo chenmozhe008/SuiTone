@@ -36,6 +36,59 @@ def _expose(a,ev,highlights):
         shoulder=knee+(1-knee)*(-np.expm1(-np.maximum(peak-knee,0)/(1-knee)))
         linear=linear*np.where(peak>knee,shoulder/np.maximum(peak,1e-12),1.)
     return _gam(linear)
+# 全局白平衡 v2：以 D65 为源，色温暖端约为 D50，冷端约为 D93。
+# 参数仍然是编辑相对值，不把相机未做标定的相对量标成开尔文。
+_BRADFORD = np.array([[.8951, .2664, -.1614],
+                      [-.7502, 1.7135, .0367],
+                      [.0389, -.0685, 1.0296]])
+_SOURCE_WHITE = _M @ np.ones(3)
+_CONES = _BRADFORD @ _SOURCE_WHITE
+_TO_CONES = _BRADFORD @ _M
+_FROM_CONES = np.linalg.inv(_TO_CONES)
+
+
+def bradford_matrix(temperature, tint):
+    """线性 sRGB → XYZ → LMS；按锥体通道比适应，再回到线性 RGB。"""
+    if not temperature and not tint:
+        return np.eye(3)
+    anchor = np.array([.96422, 1., .82521]) if temperature >= 0 else np.array([.95256, 1., 1.41410])
+    ratios = (_BRADFORD @ anchor / _CONES) ** abs(temperature)
+    # 正值偏洋红，负值偏绿。目标白点总亮度归一，避免把白平衡变成曝光。
+    ratios *= np.exp(np.array([.045, -.062, .053]) * tint)
+    transform = _FROM_CONES @ np.diag(ratios) @ _TO_CONES
+    return transform / (_M[1] @ transform @ np.ones(3))
+
+
+def linear_balance(rgb, temperature, tint, exposure, roll_off, highlights):
+    """曝光、白平衡都在线性空间完成，按三通道共用的肩部系数保留亮部色相。"""
+    linear = _lin(rgb) * (2. ** exposure)
+    if temperature or tint:
+        linear = linear @ bradford_matrix(temperature, tint).astype(linear.dtype).T
+    width = max(.66 * roll_off, -.5 * highlights if exposure > 0 else 0.)
+    if width > 0:
+        peak = np.max(linear, axis=-1, keepdims=True)
+        knee = 1. - width
+        delta = np.maximum(peak - knee, 0.)
+        # 有理式肩部：膝点斜率 1、上界 1，负调整和暗部不动。
+        shoulder = knee + width * delta / (width + delta)
+        linear = linear * np.where(peak > knee, shoulder / np.maximum(peak, 1e-12), 1.)
+    return _gam(linear)
+
+
+def color_density_lab(lab, amount):
+    """按色度压低染料亮度，而不是全图提高饱和度；中性色、极暗和浅肤色少受影响。"""
+    if not amount:
+        return lab
+    L, a, b = np.moveaxis(lab, -1, 0)
+    chroma = np.hypot(a, b)
+    # 青蓝、红黄、绿三类色相用相同的密度曲线，不改变 a:b 的比值。
+    pigment = ss(chroma, 6, 64) * ss(L, 7, 29) * (1 - ss(L, 85, 100))
+    skin = ss(a, 3, 12) * ss(b, 2, 10) * (1 - ss(chroma, 30, 54)) * ss(L, 30, 55)
+    weight = amount * pigment * (1 - .6 * skin)
+    chroma_gain = 1 + weight * (.045 - .125 * ss(chroma, 48, 93))
+    return np.stack((L - 6.0 * weight, a * chroma_gain, b * chroma_gain), axis=-1)
+
+
 def rgb2lab(a):
     x=_lin(a)@_M.T.astype(a.dtype)/_WP.astype(a.dtype); f=np.where(x>0.008856,np.cbrt(x),7.787*x+16/116)
     return np.stack([116*f[...,1]-16,500*(f[...,0]-f[...,1]),200*(f[...,1]-f[...,2])],-1)
@@ -123,7 +176,8 @@ def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
                 skin_deyellow=0.,skin_rosy=0.,face_light=0.,skin_spot_fade=0.,group_face_balance=0.,hsl=None,
                 whites=0.,blacks=0.,light=0.,vibrance=0.,texture=0.,local=None,manual_masks=None,
                 rotation=None,angle=None,flip=None,crop=None,rotation_expanded=None,curves=None,
-                sharpen_amount=0.,sharpen_radius=1.,sharpen_detail=.25,sharpen_mask=0.,hsl_input=False):
+                sharpen_amount=0.,sharpen_radius=1.,sharpen_detail=.25,sharpen_mask=0.,hsl_input=False,
+                white_balance_version=1,color_density=0.,highlight_roll_off=0.,lut_id='',lut_strength=1.):
     # 裁切、旋转、拉直和翻转在渲染之后单独套用，调色这里不参与。
     if auto_dehaze:
         if analysis is None:
@@ -149,12 +203,21 @@ def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
         level_points.append((l,h));lv[...,c]=np.clip((a[...,c]-l)/max(h-l,1e-3),0,1)
     if analysis is not None and not getattr(analysis,'global_fields',False): analysis.level_points=level_points
     k=black_white if on('levels') else 0; a=a*(1-k)+lv*k
-    if exposure and on('light'): a=_expose(a,exposure,highlights)
+    wb = white_balance_version == 2 and on('color') and (temperature or tint)
+    shoulder = highlight_roll_off if on('light') else 0.
+    if wb or shoulder:
+        a = linear_balance(a, temperature if wb else 0., tint if wb else 0.,
+                           exposure if on('light') else 0., shoulder, highlights if on('light') else 0.)
+    elif exposure and on('light'):
+        a = _expose(a,exposure,highlights)
     lab=rgb2lab(a); L,A,B=lab[...,0].copy(),lab[...,1].copy(),lab[...,2].copy()
     # 3 对比
     if on('contrast'):
         old=L.copy()
-        local_blur=analysis.contrast_blur if getattr(analysis,'global_fields',False) else blur(L,40)
+        if getattr(analysis, 'global_curve_only', False):
+            local_blur = L
+        else:
+            local_blur=analysis.contrast_blur if getattr(analysis,'global_fields',False) else blur(L,40)
         if analysis is not None and not getattr(analysis,'global_fields',False): analysis.contrast_blur=local_blur
         L=L+0.15*(L-local_blur); L=100*np.interp(L/100,[0,0.1,0.3,0.5,0.7,0.9,1],[0,0.09,0.28,0.5,0.72,0.91,1]); L=old+(L-old)*contrast
         L=_protect_contrast_highlights(old,L)
@@ -184,8 +247,10 @@ def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
         if whites:L=L+whites*12*ss(L,55,96)
         if blacks:L=L+blacks*12*(1-ss(L,4,40))
     if on('color'):
-        mid=.3+.7*np.clip(1-np.abs(L-50)/50,0,1)
-        A=A+tint*7*mid; B=B+temperature*10*mid
+        if white_balance_version == 1:
+            # 历史工程和历史风格文件：保留原本的 Lab 偏移，不隐式迁移。
+            mid=.3+.7*np.clip(1-np.abs(L-50)/50,0,1)
+            A=A+tint*7*mid; B=B+temperature*10*mid
         if shadow_chroma or highlight_chroma or midtone_chroma:
             shift=color_balance*18.
             shadow=(1-ss(L,18+shift,62+shift))*ss(L,0,10)*shadow_chroma
@@ -214,6 +279,14 @@ def grade_array(img, water=(54.0,-17.0,-7.0), water_var=0.6, dehaze_amt=1.0,
         lab[...,1]*=f;lab[...,2]*=f
     if curves:
         lab=apply_tone_curves(lab,curves)
+    if color_density and on('color'):
+        lab = color_density_lab(lab, color_density)
+    if lut_id and lut_strength > 0 and on('color'):
+        from cube_store import resolve_cube
+        from lut import tetrahedral
+        rgb = lab2rgb(lab)
+        mapped = np.clip(tetrahedral(resolve_cube(lut_id), rgb), 0, 1)
+        lab = rgb2lab(rgb + (mapped - rgb) * lut_strength)
     if regions and on('match'):
         from match import apply_regions
         if analysis is None:

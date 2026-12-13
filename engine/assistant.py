@@ -24,7 +24,7 @@ PARAMETERS=['exposure','contrast','saturation','temperature','tint','highlights'
 PARAMETERS += ['shadow_hue','shadow_chroma','midtone_hue','midtone_chroma','highlight_hue','highlight_chroma','color_balance','clarity','fade']
 PARAMETERS += ['hsl_'+b+'_'+f for b in ['red','orange','yellow','green','aqua','blue','purple','magenta'] for f in ['h','s','l']]
 PARAMETERS += [r+'_'+c for r in ['water','sky','land','person'] for c in ['l','a','b']]
-PARAMETERS += ['whites','blacks','light','vibrance','texture']
+PARAMETERS += ['whites','blacks','light','vibrance','texture','color_density','highlight_roll_off']
 PARAMETERS += ['local_'+r+'_'+f for r in ['water','sky','land','person','subject','background']
                for f in ['exposure','contrast','highlights','temperature','saturation','hue','feather']]
 PARAMETERS += ['local_selected_'+f for f in ['exposure','contrast','highlights','temperature','saturation','hue','feather']]
@@ -225,6 +225,8 @@ def validate_plan(plan,targets,engine,available_context=None):
             for name in (*GEOMETRY_KEYS,'manual_masks','local','face_light','smooth','bright','skin_deyellow','skin_rosy','skin_spot_fade',
                          'group_face_balance','skin_match','sharpen_amount','sharpen_radius','sharpen_detail','sharpen_mask'):
                 p[name]=current[name]
+            for name in ('lut_id','lut_strength','white_balance_version'):
+                if name in current: p[name] = current[name]
             if 'portrait' in current['enabled']:
                 p['enabled']['portrait']=current['enabled']['portrait']
         selected=available_context.get('repair_selection')
@@ -237,6 +239,42 @@ def validate_plan(plan,targets,engine,available_context=None):
         p,goal_notes,goal_unmet=apply_goals(p,action.get('goals'),context,selected)
         notes+=goal_notes;unmet+=goal_unmet
         if preset!='keep':notes.insert(0,'应用自适应风格：'+preset)
+        if (available_context.get('photo_review') is True and not available_context.get('review_only')
+                and len(targets) == 1 and not action.get('operations') and not selected
+                and not re.search(r'\d|[一二三四五六七八九十半两]\s*(?:档|级|EV|度|个点)',
+                                  available_context.get('message') or '', re.I)
+                and (action.get('goals') or preset != 'keep')):
+            from photo_review import bounded_candidates, describe as measure_photo, safe_exif
+            from smart import _human_param_note
+            from tuning import proxy, render_lab
+            small = proxy(context)
+            guarded = bounded_candidates(current, p, lambda knobs: render_lab(small, knobs),
+                                         getattr(small, 'skin', None),
+                                         monochrome=p.get('saturation', 1) <= .15 or bool(
+                                             re.search(r'黑白|单色|monochrome|black and white',
+                                                       available_context.get('message', ''), re.I)))
+            best = guarded[-1]
+            diagnostics = measure_photo(context)['diagnosis']
+            notes = diagnostics + notes
+            get_asset = getattr(engine, 'asset', None)
+            if get_asset:
+                metadata = safe_exif(get_asset(key).path)
+                if metadata:
+                    labels = dict(exposure_seconds='快门（秒）', aperture='光圈 f/', iso='ISO', focal_mm='焦距（毫米）')
+                    notes += ['拍摄信息：' + ' · '.join(f'{labels[k]} {v:g}' for k, v in metadata.items())]
+            if best['warnings']:
+                notes = diagnostics + ['复看未通过：' + '、'.join(best['warnings']) + '。未应用本轮调整。']
+                unmet.append('复看没有通过，本轮没有改动照片。')
+                p = current
+            elif best['scale'] != 1:
+                p = best['params']
+                notes = diagnostics + ['为保留高光、暗部与肤色，已减轻本轮调整。']
+                for field, value in p.items():
+                    if type(value) in (int, float) and type(current.get(field)) in (int, float) and abs(value - current[field]) > 1e-6:
+                        label = _human_param_note(field, value, current[field], p)
+                        if label: notes.append(label)
+            else:
+                p = best['params']
         operations=action.get('operations',[])
         if not isinstance(operations,list) or len(operations)>4:raise ValueError('AI 操作数量无效')
         for op in operations:
@@ -373,7 +411,12 @@ class AssistantBridge:
                 if event.is_set():raise InterruptedError()
                 with self.engine.lock:
                     analysis,_=self.engine.analysis(item['id'])
-                    targets.append(dict(id=item['id'],analysis=describe(analysis),params=item['params'],quality=item.get('quality',{})))
+                    summary = describe(analysis)
+                    plan_params = {k: v for k,v in item['params'].items() if k not in ('lut_id', 'lut_strength')}
+                    if data.get('photo_review') is True:
+                        from photo_review import describe as measure_photo
+                        summary['luminance_and_palette'] = measure_photo(analysis)
+                    targets.append(dict(id=item['id'],analysis=summary,params=plan_params,quality=item.get('quality',{})))
             selected=data.get('repair_selection')
             context=dict(targets=targets,conversation=data.get('history',[]),request=data['message'],
                          reference_count=len(data.get('reference_ids',[])),
@@ -393,6 +436,13 @@ class AssistantBridge:
                 system=SYSTEM.replace('你拿到的是本地分析摘要和当前参数，没有看到照片本身，不得声称看过细节或把统计推断当成事实。',
                     '你能看到按顺序附带的预览图，图像标签在 images 列表中；只能依据可见内容和本地分析判断。')
             else:system=SYSTEM
+            if data.get('photo_review') is True and not data.get('review_only'):
+                system += ('\n这次按摄影修图流程做：先用亮度直方图、五个 Lab 主色和人脸逆光数据判断；'
+                           '再处理曝光、白平衡与高光，优先使用当前画面专属的曲线、HSL 和三路色轮；'
+                           'color_density 和 highlight_roll_off 范围 0 到 1，不随意增加浓度，亮部接近溢出才谨慎使用滚降；'
+                           '最后只在可用遮罩内调整主体或背景。没有照片时不要假装看到细节。'
+                           '不要展示内部推理；只用一两句概括看得见的问题和建议，实际调整由引擎列出。'
+                           '明确的数值和限定范围不得因为美学建议而被改写。')
             if data.get('album_summary') is not None:
                 context['album_summary']=data['album_summary']
                 system+='\n这是为一批照片确定起始风格的样片定调。场景摘要仅用于说明背景，你只收到一张代表照片。请仅为这一张给出两到三个可比较的 variants，其他照片留给用户确认。'

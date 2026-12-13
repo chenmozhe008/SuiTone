@@ -166,7 +166,7 @@ final class WorkspaceStore {
     }() {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(myStyles), forKey: "myStyles") }
     }
-    var styleFamily = "creative"
+    var styleFamily = "recommended"
     var styles: [StylePreset] = []
     var imageServices: [ImageService] = []
     var imageService = UserDefaults.standard.string(forKey: "imageService") ?? "" {

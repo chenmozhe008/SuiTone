@@ -64,6 +64,7 @@ struct StylePreset: Decodable, Identifiable {
     let title: String
     let detail: String
     let family: String
+    var category: String? = nil
     var creative: Bool { family == "creative" }
 }
 
@@ -74,7 +75,14 @@ struct StyleGuide: Decodable {
     let reason: String
     let natural: [String]
     let creative: [String]
-    func ids(_ family: String) -> [String] { family == "creative" ? creative : natural }
+    var recommended: [String]? = nil
+    func ids(_ family: String) -> [String] {
+        switch family {
+        case "creative": creative
+        case "natural": natural
+        default: recommended ?? Array(natural.prefix(3)) + Array(creative.prefix(3))
+        }
+    }
 }
 
 struct AssistantProvider:Decodable,Identifiable {

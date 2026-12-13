@@ -339,6 +339,8 @@ extension WorkspaceStore {
         out.dehazeAmt = src.dehazeAmt; out.autoDehaze = src.autoDehaze
         out.blackWhite = src.blackWhite; out.contrast = src.contrast; out.exposure = src.exposure
         out.saturation = src.saturation; out.temperature = src.temperature; out.tint = src.tint
+        out.whiteBalanceVersion = src.whiteBalanceVersion; out.colorDensity = src.colorDensity
+        out.highlightRollOff = src.highlightRollOff; out.lutId = src.lutId; out.lutStrength = src.lutStrength
         out.highlights = src.highlights; out.shadows = src.shadows; out.effectStrength = src.effectStrength
         out.shadowHue = src.shadowHue; out.shadowChroma = src.shadowChroma
         out.highlightHue = src.highlightHue; out.highlightChroma = src.highlightChroma

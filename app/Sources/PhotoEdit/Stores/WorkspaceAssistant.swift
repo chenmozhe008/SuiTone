@@ -179,7 +179,8 @@ extension WorkspaceStore {
                 var body: [String: Any] = ["provider": provider, "message": message, "history": history,
                     "targets": try items.map { ["id": $0.assetID, "params": try EngineClient.object($0.parameters),
                                                  "quality": try EngineClient.object($0.quality)] },
-                    "reference_ids": referenceIDs, "undo_available": undoAvailable, "image_consent": sendImages]
+                    "reference_ids": referenceIDs, "undo_available": undoAvailable, "image_consent": sendImages,
+                    "photo_review": true]
                 if !taste.isEmpty { body["taste_preference"] = taste }
                 if let overview { body["album_summary"] = try EngineClient.object(overview) }
                 if let repair {

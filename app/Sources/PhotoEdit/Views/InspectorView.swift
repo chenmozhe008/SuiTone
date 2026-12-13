@@ -115,7 +115,8 @@ struct ValueSlider: View {
     var onEnd: () -> Void
     var body: some View {
         HStack(spacing: 10) {
-            Text(title).font(.callout).frame(width: 40, alignment: .leading)
+            Text(title).font(.callout).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: 52, alignment: .leading)
                 .onTapGesture(count: 2) { if let reset { value = reset; onEnd() } }
                 .help(reset == nil ? "" : "双击复位")
             Slider(value: $value, in: range, onEditingChanged: { editing in if !editing { onEnd() } })

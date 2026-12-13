@@ -47,9 +47,12 @@ enum ToneControlDestination: String, CaseIterable, Identifiable {
         return allCases.filter { target in
             switch target {
             case .light:
-                changed(\.exposure, \.contrast, \.highlights, \.shadows, \.whites, \.blacks, \.blackWhite, \.light)
+                changed(\.exposure, \.contrast, \.highlights, \.shadows, \.whites, \.blacks, \.blackWhite, \.light, \.highlightRollOff)
             case .curves: before.curves != after.curves
-            case .color: changed(\.temperature, \.tint, \.saturation, \.vibrance)
+            case .color:
+                changed(\.temperature, \.tint, \.saturation, \.vibrance, \.colorDensity, \.lutStrength)
+                    || before.lutId != after.lutId || (before.whiteBalanceVersion != after.whiteBalanceVersion
+                    && (after.temperature != 0 || after.tint != 0))
             case .hsl: before.hsl != after.hsl
             case .wheels:
                 changed(\.shadowHue, \.shadowChroma, \.midtoneHue, \.midtoneChroma,

@@ -229,6 +229,20 @@ struct ExportSheet: View {
                 }
             }
             row("色彩空间") { Text("sRGB").foregroundStyle(.secondary) }
+            if store.exportOptions.format != "raw_xmp" {
+                row("调色") {
+                    Toggle("同时导出 LUT（.cube）", isOn: options.lut)
+                        .toggleStyle(.checkbox).accessibilityIdentifier("export-cube")
+                }
+                if store.exportOptions.lut {
+                    row("") {
+                        Text("仅近似保存全局颜色与影调，含已导入的 LUT。局部修图和人像请用成片或 PSD。")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            } else if store.targets.contains(where: { !$0.parameters.lutId.isEmpty }) {
+                row("LUT") { Text("XMP 不含导入的 LUT，请改用成片或 PSD。").foregroundStyle(.secondary) }
+            }
         }
     }
 
