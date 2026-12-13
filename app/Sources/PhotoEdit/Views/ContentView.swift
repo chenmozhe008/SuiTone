@@ -26,15 +26,18 @@ struct ContentView: View {
                             else {
                                 PhotoCanvas(store: store)
                                     .overlay {
-                                        if ["chat", "adjust"].contains(store.inspectorTab) {
-                                            FloatingEditPanel(store: store).id(store.currentID)
+                                        if store.inspectorTab == "aiedit" {
+                                            CanvasContextualBar(store: store)
                                         }
                                     }
                             }
                             Divider()
-                            FilmstripView(store: store).frame(minHeight: 150, idealHeight: 156, maxHeight: 174)
+                            FilmstripView(store: store)
+                                .frame(minHeight: store.filmstripCollapsed ? 34 : 136,
+                                       idealHeight: store.filmstripCollapsed ? 34 : 144,
+                                       maxHeight: store.filmstripCollapsed ? 34 : 162)
                         }.frame(minWidth: 560)
-                        InspectorView(store: store).frame(minWidth: 320, idealWidth: 350, maxWidth: 390)
+                        InspectorView(store: store).frame(minWidth: 340, idealWidth: 380, maxWidth: 520)
                             .disabled(store.current?.isMissing == true)
                     }
                 }
@@ -100,30 +103,41 @@ private struct WorkspaceHeader: View {
         store.targets.count > 1 ? "把所选的 \(store.targets.count) 张照片复原成原图？" : "把这张照片复原成原图？"
     }
     var body: some View {
-        HStack(spacing: 14) {
-            HStack(spacing: 9) {
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 Image(nsImage: NSApplication.shared.applicationIconImage)
                     .resizable().interpolation(.high)
-                    .frame(width: 34, height: 34)
-                Text(AppIdentity.name).font(.system(size: 16, weight: .semibold))
+                    .frame(width: 26, height: 26)
+                Text(AppIdentity.name).font(.system(size: 14.5, weight: .semibold))
                     .fixedSize()
             }
-            .frame(width: 188, alignment: .leading)
-            Divider().frame(height: 24)
-            HStack(spacing: 14) {
+            .frame(width: 158, alignment: .leading)
+            Divider().frame(height: 18)
+            HStack(spacing: 12) {
                 Button { store.showLibrary.toggle() } label: { Label("图集", systemImage: "sidebar.left") }
                     .help("显示或隐藏图集栏")
                 Button { store.chooseImport() } label: { Label("添加照片", systemImage: "plus") }
                     .disabled(store.controlsBlocked)
+                Divider().frame(height: 16)
+                Button { store.showPhotoLive = true } label: {
+                    HStack(spacing: 5) {
+                        if store.photoLiveState.running {
+                            Circle().fill(Color.green).frame(width: 6, height: 6)
+                        }
+                        Label(store.photoLiveState.running ? "照片直播中" : "照片直播", systemImage: "dot.radiowaves.left.and.right")
+                    }
+                }
+                .foregroundStyle(store.photoLiveState.running ? Color.white : Color.secondary)
+                .help("打开照片直播批量快修与热文件夹")
             }
-            Spacer(minLength: 16)
+            Spacer(minLength: 12)
             if !store.photos.isEmpty {
                 HStack(spacing: 6) {
                     Button { store.undo() } label: { Label("撤销", systemImage: "arrow.uturn.backward") }
                         .help("撤销上一步（⌘Z）").disabled(!store.canUndo || store.undoBlocked)
                     Button { store.redo() } label: { Label("重做", systemImage: "arrow.uturn.forward") }
                         .help("重做（⇧⌘Z）").disabled(!store.canRedo || store.redoBlocked)
-                    Button { showingHistory.toggle() } label: { Label("历史记录", systemImage: "clock.arrow.circlepath") }
+                    Button { showingHistory.toggle() } label: { Label("历史", systemImage: "clock.arrow.circlepath") }
                         .help("查看调整历史")
                         .popover(isPresented: $showingHistory, arrowEdge: .bottom) {
                             HistoryPanel(store: store).frame(width: 260, height: 350)
@@ -137,11 +151,18 @@ private struct WorkspaceHeader: View {
                     } message: {
                         Text("会去掉调色、移除杂物、AI 生成的版本和画质设置，换回导入时的原图。复原后可以用「撤销」找回。")
                     }
-                Divider().frame(height: 22)
-                Button("导出 \(store.targets.count) 张…") { store.showExportOptions = true }
-                    .buttonStyle(.borderedProminent).disabled(store.targets.isEmpty || store.controlsBlocked)
+                Divider().frame(height: 18)
             }
-        }.padding(.leading, 14).padding(.trailing, 20).frame(height: 64).background(Color(white: 0.13))
+            Button { store.settingsTab = "chat" } label: {
+                Image(systemName: "gearshape").font(.system(size: 13.5))
+            }
+            .foregroundStyle(.secondary)
+            .help("打开设置（配置对话模型、即梦与 Gemini 密钥）")
+            if !store.photos.isEmpty {
+                Button("导出 \(store.targets.count) 张…") { store.showExportOptions = true }
+                    .buttonStyle(.borderedProminent).controlSize(.small).disabled(store.targets.isEmpty || store.controlsBlocked)
+            }
+        }.padding(.leading, 14).padding(.trailing, 16).frame(height: 48).background(Color(white: 0.13))
         .buttonStyle(.borderless)
     }
 }
@@ -195,13 +216,31 @@ private struct CanvasHeader: View {
     var body: some View {
         // 工具按钮始终带文字；窗口窄时先藏照片名，再把按钮间距收紧，不退化成看不懂的纯图标。
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) { title; Spacer(minLength: 12); toolButtons(spacing: 8); Divider().frame(height: 18); gridPicker }.frame(height: 54)
-            HStack(spacing: 10) { Spacer(minLength: 0); toolButtons(spacing: 6); Divider().frame(height: 18); gridPicker }.frame(height: 54)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 4) { toolButtons(spacing: 4, group: 1); Spacer(minLength: 0); gridPicker }
+            HStack(spacing: 10) { title; Spacer(minLength: 10); toolButtons(spacing: 6); Divider().frame(height: 16); zoomControl; gridPicker }.frame(height: 40)
+            HStack(spacing: 8) { Spacer(minLength: 0); toolButtons(spacing: 5); Divider().frame(height: 16); zoomControl; gridPicker }.frame(height: 40)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 4) { toolButtons(spacing: 4, group: 1); Spacer(minLength: 0); zoomControl; gridPicker }
                 HStack(spacing: 4) { toolButtons(spacing: 4, group: 2); Spacer(minLength: 0) }
-            }.padding(.vertical, 8)
-        }.padding(.horizontal, 18)
+            }.padding(.vertical, 6)
+        }.padding(.horizontal, 14)
+    }
+
+    private var zoomControl: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.16)) { store.cycleCanvasZoom() }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "magnifyingglass").font(.system(size: 10.5, weight: .medium))
+                Text(store.canvasZoom <= 1.05 ? "适应" : "\(Int(round(store.canvasZoom * 100)))%")
+                    .font(.caption.monospacedDigit())
+            }
+            .foregroundStyle(store.canvasZoom > 1.05 ? Color.white : Color.secondary)
+            .padding(.horizontal, 8).frame(height: 24)
+            .background(store.canvasZoom > 1.05 ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color(white: 0.22), in: RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .disabled(store.grid || store.current == nil)
+        .help("点击或双击照片切换 适应 / 200% / 300% 缩放，放大后可拖动查看细节")
     }
 
     @ViewBuilder private var title: some View {
@@ -290,7 +329,7 @@ private struct WorkspaceStatus: View {
                     .font(.caption).buttonStyle(.link).disabled(store.controlsBlocked)
                     .accessibilityIdentifier("export-failed-details")
             }
-        }.padding(.horizontal, 16).frame(height: 44).background(Color(white: 0.12))
+        }.padding(.horizontal, 14).frame(height: 30).background(Color(white: 0.12))
     }
 }
 
@@ -309,13 +348,13 @@ private struct WelcomeView: View {
              text: "说一句「画面暖一点，人脸亮一点」，AI 看完照片给出调色方案。参数能接着改，能对比，也能一键撤销。",
              tag: "需要配置支持看图的 AI 服务"),
         Path(id: "preset", icon: "circle.lefthalf.filled", tint: Color(red: 0.96, green: 0.77, blue: 0.45),
-             title: "预设调色",
-             text: "常规与风格化两组共 34 款，一键套上，再拉强度、光线和颜色。这些在本机算，不用 AI 账号。",
-             tag: "常规 · 风格化"),
+             title: "专业风格与调整",
+             text: "内置 70 款风格、外部 .cube LUT、曲线/HSL/色轮与自适应人像精修，全题材适用，本机极速渲染。",
+             tag: "70 款风格 · .cube LUT · 全题材自适应"),
         Path(id: "ai", icon: "sparkles", tint: Color(red: 0.75, green: 0.62, blue: 1.0),
-             title: "AI 改图",
-             text: "换背景、加东西、只改一块选区，按你的要求重新画一版。结果存成新版本，原图不动。",
-             tag: "需要配置出图服务"),
+             title: "AI 改图与分层",
+             text: "支持即梦原生点选标记、Gemini Nano Banana 3 与本机免费分层移动。结果存成新版本，原图永不覆盖。",
+             tag: "即梦标记 · 分层画布 · 照片直播"),
     ]
 
     var body: some View {

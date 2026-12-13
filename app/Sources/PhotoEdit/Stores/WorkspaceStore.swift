@@ -70,6 +70,15 @@ final class WorkspaceStore {
         }
     }
     var grid = false
+    var canvasZoom: CGFloat = 1.0
+    var canvasPan: CGSize = .zero
+    var filmstripCollapsed = false
+    func resetCanvasZoom() { canvasZoom = 1.0; canvasPan = .zero }
+    func cycleCanvasZoom() {
+        if canvasZoom < 1.15 { canvasZoom = 2.0; canvasPan = .zero }
+        else if canvasZoom < 2.6 { canvasZoom = 3.0 }
+        else { resetCanvasZoom() }
+    }
     var busy = false
     var importing = false
     var canReviewDuringImport = false
@@ -749,6 +758,7 @@ final class WorkspaceStore {
     /// 真的换照片：清临时状态、换 currentID、按新照片重算预览。
     func performActivate(_ id: String?) {
         toneControlFocus = nil
+        resetCanvasZoom()
         stopSharpDetail()
         stopTargetedMix()
         localPickTask?.cancel()

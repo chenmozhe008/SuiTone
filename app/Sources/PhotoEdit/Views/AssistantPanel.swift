@@ -5,6 +5,7 @@ struct AssistantPanel: View {
     @State private var showingVisionConsent = false
     @State private var savingStyleName = ""
     @State private var showingSaveStyle = false
+    @State private var showingSuggestionsPopover = false
     @State private var expandedHistoryVariants: Set<UUID> = []
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -33,11 +34,11 @@ struct AssistantPanel: View {
             Divider()
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        if layerName == nil && !store.suggestions.isEmpty {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if layerName == nil && store.chatMessages.isEmpty && !store.suggestions.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
                                 Text("推荐调整").font(.callout.weight(.semibold))
-                                Text(store.suggestionSource == "ai" ? "根据照片由 AI 推荐" : "根据原图亮度和识别区域推荐")
+                                Text(store.suggestionSource == "ai" ? "根据照片由 AI 推荐" : "根据当前画面亮度和题材推荐")
                                     .font(.caption).foregroundStyle(.secondary)
                                 FlowLayout(spacing: 8) {
                                     ForEach(store.suggestions) { card in
@@ -51,9 +52,9 @@ struct AssistantPanel: View {
                             }
                         }
                         if store.chatMessages.isEmpty {
-                            VStack(alignment: .leading, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 10) {
                                 Text(layerName == nil ? "描述你需要的调整" : "描述要对这一层做的调整").font(.callout)
-                                Text(layerName == nil ? "说一句你的修图要求。调整结果可继续编辑和撤销。" : "只调整当前图层，不会改变背景或其他图层。")
+                                Text(layerName == nil ? "说一句你的修图要求。调整结果可就地微调、对比和撤销。" : "只调整当前图层，不会改变背景或其他图层。")
                                     .font(.callout).foregroundStyle(.secondary).lineSpacing(4)
                             }.padding(.top, 4)
                         }
@@ -66,9 +67,22 @@ struct AssistantPanel: View {
                             HStack { ProgressView().controlSize(.small); Text(store.assistantPhase).font(.callout).foregroundStyle(.secondary) }
                                 .id("thinking")
                         }
-                    }.padding(16)
+                        Color.clear.frame(height: 1).id("chat-bottom")
+                    }.padding(14)
                 }
-                .onChange(of: store.chatMessages.count) { _, _ in if let last = store.chatMessages.last { proxy.scrollTo(last.id, anchor: .bottom) } }
+                .onAppear {
+                    if !store.chatMessages.isEmpty {
+                        DispatchQueue.main.async { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+                    }
+                }
+                .onChange(of: store.chatMessages.count) { _, _ in
+                    proxy.scrollTo("chat-bottom", anchor: .bottom)
+                }
+                .onChange(of: store.currentID) { _, _ in
+                    if !store.chatMessages.isEmpty {
+                        DispatchQueue.main.async { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+                    }
+                }
                 .onChange(of: store.chatting) { _, running in if running { proxy.scrollTo("thinking", anchor: .bottom) } }
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -98,8 +112,31 @@ struct AssistantPanel: View {
                     ChatInputField(text: $store.chatDraft, placeholder: layerName == nil ? "说一句修图要求…" : "例如：这一层亮一点…",
                                    onSubmit: { if canSend { store.sendChat() } })
                         .frame(minHeight: 44, maxHeight: 120).accessibilityLabel("修图对话输入")
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         if layerName == nil {
+                            if !store.chatMessages.isEmpty && !store.suggestions.isEmpty {
+                                Button { showingSuggestionsPopover.toggle() } label: {
+                                    Label("灵感", systemImage: "bolt.fill")
+                                }.buttonStyle(.plain).foregroundStyle(.secondary)
+                                    .help("查看根据当前照片推荐的快捷调整")
+                                    .popover(isPresented: $showingSuggestionsPopover, arrowEdge: .top) {
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            Text("推荐调整").font(.callout.weight(.semibold))
+                                            FlowLayout(spacing: 6) {
+                                                ForEach(store.suggestions) { card in
+                                                    Button {
+                                                        showingSuggestionsPopover = false
+                                                        store.applySuggestion(card)
+                                                    } label: {
+                                                        Text(card.title).font(.callout)
+                                                            .padding(.horizontal, 10).padding(.vertical, 5)
+                                                            .background(Color(white: 0.24), in: RoundedRectangle(cornerRadius: 7))
+                                                    }.buttonStyle(.plain)
+                                                }
+                                            }
+                                        }.padding(12).frame(width: 260)
+                                    }
+                            }
                             Button { store.chooseImport(reference: true) } label: {
                                 Label(store.references.isEmpty ? "参考图" : "参考图 \(store.references.count)", systemImage: "photo.badge.plus")
                             }.buttonStyle(.plain).foregroundStyle(.secondary).help("添加一张参考图，说“照参考图调”")
@@ -172,6 +209,20 @@ struct AssistantPanel: View {
                 .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             FormattedReplyText(text: message.wasUndone ? "这次调整已撤销。" : message.text)
             if layerName == nil {
+                if isLatestAssistant && message.role == "assistant" && message.changeID == nil && !message.wasUndone
+                    && (message.text.contains("改图") || message.text.contains("分层")) {
+                    let isLayerMsg = message.text.contains("分层")
+                    Button {
+                        store.floatingEditLayers = isLayerMsg
+                        store.inspectorTab = "aiedit"
+                    } label: {
+                        Label(isLayerMsg ? "打开分层画布 ›" : "打开宽敞改图区 ›", systemImage: isLayerMsg ? "square.3.layers.3d" : "sparkle")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(ToolAccent.ai.fill, in: RoundedRectangle(cornerRadius: 7))
+                            .foregroundStyle(.white)
+                    }.buttonStyle(.plain)
+                }
                 if let card = message.generation, !message.wasUndone {
                     GenerationCardView(store: store, messageID: message.id, card: card)
                 }

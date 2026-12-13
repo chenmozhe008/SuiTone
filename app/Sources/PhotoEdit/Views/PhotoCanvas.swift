@@ -25,6 +25,8 @@ struct PhotoCanvas: View {
     @State private var blankTextClick: CGPoint?
     @State private var textMouseClickCount = 1
     @State private var textMouseDownCaptured = false
+    @State private var panStart: CGSize?
+    @State private var zoomBase: CGFloat?
     var body: some View {
         GeometryReader {geometry in
             if let photo = store.current, let point = store.sharpDetailPoint {
@@ -148,6 +150,7 @@ struct PhotoCanvas: View {
                     hoverTextIndex = nil
                 }
                 .gesture(DragGesture(minimumDistance:0).onEnded {value in
+                    if panStart != nil { panStart = nil; return }
                     if store.layerCanvasEditable { return }
                     if store.targetedMixChannel != nil || draggingMix {
                         if draggingMix { store.moveTargetedMix(vertical: value.translation.height, ended: true) }
@@ -228,6 +231,19 @@ struct PhotoCanvas: View {
                     }
                     if store.inspectorTab == "crop" || store.layerCanvasEditable { return }
                     if splitActive {store.splitPosition=min(1,max(0,value.location.x/w));return}
+                    if store.canvasZoom > 1.05 && !store.repairEnabled && !store.annotationEditingEnabled && store.targetedMixChannel == nil {
+                        if hypot(value.translation.width, value.translation.height) >= 4 || panStart != nil {
+                            if panStart == nil { panStart = store.canvasPan }
+                            let base = panStart ?? .zero
+                            let maxX = w * (store.canvasZoom - 1) * 0.65
+                            let maxY = h * (store.canvasZoom - 1) * 0.65
+                            store.canvasPan = CGSize(
+                                width: min(maxX, max(-maxX, base.width + value.translation.width * store.canvasZoom)),
+                                height: min(maxY, max(-maxY, base.height + value.translation.height * store.canvasZoom))
+                            )
+                            return
+                        }
+                    }
                     if store.inspectorTab == "chat", !store.repairEnabled, !store.controlsBlocked, !store.chatting {
                         guard hypot(value.translation.width,value.translation.height)>=4 || drawingChatSelection else { return }
                         if !drawingChatSelection { drawingChatSelection=true;store.beginChatSelection() }
@@ -295,7 +311,31 @@ struct PhotoCanvas: View {
                     default: break
                     }
                 })
+                .scaleEffect(store.inspectorTab == "crop" ? 1 : store.canvasZoom)
+                .offset(store.inspectorTab == "crop" ? .zero : store.canvasPan)
+                .simultaneousGesture(
+                    MagnificationGesture()
+                        .onChanged { scale in
+                            guard store.inspectorTab != "crop" else { return }
+                            if zoomBase == nil { zoomBase = store.canvasZoom }
+                            let next = min(4.0, max(1.0, (zoomBase ?? 1.0) * scale))
+                            store.canvasZoom = next
+                            if next <= 1.02 { store.canvasPan = .zero }
+                        }
+                        .onEnded { _ in
+                            zoomBase = nil
+                            if store.canvasZoom < 1.06 {
+                                withAnimation(.easeOut(duration: 0.14)) { store.resetCanvasZoom() }
+                            }
+                        }
+                )
+                .onTapGesture(count: 2) {
+                    guard store.inspectorTab != "crop", !store.repairEnabled, !store.annotationEditingEnabled,
+                          !store.layerCanvasEditable, !splitActive else { return }
+                    withAnimation(.easeOut(duration: 0.16)) { store.cycleCanvasZoom() }
+                }
                 .frame(maxWidth:.infinity,maxHeight:.infinity)
+                .clipped()
                 // 裁切页的拖动层：铺满整块画布，从照片外的灰底起手也照样能拖（PS 也是这样）。
                 // 只挂在照片矩形上的话，手一偏落在灰底上就完全没反应，看起来就是「框拖不动」。
                 .overlay {

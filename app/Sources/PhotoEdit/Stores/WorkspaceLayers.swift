@@ -117,11 +117,11 @@ extension WorkspaceStore {
         return layers.first { $0.id == selectedLayerID } ?? layers.last { $0.visible }
     }
     var scopedLayer: EditableLayer? {
-        guard floatingEditOpen, floatingEditLayers, let id = scopedLayerID else { return nil }
+        guard let id = scopedLayerID else { return nil }
         return layerRecipe?.layers.first { $0.id == id && $0.visible }
     }
     var layerCanvasEditable: Bool {
-        guard floatingEditOpen, floatingEditLayers, !splitCompare, !showOriginal,
+        guard (floatingEditOpen || inspectorTab == "aiedit"), floatingEditLayers, !splitCompare, !showOriginal,
               versionPreview == nil, !grid, activeLayer?.visible == true,
               let params = current?.parameters else { return false }
         return params.crop == nil && params.rotation == 0 && params.angle == 0 && params.flip.isEmpty
@@ -166,6 +166,9 @@ extension WorkspaceStore {
         finishEditing()
         selectedLayerID = layer.id
         scopedLayerID = scopedLayerID == layer.id ? nil : layer.id
+        if scopedLayerID != nil && inspectorTab == "aiedit" {
+            inspectorTab = "adjust"
+        }
     }
     func routeToFloatingEdit(_ prompt: String, layers: Bool) {
         openFloatingEdit()
