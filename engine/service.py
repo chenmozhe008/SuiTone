@@ -309,6 +309,16 @@ def antialiased_outline(inside,width,fill=None):
     return np.uint8(np.clip(comp*255+.5,0,255))
 
 
+def _generated_display_image(image):
+    """Display and RGB exports share a neutral matte; the stored PNG retains its alpha."""
+    if 'A' not in image.getbands() and 'transparency' not in image.info:
+        return image.convert('RGB')
+    rgba=image.convert('RGBA')
+    matte=Image.new('RGB',rgba.size,(128,128,128))
+    matte.paste(rgba,mask=rgba.getchannel('A'))
+    return matte
+
+
 def replay_operations(asset,stages=None,keep_depth=False):
     """按原尺寸重放这张照片的编辑操作：移除杂物在原图上重做；换成生成图时直接改用存下的生成图（RAW 浮点像素随之丢弃）。
 
@@ -332,7 +342,7 @@ def replay_operations(asset,stages=None,keep_depth=False):
         if op.get('generated'):
             path=Path(op['generated'])
             if not path.is_file():raise ValueError('找不到 AI 生成版本，可能已被移走：'+str(path))
-            with Image.open(path) as generated:image=generated.convert('RGB')
+            with Image.open(path) as generated:image=_generated_display_image(generated)
             pixels=None
             generated_count+=1
             if stages is not None:stages.append(['AI 改图 %d'%generated_count,image])
@@ -847,7 +857,8 @@ class Engine:
         try:
             with Image.open(source) as probe:
                 if probe.width*probe.height>60_000_000:raise ValueError('生成图尺寸过大')
-                image=probe.convert('RGB')
+                transparent = probe.format == 'PNG' and ('A' in probe.getbands() or 'transparency' in probe.info)
+                image=probe.convert('RGBA' if transparent else 'RGB')
         except ValueError:raise
         except Exception:raise ValueError('生成结果不是有效的图片') from None
         self.generated_dir.mkdir(parents=True,exist_ok=True)
@@ -856,7 +867,7 @@ class Engine:
         stored=self.generated_dir/(sha256(buffer.getvalue()).hexdigest()[:32]+'.png')
         if not stored.exists():
             temporary=stored.with_name(stored.stem+'-'+uuid4().hex+'.png');temporary.write_bytes(buffer.getvalue());os.replace(temporary,stored)
-        working=image.copy();working.thumbnail((1200,1200),Image.Resampling.LANCZOS)
+        working=_generated_display_image(image);working.thumbnail((1200,1200),Image.Resampling.LANCZOS)
         new_key=uuid4().hex
         path=self.folder/(new_key+'-source.png');save_new(working,path)
         operation=dict(box=[0.,0.,1.,1.],generated=str(stored))
@@ -1381,6 +1392,10 @@ def serve(root, token, watch_stdin=True):
                     elif self.path=='/selection-overlay': result=engine.selection_overlay(data['id'],data['selection'],data.get('color'),data.get('params'))
                     elif self.path=='/region-outline': result=engine.region_outline(data['id'],data['params'],data['name'])
                     elif self.path=='/manual-mask-overlay': result=engine.manual_mask_overlay(data['id'],data['params'],data['name'])
+                    elif self.path in ('/layer-split','/layer-compose'):
+                        import layer_workflow
+                        handler=layer_workflow.split if self.path=='/layer-split' else layer_workflow.compose
+                        result=handler(engine,data)
                     elif self.path=='/adopt-generated': result=engine.adopt_generated(data['id'],data['path'])
                     elif self.path=='/render-full': result=engine.render_full_png(data['id'],data.get('params',{}),data.get('quality'))
                     elif self.path=='/export': result=engine.export(data['items'],data['destination'],data.get('options',{}),

@@ -2,14 +2,47 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
+@Observable
+final class FloatingEditOptions {
+    var references: [String] = []
+    var imageSize = "1K"
+    var transparent = false
+    var aspectRatio = "auto"
+}
+
+
 /// 「AI 改图」工具：改哪里（整张／只改选区）→ 想改成什么 → 发给谁 → 生成；下方是这张照片的版本。
 struct AIEditPanel: View {
     @Bindable var store: WorkspaceStore
+    var compactOptions: FloatingEditOptions? = nil
+    private var compact: Bool { compactOptions != nil }
+    private var imageSize: String { compactOptions?.imageSize ?? "1K" }
+    private var transparent: Bool { compactOptions?.transparent ?? false }
+    @State private var showingConsent = false
+    @State private var consentPhoto: String?
+    @State private var consentSnapshot: EditSnapshot?
+    @State private var consentProvider = ""
+    @State private var consentModel = ""
+    @State private var consentReferences: [String] = []
     @StateObject private var editor = MentionEditorModel()
     @State private var onlySelection = true
-    @State private var referencePaths: [String] = []
+    @State private var legacyReferences: [String] = []
+    private var referencePaths: [String] {
+        get { compactOptions?.references ?? legacyReferences }
+        nonmutating set {
+            if let compactOptions { compactOptions.references = newValue }
+            else { legacyReferences = newValue }
+        }
+    }
     @State private var showMention = false
-    @State private var aspectRatio = "auto"
+    @State private var legacyAspect = "auto"
+    private var aspectRatio: String {
+        get { compactOptions?.aspectRatio ?? legacyAspect }
+        nonmutating set {
+            if let compactOptions { compactOptions.aspectRatio = newValue }
+            else { legacyAspect = newValue }
+        }
+    }
     private let ratios = ["1:1", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16", "21:9"]
     private let ideogramTiers: [(id: String, title: String)] = [
         ("very_low", "Very Low"),
@@ -54,6 +87,11 @@ struct AIEditPanel: View {
     }
 
     var body: some View {
+        if compact { compactBody }
+        else { legacyBody }
+    }
+
+    private var legacyBody: some View {
         VStack(spacing: 0) {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
@@ -327,6 +365,192 @@ struct AIEditPanel: View {
         .onDisappear { store.versionPreview = nil }
     }
 
+
+    private var compactBody: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            compactTools
+            if onlySelection && store.repairEnabled && store.selectionForAI {
+                SelectionToolsCard(store: store)
+            }
+            if !referencePaths.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(referencePaths.enumerated()), id: \.element) { index, path in
+                            Button {
+                                referencePaths.removeAll { $0 == path }
+                            } label: {
+                                LocalPhoto(path: path, fill: true).frame(width: 43, height: 31)
+                                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                                    .overlay(alignment: .bottomLeading) { figureBadge("图\(index + 2)") }
+                            }.buttonStyle(.plain).disabled(editor.hasReferenceMentions)
+                                .accessibilityLabel("移除参考图 \(index + 1)")
+                        }
+                    }
+                }
+            }
+            composer
+            if let card, let id = store.aiEditMessageID {
+                GenerationCardView(store: store, messageID: id, card: card)
+            }
+            if referenceOverLimit {
+                Text("这个模型最多支持 \(limit) 张参考图。").font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 7) {
+                modelMenu
+                if ["gemini", "jimeng", "mock"].contains(service?.id ?? ""), !onlySelection {
+                    Menu(aspectRatio == "auto" ? "原比例" : aspectRatio) {
+                        Button("原比例") { aspectRatio = "auto" }
+                        ForEach(ratios, id: \.self) { ratio in Button(ratio) { aspectRatio = ratio } }
+                    }.fixedSize().help("生成比例")
+                }
+                if isNanoBanana3 || service?.id == "ideogram" {
+                    Menu(isNanoBanana3 ? imageSize : "画质") {
+                        if isNanoBanana3 {
+                            ForEach(["1K", "2K", "4K"], id: \.self) { size in Button(size) { compactOptions?.imageSize = size } }
+                            if !onlySelection {
+                                Divider()
+                                Toggle("透明背景", isOn: Binding(get: { transparent }, set: { compactOptions?.transparent = $0 }))
+                            }
+                        } else {
+                            ForEach(ideogramTiers, id: \.id) { tier in Button(tier.title) { setIdeogramTier(tier.id) } }
+                        }
+                    }.fixedSize().help("生成画质与背景")
+                }
+                Spacer(minLength: 0)
+                if store.imageServiceReady {
+                    Button {
+                        if service?.id == "mock" { submitCompact() }
+                        else {
+                            consentPhoto = store.currentID
+                            consentSnapshot = store.current?.snapshot
+                            consentProvider = store.imageService
+                            consentModel = store.imageModelName
+                            consentReferences = referencePaths
+                            showingConsent = true
+                        }
+                    } label: {
+                        Text(store.generationTask == nil ? "生成" : "生成中…").font(.callout.weight(.semibold))
+                            .padding(.horizontal, 10).frame(height: 26)
+                            .background(ToolAccent.ai.fill, in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain).foregroundStyle(.white)
+                    .disabled(store.generationTask != nil || store.controlsBlocked || editor.isEmpty
+                              || (onlySelection && !hasSelection) || referenceOverLimit)
+                } else {
+                    Button("设置…") { store.settingsTab = "image" }
+                }
+            }
+            .controlSize(.small)
+            if isNanoBanana3 && transparent && !onlySelection {
+                Text("输出透明背景").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .onAppear {
+            onlySelection = hasSelection
+            if referencePaths.isEmpty, !store.aiEditReferences.isEmpty { referencePaths = store.aiEditReferences }
+        }
+        .task {
+            for _ in 0..<12 where editor.view == nil {
+                try? await Task.sleep(for: .milliseconds(16))
+                if Task.isCancelled { return }
+            }
+            if editor.text != store.aiDraft { editor.setText(store.aiDraft) }
+        }
+        .onChange(of: store.aiDraft) { _, text in
+            if editor.text != text { editor.setText(text) }
+        }
+        .onChange(of: store.currentID) { _, _ in
+            referencePaths.removeAll(); store.versionPreview = nil; showingConsent = false
+            onlySelection = hasSelection
+        }
+        .onChange(of: hasSelection) { _, marked in if marked { onlySelection = true } }
+        .onChange(of: store.imageService) { _, _ in aspectRatio = "auto" }
+        .alert("发送照片并生成？", isPresented: $showingConsent) {
+            Button("取消", role: .cancel) {}
+            Button("发送并生成") {
+                guard consentPhoto == store.currentID, consentSnapshot == store.current?.snapshot,
+                      consentProvider == store.imageService, consentModel == store.imageModelName,
+                      consentReferences == referencePaths else { return }
+                submitCompact()
+            }
+        } message: {
+            Text("当前照片、修改要求及所选参考图将发送给\(service?.title ?? "所选服务")。服务可能计费，原始照片不会被覆盖。")
+        }
+    }
+
+    private var compactTools: some View {
+        HStack(spacing: 6) {
+            if store.repairEnabled && store.selectionForAI {
+                Button("完成标记") { store.endFloatingSelection() }
+            } else {
+                Menu {
+                    Button("标记要改的位置") { onlySelection = true; store.beginFloatingSelection() }
+                    if hasSelection {
+                        Button(isNanoBanana3 ? "仅改标记范围" : "参考标记位置") { onlySelection = true }
+                        Button("改整张照片") { onlySelection = false }
+                        Button("清除标记") { store.clearRepairSelection(); onlySelection = false }
+                    }
+                } label: {
+                    Label(onlySelection && hasSelection ? (isNanoBanana3 ? "仅改标记" : "参考标记") : "标记位置", systemImage: "viewfinder")
+                }.fixedSize()
+            }
+            Button { addReferences() } label: { Label("参考图", systemImage: "plus") }
+                .disabled(referencePaths.count >= limit)
+            Spacer(minLength: 0)
+            if store.photoVersions.count > 1 {
+                Menu("版本") {
+                    if let path = store.current?.operations.last?.generated {
+                        Button("另存当前生成原件为 PNG…") { store.saveLayerPNG(path) }
+                        Divider()
+                    }
+                    ForEach(Array(store.photoVersions.enumerated()), id: \.offset) { index, version in
+                        Button(index == store.photoVersions.count - 1 ? "当前" : version.title) {
+                            store.versionPreview = index == store.photoVersions.count - 1 ? nil : version.path
+                        }
+                    }
+                }.fixedSize().help("临时查看生成版本")
+            }
+        }.controlSize(.small)
+            .disabled(store.controlsBlocked || store.generationTask != nil)
+    }
+
+    private var modelMenu: some View {
+        Menu {
+            ForEach(store.imageServices) { candidate in
+                Menu(candidate.title) {
+                    let models = Array(Set([candidate.defaultModel] + candidate.models)).sorted()
+                    ForEach(models, id: \.self) { model in
+                        Button(model) {
+                            store.imageService = candidate.id
+                            store.imageModels[candidate.id] = model
+                        }
+                    }
+                }
+            }
+            Button("设置生成服务…") { store.settingsTab = "image" }
+        } label: {
+            Text(isNanoBanana3 ? "Nano Banana 3" : service?.title ?? "模型")
+                .lineLimit(1).frame(maxWidth: 105)
+        }.help(store.imageModelName)
+            .disabled(store.generationTask != nil)
+    }
+
+    private var isNanoBanana3: Bool {
+        service?.id == "gemini" && store.imageModelName == "gemini-nano-banana-3"
+    }
+
+    private func submitCompact() {
+        guard store.imageServiceReady, store.current != nil, store.generationTask == nil,
+              !store.controlsBlocked, !editor.isEmpty, !referenceOverLimit, !onlySelection || hasSelection else { return }
+        store.aiAnnotations.removeAll { $0.kind == "text" && $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        store.endFloatingSelection()
+        store.startAIEdit(prompt: editor.text, onlySelection: onlySelection, references: referencePaths,
+                          aspectRatio: chosenRatio,
+                          selectionGuidance: store.supportsJimengSelection ? store.aiSelectionGuidance : "coordinates",
+                          imageSize: isNanoBanana3 ? imageSize : "1K",
+                          background: isNanoBanana3 && transparent && !onlySelection ? "transparent" : "auto")
+    }
+
     private func section<Content: View>(_ title: String, trailing: AnyView? = nil, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack { Text(title).font(.headline); Spacer(); trailing }
@@ -362,7 +586,10 @@ struct AIEditPanel: View {
                           placeholder: "例如：把背景换成雪山，保留人物和构图",
                           marks: promptMarks,
                           onMention: { if !figures.isEmpty { showMention = true } },
-                          onTyping: { if showMention { showMention = false } })
+                          onTyping: {
+                              if showMention { showMention = false }
+                              if compact { store.aiDraft = editor.text }
+                          })
                 .frame(height: showMention ? 80 : 72)
             if showMention { mentionList }
         }

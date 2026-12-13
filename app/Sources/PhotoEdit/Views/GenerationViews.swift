@@ -6,6 +6,10 @@ struct GenerationCardView: View {
     @Bindable var store: WorkspaceStore
     let messageID: UUID
     let card: GenerationCard
+    @State private var retryConsent = false
+    @State private var retryService = ""
+    @State private var retryModel = ""
+    @State private var retrySnapshot: EditSnapshot?
 
     private var service: ImageService? { store.imageServices.first { $0.id == store.imageService } }
 
@@ -56,7 +60,16 @@ struct GenerationCardView: View {
             case "failed":
                 Text(card.error ?? "生成未完成").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 14) {
-                    Button("重试") { store.startGeneration(messageID) }.disabled(store.generationTask != nil)
+                    Button("重试") {
+                        if service?.id == "mock" { store.startGeneration(messageID) }
+                        else if !store.imageServiceReady { store.settingsTab = "image" }
+                        else {
+                            retryService = store.imageService
+                            retryModel = store.imageModelName
+                            retrySnapshot = store.current?.snapshot
+                            retryConsent = true
+                        }
+                    }.disabled(store.generationTask != nil || store.currentID != card.photoID || store.controlsBlocked)
                     // 额度用尽这类错误，光重试没用，得去服务商控制台开通或调额。
                     if let link = consoleLink(card.error) {
                         Link("去控制台开通 / 调额度", destination: link)
@@ -71,10 +84,23 @@ struct GenerationCardView: View {
             }
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 10))
+            .alert("再次发送照片？", isPresented: $retryConsent) {
+                Button("取消", role: .cancel) {}
+                Button("确认重试") {
+                    guard retryService == store.imageService, retryModel == store.imageModelName,
+                          retrySnapshot == store.current?.snapshot, store.currentID == card.photoID else { return }
+                    store.startGeneration(messageID)
+                }
+            } message: {
+                Text("将把当前照片、修改要求及 \(card.references.count) 张参考图发送到 \(service?.title ?? "所选服务")（\(retryModel)），可能产生费用。")
+            }
     }
 
     private func showComparison(_ path: String?) {
-        store.inspectorTab = "aiedit"
+        store.openFloatingEdit()
+        guard store.floatingEditOpen else { return }
+        store.floatingEditLayers = false
+        store.exitLayerScope()
         store.showOriginal = false
         store.splitCompare = false
         store.versionPreview = path

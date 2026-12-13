@@ -79,6 +79,14 @@ extension WorkspaceStore {
     func sendChat() {
         let message = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSendChat(message) else { return }
+        if scopedLayer != nil { sendLayerMessage(message); return }
+        if let route = ImageEditIntent.parse(message) {
+            chatDraft = ""
+            chatMessages.append(ChatMessage(role: "user", text: message))
+            routeToFloatingEdit(message, layers: route == .layers)
+            syncAlbum()
+            return
+        }
         if handleBatchToneRequest(message) { return }
         let items = BatchToneRequest.explicitlySelected(message) ? selected.filter { !$0.isMissing } : targets
         guard !items.isEmpty else { return }
@@ -100,6 +108,7 @@ extension WorkspaceStore {
     func canSendChat(_ message: String) -> Bool {
         guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !chatting, !toneControlsBlocked, !targets.isEmpty else { return false }
+        if scopedLayer != nil || ImageEditIntent.parse(message) != nil { return !importing && current != nil && generationTask == nil }
         let batch = BatchToneRequest.interpret(message) != nil
         let local = localToneCommands(for: message) != nil || (targets.count == 1 && Self.requestsEventVariants(message))
         if importing { return local && !batch }
@@ -193,8 +202,11 @@ extension WorkspaceStore {
                     if result.state == "done" {
                         if let generation = result.generation, sampleScope == nil {
                             let photo = items.first(where: { $0.id == currentID }) ?? items[0]
-                            chatMessages.append(ChatMessage(role: "assistant", text: result.reply ?? "这个要求需要生成新图。",
-                                generation: GenerationCard(photoID: photo.id, prompt: generation.prompt)))
+                            if currentID == photo.id, current?.snapshot == photo.snapshot {
+                                routeToFloatingEdit(generation.prompt, layers: ImageEditIntent.parse(generation.prompt) == .layers)
+                            } else {
+                                chatMessages.append(ChatMessage(role: "assistant", text: "照片已切换，没有采用上一张照片的改图建议。"))
+                            }
                             return
                         }
                         if let variants = result.variants, !variants.isEmpty {
@@ -679,15 +691,18 @@ extension WorkspaceStore {
 
     /// 用户在确认卡上点「生成」：渲染当前成品发给所选出图服务，结果采用为照片的新版本（可撤销）。
     func startGeneration(_ messageID: UUID) {
-        guard generationTask == nil, !controlsBlocked,
+        guard generationTask == nil, !controlsBlocked, scopedLayer == nil,
               let message = chatMessages.first(where: { $0.id == messageID }), let card = message.generation,
               let photo = photos.first(where: { $0.id == card.photoID }) else { return }
         guard let service = imageServices.first(where: { $0.id == imageService }), imageServiceReady else {
             settingsTab = "image"; return
         }
+        let model = imageModels[service.id] ?? service.defaultModel
+        guard photo.id == currentID, card.layerCount == nil || (service.id == "gemini" && model == "gemini-nano-banana-3") else {
+            status = "照片或模型已切换，请在改图小窗重新确认。"; return
+        }
         let key = service.id == "mock" ? "" : (Keychain.read("image." + service.id) ?? "")
         guard service.id == "mock" || !key.isEmpty else { settingsTab = "image"; return }
-        let model = imageModels[service.id] ?? service.defaultModel
         let selectionAtStart = selectionParts
         let annotationsAtStart = aiAnnotations
         updateGeneration(messageID) { $0.state = "running"; $0.error = nil }
@@ -708,6 +723,9 @@ extension WorkspaceStore {
                 if !card.annotations.isEmpty { body["annotations"] = try card.annotations.map { try EngineClient.object($0) } }
                 if !card.references.isEmpty { body["reference_paths"] = card.references }
                 if let ratio = card.aspectRatio { body["aspect_ratio"] = ratio }
+                if let size = card.imageSize { body["image_size"] = size }
+                if let background = card.background { body["background"] = background }
+                if let count = card.layerCount { body["layer_count"] = count }
                 let started: Started = try await engine.request("image-edit-start", body: body)
                 updateGeneration(messageID) { $0.jobID = started.id }
                 var job = Job(state: "running")
@@ -721,11 +739,21 @@ extension WorkspaceStore {
                     throw EngineError(message: "生成期间照片被修改过，已保留你的修改，这次生成结果没有采用")
                 }
                 let before = photo.snapshot
-                let prepared = try await prepareOperation(.generated(path: path), on: current)
+                let prepared: PhotoRecord
+                if let count = card.layerCount {
+                    guard let paths = job.paths, paths.count == count, currentID == photo.id else {
+                        throw EngineError(message: "照片或图层数量已变化，本次分层没有采用")
+                    }
+                    prepared = try await prepareLayers(LayerRecipe(paths: paths), on: current, first: true)
+                } else {
+                    prepared = try await prepareOperation(.generated(path: path), on: current)
+                }
+                guard currentID == photo.id else { throw EngineError(message: "照片已切换，未覆盖当前版本。") }
                 guard commitPrepared(prepared, expected: before) else {
                     throw EngineError(message: "生成期间照片被修改过，已保留你的修改，这次生成结果没有采用")
                 }
-                let changeID = recordChange("AI 生成新版本", before: [photo.id: before])
+                let changeID = recordChange(card.layerCount == nil ? "AI 生成新版本" : "AI 分层", before: [photo.id: before])
+                if let recipe = prepared.operations.last?.layerRecipe { showLayers(recipe) }
                 if let i = chatMessages.firstIndex(where: { $0.id == messageID }) {
                     chatMessages[i].changeID = changeID; chatMessages[i].affectedPhotos = [photo.imported.name]
                 }
@@ -787,7 +815,7 @@ extension WorkspaceStore {
 
 extension WorkspaceStore {
     /// AI 改图面板点「生成」：在对话里记一条（可在对话里看到和撤销），用同一套确认卡流程立即生成。
-    func startAIEdit(prompt: String, onlySelection: Bool, references: [String] = [], aspectRatio: String? = nil, selectionGuidance: String = "coordinates") {
+    func startAIEdit(prompt: String, onlySelection: Bool, references: [String] = [], aspectRatio: String? = nil, selectionGuidance: String = "coordinates", imageSize: String = "1K", background: String = "auto") {
         guard let photo = current, !controlsBlocked, generationTask == nil else { return }
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -795,7 +823,7 @@ extension WorkspaceStore {
         repairEnabled = false
         chatMessages.append(ChatMessage(role: "user", text: "AI 改图：" + text))
         let message = ChatMessage(role: "assistant", text: selection == nil ? "按你的要求生成整张新图。" : "参考选区和编辑要求生成新图。",
-                                  generation: GenerationCard(photoID: photo.id, prompt: text, selection: selection, selectionGuidance: selectionGuidance, annotations: onlySelection && supportsJimengSelection ? aiAnnotations : [], references: references, aspectRatio: selection == nil && aiAnnotations.isEmpty ? aspectRatio : nil))
+                                  generation: GenerationCard(photoID: photo.id, prompt: text, selection: selection, selectionGuidance: selectionGuidance, annotations: onlySelection && supportsJimengSelection ? aiAnnotations : [], references: references, aspectRatio: selection == nil && aiAnnotations.isEmpty ? aspectRatio : nil, imageSize: imageSize, background: background))
         chatMessages.append(message)
         aiEditMessageID = message.id
         startGeneration(message.id)
