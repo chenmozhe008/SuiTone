@@ -5,6 +5,7 @@ struct AssistantPanel: View {
     @State private var showingVisionConsent = false
     @State private var savingStyleName = ""
     @State private var showingSaveStyle = false
+    @State private var expandedHistoryVariants: Set<UUID> = []
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if layerName == nil {
@@ -178,7 +179,21 @@ struct AssistantPanel: View {
                     BatchToneCardView(store: store, messageID: message.id, card: batch)
                 }
                 if !message.variants.isEmpty {
-                    variantGrid(message)
+                    if isLatestAssistant || expandedHistoryVariants.contains(message.id) {
+                        variantGrid(message)
+                    } else {
+                        Button {
+                            expandedHistoryVariants.insert(message.id)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "square.grid.2x2")
+                                Text("历史候选方案（\(message.variants.count) 个）· 展开")
+                            }
+                            .font(.caption).foregroundStyle(.secondary)
+                            .padding(.horizontal, 9).padding(.vertical, 5)
+                            .background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 6))
+                        }.buttonStyle(.plain)
+                    }
                 }
                 if message.affectedPhotos.count > 1 && !message.wasUndone {
                     Label("已同步调整 \(message.affectedPhotos.count) 张照片", systemImage: "checkmark.circle")
@@ -186,28 +201,32 @@ struct AssistantPanel: View {
                 }
                 bubbleFooter(message, isLatestAssistant: isLatestAssistant)
                 if isLatestAssistant && message.changeID != nil && !message.wasUndone && store.current != nil {
-                    if store.canEditPortrait && store.portraitChange(for: message) {
-                        Button("去微调人像", systemImage: "slider.horizontal.3") { store.openPortraitControls() }
-                            .disabled(store.toneControlsBlocked || store.chatting)
-                            .accessibilityIdentifier("portrait-controls-handoff")
-                    }
-                    if let region = store.localChangeRegion(for: message) {
-                        Button("去微调" + RegionNames.title(region), systemImage: "slider.horizontal.3") {
-                            store.openAssistantLocalControls(region)
-                        }.disabled(store.toneControlsBlocked || store.chatting)
-                    }
+                    latestGradingControls
                     let controls = store.toneControls(for: message)
-                    if !controls.isEmpty {
+                    let showPortrait = store.canEditPortrait && store.portraitChange(for: message)
+                    let localReg = store.localChangeRegion(for: message)
+                    if showPortrait || localReg != nil || !controls.isEmpty {
                         FlowLayout(spacing: 6) {
-                            ForEach(controls) { control in
-                                Button("微调" + control.title, systemImage: control.icon) { store.openToneControl(control) }
+                            if showPortrait {
+                                Button("精调人像", systemImage: "face.smiling") { store.openPortraitControls() }
+                                    .buttonStyle(.bordered).controlSize(.small)
+                                    .disabled(store.toneControlsBlocked || store.chatting)
+                                    .accessibilityIdentifier("portrait-controls-handoff")
+                            }
+                            if let region = localReg {
+                                Button("精调" + RegionNames.title(region), systemImage: "slider.horizontal.3") {
+                                    store.openAssistantLocalControls(region)
+                                }.buttonStyle(.bordered).controlSize(.small)
+                                    .disabled(store.toneControlsBlocked || store.chatting)
+                            }
+                            ForEach(controls.prefix(2)) { control in
+                                Button(control.title + " ›", systemImage: control.icon) { store.openToneControl(control) }
                                     .buttonStyle(.bordered).controlSize(.small)
                                     .disabled(store.toneControlsBlocked || store.chatting)
                                     .accessibilityIdentifier("tone-control-" + control.rawValue)
                             }
                         }
                     }
-                    latestGradingControls
                 }
             }
         }
@@ -308,21 +327,29 @@ struct AssistantPanel: View {
 
     private var latestGradingControls: some View {
         let displayedStrength = store.current?.parameters.effectStrength ?? 1.0
+        let activeParams = activeInlineParameters
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text("效果强度").font(.caption).foregroundStyle(.secondary)
-                Slider(value: Binding(
-                    get: { displayedStrength },
-                    set: { value in
-                        store.beginEditing("效果强度")
-                        store.update { $0.effectStrength = value }
-                    }
-                ), in: 0...1, onEditingChanged: { editing in
-                    if !editing { store.finishEditing() }
-                }).controlSize(.small).disabled(store.chatting || store.toneControlsBlocked)
-                Text("\(Int(round(displayedStrength * 100)))%")
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)
-            }.padding(.top, 2)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    Text("效果强度").font(.caption).foregroundStyle(.secondary).frame(width: 50, alignment: .leading)
+                    Slider(value: Binding(
+                        get: { displayedStrength },
+                        set: { value in
+                            store.beginEditing("效果强度")
+                            store.update { $0.effectStrength = value }
+                        }
+                    ), in: 0...1, onEditingChanged: { editing in
+                        if !editing { store.finishEditing() }
+                    }).controlSize(.small).disabled(store.chatting || store.toneControlsBlocked)
+                    Text("\(Int(round(displayedStrength * 100)))%")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
+                }
+                ForEach(activeParams, id: \.title) { spec in
+                    inlineParamSlider(spec)
+                }
+            }
+            .padding(.horizontal, 9).padding(.vertical, 7)
+            .background(Color(white: 0.13), in: RoundedRectangle(cornerRadius: 8))
             FlowLayout(spacing: 6) {
                 ForEach(["再浓郁一点", "收轻一半", "换 3 个不同方向"], id: \.self) { pill in
                     Button { store.sendQuickFollowup(pill) } label: {
@@ -333,6 +360,59 @@ struct AssistantPanel: View {
                     }.buttonStyle(.plain).disabled(!store.canSendChat(pill))
                 }
             }
+        }
+    }
+
+    private struct InlineParamSpec {
+        let title: String
+        let path: WritableKeyPath<AdjustmentParameters, Double>
+        let range: ClosedRange<Double>
+        let neutral: Double
+        let format: (Double) -> String
+    }
+
+    /// 自动挑出当前照片被 AI 改动过的最多 4 项关键参数，直接在对话气泡里就地微调。
+    private var activeInlineParameters: [InlineParamSpec] {
+        guard let p = store.current?.parameters else { return [] }
+        let candidates: [InlineParamSpec] = [
+            .init(title: "曝光", path: \.exposure, range: -3...3, neutral: 0, format: { String(format: "%+.1f", $0) }),
+            .init(title: "对比", path: \.contrast, range: 0...2, neutral: 0, format: { String(format: "%.0f", $0 * 100) }),
+            .init(title: "高光", path: \.highlights, range: -1...1, neutral: 0, format: { String(format: "%+.0f", $0 * 100) }),
+            .init(title: "阴影", path: \.shadows, range: -1...1, neutral: 0, format: { String(format: "%+.0f", $0 * 100) }),
+            .init(title: "色温", path: \.temperature, range: -1...1, neutral: 0, format: { String(format: "%+.0f", $0 * 100) }),
+            .init(title: "色调", path: \.tint, range: -1...1, neutral: 0, format: { String(format: "%+.0f", $0 * 100) }),
+            .init(title: "自然饱和", path: \.vibrance, range: -1...1, neutral: 0, format: { String(format: "%+.0f", $0 * 100) }),
+            .init(title: "饱和", path: \.saturation, range: 0...2, neutral: 1, format: { String(format: "%+.0f", ($0 - 1) * 100) }),
+            .init(title: "色彩密度", path: \.colorDensity, range: 0...1, neutral: 0, format: { String(format: "%.0f%%", $0 * 100) }),
+            .init(title: "高光柔化", path: \.highlightRollOff, range: 0...1, neutral: 0, format: { String(format: "%.0f%%", $0 * 100) }),
+            .init(title: "清晰度", path: \.clarity, range: -1...1, neutral: 0, format: { String(format: "%+.0f", $0 * 100) }),
+            .init(title: "去雾", path: \.dehazeAmt, range: 0...1, neutral: 0, format: { String(format: "%.0f", $0 * 100) }),
+        ]
+        return Array(candidates.filter { abs(p[keyPath: $0.path] - $0.neutral) > 0.015 }.prefix(4))
+    }
+
+    private func inlineParamSlider(_ spec: InlineParamSpec) -> some View {
+        let value = store.current?.parameters[keyPath: spec.path] ?? spec.neutral
+        return HStack(spacing: 8) {
+            Text(spec.title).font(.caption).foregroundStyle(.secondary)
+                .frame(width: 50, alignment: .leading).lineLimit(1)
+                .onTapGesture(count: 2) {
+                    store.beginEditing(spec.title)
+                    store.update { $0[keyPath: spec.path] = spec.neutral }
+                    store.finishEditing()
+                }
+                .help("双击复位「\(spec.title)」")
+            Slider(value: Binding(
+                get: { store.current?.parameters[keyPath: spec.path] ?? spec.neutral },
+                set: { newValue in
+                    store.beginEditing(spec.title)
+                    store.update { $0[keyPath: spec.path] = newValue }
+                }
+            ), in: spec.range, onEditingChanged: { editing in
+                if !editing { store.finishEditing() }
+            }).controlSize(.small).disabled(store.chatting || store.toneControlsBlocked)
+            Text(spec.format(value))
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
         }
     }
 

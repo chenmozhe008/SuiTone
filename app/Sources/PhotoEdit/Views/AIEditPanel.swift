@@ -369,8 +369,8 @@ struct AIEditPanel: View {
     private var compactBody: some View {
         VStack(alignment: .leading, spacing: 8) {
             compactTools
-            if onlySelection && store.repairEnabled && store.selectionForAI {
-                SelectionToolsCard(store: store)
+            if store.repairEnabled && store.selectionForAI {
+                compactInlineToolExtras
             }
             if !referencePaths.isEmpty {
                 ScrollView(.horizontal) {
@@ -478,40 +478,124 @@ struct AIEditPanel: View {
         }
     }
 
+    private struct QuickTool: Identifiable {
+        let id: String
+        let title: String
+        let icon: String
+        let tip: String
+    }
+
+    private var compactQuickTools: [QuickTool] {
+        if store.supportsJimengSelection {
+            return [
+                QuickTool(id: "mark", title: "标记", icon: "plus.viewfinder", tip: "点一下标出物件，拖一下框出区域，自动编号为「标记1」"),
+                QuickTool(id: "brush", title: "画笔", icon: "paintbrush.pointed.fill", tip: "涂抹要改的位置"),
+                QuickTool(id: "lasso", title: "圈选", icon: "lasso", tip: "沿边缘圈一圈，松手闭合"),
+                QuickTool(id: "ink", title: "涂画", icon: "pencil.tip", tip: "画线示意修改方向"),
+                QuickTool(id: "arrow", title: "箭头", icon: "arrow.up.right", tip: "拖出箭头指出修改位置"),
+                QuickTool(id: "text", title: "文字", icon: "textformat", tip: "双击画面写批注文字"),
+            ]
+        }
+        return [
+            QuickTool(id: "box", title: "方框", icon: "rectangle.dashed", tip: "拖出方框限定修改区域"),
+            QuickTool(id: "brush", title: "画笔", icon: "paintbrush.pointed.fill", tip: "涂抹要改的位置"),
+            QuickTool(id: "lasso", title: "套索", icon: "lasso", tip: "沿外沿圈选区域"),
+            QuickTool(id: "object", title: "点选", icon: "hand.point.up.left.fill", tip: "点一下自动选中物体轮廓"),
+        ]
+    }
+
     private var compactTools: some View {
-        HStack(spacing: 6) {
-            if store.repairEnabled && store.selectionForAI {
-                Button("完成标记") { store.endFloatingSelection() }
-            } else {
-                Menu {
-                    Button("标记要改的位置") { onlySelection = true; store.beginFloatingSelection() }
-                    if hasSelection {
-                        Button(isNanoBanana3 ? "仅改标记范围" : "参考标记位置") { onlySelection = true }
-                        Button("改整张照片") { onlySelection = false }
-                        Button("清除标记") { store.clearRepairSelection(); onlySelection = false }
-                    }
-                } label: {
-                    Label(onlySelection && hasSelection ? (isNanoBanana3 ? "仅改标记" : "参考标记") : "标记位置", systemImage: "viewfinder")
-                }.fixedSize()
-            }
-            Button { addReferences() } label: { Label("参考图", systemImage: "plus") }
-                .disabled(referencePaths.count >= limit)
-            Spacer(minLength: 0)
-            if store.photoVersions.count > 1 {
-                Menu("版本") {
-                    if let path = store.current?.operations.last?.generated {
-                        Button("另存当前生成原件为 PNG…") { store.saveLayerPNG(path) }
-                        Divider()
-                    }
-                    ForEach(Array(store.photoVersions.enumerated()), id: \.offset) { index, version in
-                        Button(index == store.photoVersions.count - 1 ? "当前" : version.title) {
-                            store.versionPreview = index == store.photoVersions.count - 1 ? nil : version.path
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                ForEach(compactQuickTools) { tool in
+                    let active = store.repairEnabled && store.selectionForAI && store.repairTool == tool.id
+                    Button {
+                        if active {
+                            store.endFloatingSelection()
+                        } else {
+                            store.beginFloatingSelection()
+                            store.repairTool = tool.id
+                            if hasSelection { onlySelection = true }
                         }
-                    }
-                }.fixedSize().help("临时查看生成版本")
+                    } label: {
+                        VStack(spacing: 2) {
+                            Image(systemName: tool.icon).font(.system(size: 11, weight: .medium))
+                            Text(tool.title).font(.system(size: 9.5))
+                        }
+                        .frame(maxWidth: .infinity).frame(height: 32)
+                        .foregroundStyle(active ? Color.white : Color(white: 0.78))
+                        .background(active ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color(white: 0.20), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(active ? ToolAccent.blue.border.opacity(0.6) : Color.white.opacity(0.06)))
+                    }.buttonStyle(.plain).help(tool.tip)
+                }
             }
-        }.controlSize(.small)
-            .disabled(store.controlsBlocked || store.generationTask != nil)
+            HStack(spacing: 6) {
+                if hasSelection {
+                    Button {
+                        onlySelection.toggle()
+                    } label: {
+                        Text(onlySelection ? (isNanoBanana3 ? "仅改标记" : "按标记改") : "改整张")
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 7).padding(.vertical, 3)
+                            .background(onlySelection ? Color(red: 0.18, green: 0.42, blue: 0.57).opacity(0.55) : Color(white: 0.22), in: Capsule())
+                    }.buttonStyle(.plain).help("点击切换「按标记改」或「改整张照片」")
+                    Button {
+                        store.clearRepairSelection()
+                        store.clearAnnotations()
+                        onlySelection = false
+                    } label: {
+                        Image(systemName: "trash").font(.caption)
+                    }.buttonStyle(.plain).foregroundStyle(.secondary).help("清除全部标记与批注")
+                } else {
+                    Text(store.supportsJimengSelection ? "直接点照片即可标记" : "框选或直接写要求")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Button { addReferences() } label: { Label("参考图", systemImage: "plus") }
+                    .disabled(referencePaths.count >= limit)
+                if store.photoVersions.count > 1 {
+                    Menu("版本") {
+                        if let path = store.current?.operations.last?.generated {
+                            Button("另存当前生成原件为 PNG…") { store.saveLayerPNG(path) }
+                            Divider()
+                        }
+                        ForEach(Array(store.photoVersions.enumerated()), id: \.offset) { index, version in
+                            Button(index == store.photoVersions.count - 1 ? "当前" : version.title) {
+                                store.versionPreview = index == store.photoVersions.count - 1 ? nil : version.path
+                            }
+                        }
+                    }.fixedSize().help("临时查看生成版本")
+                }
+            }.controlSize(.small)
+        }
+        .disabled(store.controlsBlocked || store.generationTask != nil)
+    }
+
+    @ViewBuilder
+    private var compactInlineToolExtras: some View {
+        if store.supportsJimengSelection && ["ink", "arrow", "text"].contains(store.repairTool) {
+            HStack(spacing: 7) {
+                Text("颜色").font(.caption2).foregroundStyle(.secondary)
+                ForEach(["red", "yellow", "green", "blue", "white"], id: \.self) { color in
+                    let tint: Color = ["red": .red, "yellow": .yellow, "green": .green, "blue": .cyan, "white": .white][color] ?? .white
+                    Button { store.changeAnnotationColor(color) } label: {
+                        Circle().fill(tint).frame(width: 14, height: 14)
+                            .overlay(Circle().stroke(.white, lineWidth: store.annotationColor == color ? 1.8 : 0))
+                    }.buttonStyle(.plain)
+                }
+                Spacer()
+                if !store.aiAnnotations.isEmpty {
+                    Button("撤销") { store.undo() }.buttonStyle(.link).font(.caption2)
+                        .disabled(!store.canUndo && store.editingAnnotationIndex == nil)
+                }
+            }
+        } else if store.repairTool == "brush" {
+            HStack(spacing: 8) {
+                Text("笔刷").font(.caption2).foregroundStyle(.secondary)
+                Slider(value: $store.brushSize, in: 0.005...0.08).controlSize(.small)
+                Text("\(Int(store.brushSize * 1000))").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        }
     }
 
     private var modelMenu: some View {
