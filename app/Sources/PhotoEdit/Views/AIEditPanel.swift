@@ -368,7 +368,38 @@ struct AIEditPanel: View {
 
     private var compactBody: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // 1. 参考图画廊
+            // 1. 编辑范围（找回原有整张／参考标记双卡与标注明细提示）
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text("编辑范围").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Spacer()
+                    if hasSelection {
+                        let strokes = store.selectionParts.filter { !$0.subtract && !$0.isNumberedAIMarker }.count
+                        Text("标记 \(marks) · 选区 \(strokes) · 批注 \(store.aiAnnotations.count)")
+                            .font(.caption2.monospacedDigit()).foregroundStyle(Color(red: 0.56, green: 0.86, blue: 1))
+                    }
+                }
+                SegmentedChoice(options: [
+                    .init(value: false, title: "整张照片", icon: "photo", detail: "按整张重绘"),
+                    .init(value: true, title: "参考标记", icon: "viewfinder", detail: "按标记与批注")
+                ], selection: $onlySelection, height: 48, disabled: store.controlsBlocked)
+                if onlySelection && !hasSelection {
+                    Text(store.supportsJimengSelection ? "直接在照片上点击或拖拽即可标出位置，底部工具条可切换标记、画笔、圈选、箭头与文字。"
+                         : "在照片底部工具条选择方框、画笔或点选标出要改的区域。")
+                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else if onlySelection && store.supportsJimengSelection && store.selectionParts.contains(where: { $0.point != nil && !$0.subtract }) {
+                    Text("点标记交由模型判断修改范围；需要严格限制范围时请用方框或圈选。")
+                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else if !onlySelection && hasSelection {
+                    HStack(spacing: 6) {
+                        Text("当前改整张，已有标记不参与生成。").font(.caption2).foregroundStyle(.secondary)
+                        Button("清除标记") { store.clearRepairSelection(); store.clearAnnotations() }
+                            .buttonStyle(.link).font(.caption2)
+                    }
+                }
+            }
+
+            // 2. 参考图画廊
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
                     Text("参考图（可选 · 输入 @ 引用）").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -414,27 +445,30 @@ struct AIEditPanel: View {
                 }
             }
 
-            // 2. 宽敞的即梦富文本输入框 + 标记状态指示
+            // 3. 宽敞的即梦富文本输入框 + 快捷示例提示词
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {
                     Text("修改要求").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     Spacer()
-                    if hasSelection {
-                        Button {
-                            onlySelection.toggle()
-                        } label: {
-                            Text(onlySelection ? (isNanoBanana3 ? "仅改标记" : "按标记改（\(max(1, marks))）") : "改整张照片")
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 8).padding(.vertical, 3)
-                                .background(onlySelection ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color(white: 0.24), in: Capsule())
-                                .foregroundStyle(.white)
-                        }.buttonStyle(.plain).help("点击切换「按标记改」或「改整张照片」")
-                    } else {
-                        Text(store.supportsJimengSelection ? "点照片即可标出位置" : "可框选或直接写要求")
-                            .font(.caption2).foregroundStyle(.secondary)
+                    if !markChips.isEmpty {
+                        Text("已嵌入输入框，可直接写「标记1…」").font(.caption2).foregroundStyle(.secondary)
                     }
                 }
                 composer
+                FlowLayout(spacing: 6) {
+                    ForEach(examples, id: \.self) { example in
+                        Button(example) {
+                            if editor.isEmpty { editor.setText(example) }
+                            else { editor.view?.appendText("\n" + example) }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.caption)
+                        .foregroundStyle(Color(white: 0.78))
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.06), lineWidth: 1))
+                    }
+                }
             }
 
             if let card, let id = store.aiEditMessageID {

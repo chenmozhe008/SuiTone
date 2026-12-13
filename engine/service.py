@@ -371,7 +371,7 @@ class Engine:
         self.folder.mkdir(parents=True)
         (self.folder/'owner.pid').write_text(str(os.getpid()))
         segmentation.cache_dir = self.root/'tmp/app-cache/segmentation'
-        self.source_previews = PreviewCache(self.root/'tmp/app-cache/source-preview')
+        self.source_previews = PreviewCache(self.root/'tmp/app-cache/source-preview-hd')
         self.source_previews.prune()
         self.assets = {}
         self.import_locks = tuple(RLock() for _ in range(32))
@@ -462,7 +462,8 @@ class Engine:
         digest = self.source_previews.read_digest(entry) if cached else None
         try:
             if not cached:
-                im,pixels = load_pixels(path,long=1200)
+                preview_edge = max(1200, min(2400, int(os.environ.get('SUITONE_PREVIEW_EDGE', '1800') or 1800)))
+                im,pixels = load_pixels(path,long=preview_edge)
                 save_new(im, preview)
                 im.thumbnail((200,160))
                 save_new(im, thumb)
@@ -665,7 +666,7 @@ class Engine:
         if p['auto_dehaze']:p['dehaze_amt']=a.recommended_dehaze()
         if interactive and not (p['skin_match'] or p['skin_spot_fade'] or p['group_face_balance']):
             from tuning import proxy
-            a=proxy(a)
+            a=proxy(a, edge=1080)
         if p['lut_id'] and p['lut_strength'] and p['enabled'].get('color', True):
             # 缓存命中前检查内容库，避免删改后预览仍成功、导出才发现错误。
             from cube_store import resolve_cube
@@ -879,7 +880,8 @@ class Engine:
         stored=self.generated_dir/(sha256(buffer.getvalue()).hexdigest()[:32]+'.png')
         if not stored.exists():
             temporary=stored.with_name(stored.stem+'-'+uuid4().hex+'.png');temporary.write_bytes(buffer.getvalue());os.replace(temporary,stored)
-        working=_generated_display_image(image);working.thumbnail((1200,1200),Image.Resampling.LANCZOS)
+        preview_edge = max(1200, min(2400, int(os.environ.get('SUITONE_PREVIEW_EDGE', '1800') or 1800)))
+        working=_generated_display_image(image);working.thumbnail((preview_edge,preview_edge),Image.Resampling.LANCZOS)
         new_key=uuid4().hex
         path=self.folder/(new_key+'-source.png');save_new(working,path)
         operation=dict(box=[0.,0.,1.,1.],generated=str(stored))

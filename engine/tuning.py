@@ -46,16 +46,17 @@ REGION_TITLES = dict(all='整张', water='水面', sky='天空', land='地面', 
 METRIC_TITLES = dict(brightness='亮度', warmth='冷暖', tint='色调', saturation='饱和', contrast='对比', clarity='通透')
 
 
-def proxy(analysis):
+def proxy(analysis, edge=PROXY_EDGE):
     """同一张照片只缩一次，遮罩和图像按同一比例；缓存放在 Analysis 上，随它一起失效。"""
-    cached = analysis.__dict__.get('tuning_proxy')
+    cache_attr = 'tuning_proxy' if edge == PROXY_EDGE else f'tuning_proxy_{edge}'
+    cached = analysis.__dict__.get(cache_attr)
     if cached is not None:
         return cached
     image = analysis.image.convert('RGB')
-    if max(image.size) <= PROXY_EDGE:
-        analysis.tuning_proxy = analysis
+    if max(image.size) <= edge:
+        setattr(analysis, cache_attr, analysis)
         return analysis
-    image.thumbnail((PROXY_EDGE, PROXY_EDGE))
+    image.thumbnail((edge, edge))
     small = Analysis.__new__(Analysis)
     small.image = image
     small.rgb = cv2.resize(analysis.rgb, image.size, interpolation=cv2.INTER_AREA)
@@ -66,7 +67,7 @@ def proxy(analysis):
         if hasattr(analysis, name):
             setattr(small, name, cv2.resize(np.asarray(getattr(analysis, name), np.float32), image.size,
                                             interpolation=cv2.INTER_AREA).astype(np.float64))
-    analysis.tuning_proxy = small
+    setattr(analysis, cache_attr, small)
     return small
 
 

@@ -25,6 +25,7 @@ struct ContentView: View {
                             else if let photo = store.current, photo.isMissing { MissingPhotoView(name: photo.imported.name) }
                             else {
                                 PhotoCanvas(store: store)
+                                    .background(store.canvasBackgroundColor)
                                     .overlay {
                                         if store.inspectorTab == "aiedit" {
                                             CanvasContextualBar(store: store)
@@ -46,7 +47,7 @@ struct ContentView: View {
             WorkspaceStatus(store: store)
         }
         .frame(minWidth: 1180, minHeight: 720)
-        .background(Color(white: 0.18))
+        .background(Color(white: 0.13))
         .tint(Color(white: 0.8))
         // 裁切页按回车＝点「确定」：SwiftUI 的 default action 在有 ScrollView 的右栏里
         // 经常抢不到，直接接键盘事件最稳。
@@ -153,7 +154,7 @@ private struct WorkspaceHeader: View {
                     }
                 Divider().frame(height: 18)
             }
-            Button { store.settingsTab = "chat" } label: {
+            Button { store.settingsTab = "general" } label: {
                 Image(systemName: "gearshape").font(.system(size: 13.5))
             }
             .foregroundStyle(.secondary)

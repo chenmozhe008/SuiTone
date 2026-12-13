@@ -164,6 +164,8 @@ struct AdjustPanel: View {
                         Divider()
                         ReferencePanel(store: store).disabled(store.importing)
                     case .basic:
+                        ProHistogramCard(path: store.current?.previewPath ?? store.current?.imported.original,
+                                         expanded: $store.showHistogram)
                         group("light", "光线", master: \.light, auto: true) {
                             slider("曝光", \.exposure, -3...3, reset: 0) { String(format: "%+.1f", $0) }
                             slider("对比", \.contrast, 0...2, reset: 0) { String(format: "%.0f", $0 * 100) }
@@ -187,6 +189,8 @@ struct AdjustPanel: View {
                             slider("清晰度", \.clarity, -1...1, reset: 0)
                         }.id(ToneControlDestination.texture)
                     case .pro:
+                        ProHistogramCard(path: store.current?.previewPath ?? store.current?.imported.original,
+                                         expanded: $store.showHistogram)
                         ToneCurveControl(store: store, expanded: $curvesExpanded).id(ToneControlDestination.curves)
                         Divider()
                         LookupTableControl(store: store)
@@ -433,26 +437,38 @@ struct AdjustPanel: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Button {
-                    if open {
-                        expanded.remove(key)
-                        if key == "texture" { store.stopSharpDetail() }
-                    } else { expanded.insert(key) }
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        if open {
+                            expanded.remove(key)
+                            if key == "texture" { store.stopSharpDetail() }
+                        } else { expanded.insert(key) }
+                    }
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                             .rotationEffect(.degrees(open ? 90 : 0))
-                        Text(title).font(.headline)
+                        Text(title).font(.system(size: 12.5, weight: .semibold))
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 Spacer()
-                if let detail { Text(detail).font(.callout).foregroundStyle(.secondary) }
-                if auto { Button("自动") { store.autoAdjust(key) }.controlSize(.small) }
+                if let detail { Text(detail).font(.caption2).foregroundStyle(.secondary) }
+                if auto {
+                    Button("自动") { store.autoAdjust(key) }
+                        .buttonStyle(.plain)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(Color(white: 0.78))
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Color(white: 0.24), in: RoundedRectangle(cornerRadius: 5))
+                }
             }
             slider("整体", master, key == "texture" ? 0...1 : -1...1, reset: 0) {
                 key == "texture" ? String(format: "%.0f", $0 * 100) : String(format: "%+.0f", $0 * 100)
             }.accessibilityLabel(title + "整体")
-            if open { VStack(spacing: 10) { content() }.padding(.leading, 14) }
-        }.padding(12).background(Color(white: 0.18), in: RoundedRectangle(cornerRadius: 10))
+            if open { VStack(spacing: 8) { content() }.padding(.leading, 8) }
+        }
+        .padding(11)
+        .background(Color(white: 0.175), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.06), lineWidth: 1))
     }
 
     private func slider(_ title: String, _ key: WritableKeyPath<AdjustmentParameters, Double>, _ range: ClosedRange<Double>,

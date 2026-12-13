@@ -150,7 +150,109 @@ struct InspectorView: View {
     }
 }
 
-/// 一行滑块：名称、数值、滑条；双击名称复位。数值按 display 换算后显示。
+/// Adobe Lightroom / Capture One 风格的精密滑轨：2.5pt 细轨道、语义色光渐变、双向居中 0 刻度、哑光圆钮。
+struct ProSliderTrack: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var title: String = ""
+    var reset: Double? = nil
+    var onEnd: () -> Void
+    @State private var hovering = false
+    @State private var dragging = false
+
+    private var span: Double { max(1e-6, range.upperBound - range.lowerBound) }
+    private var fraction: CGFloat { CGFloat(min(1, max(0, (value - range.lowerBound) / span))) }
+    private var isBipolar: Bool { range.lowerBound < 0 && range.upperBound > 0 }
+    private var zeroFraction: CGFloat { CGFloat(min(1, max(0, (0 - range.lowerBound) / span))) }
+
+    private var spectrumColors: [Color]? {
+        if title.contains("色温") {
+            return [Color(red: 0.25, green: 0.54, blue: 0.85), Color(white: 0.28), Color(red: 0.87, green: 0.62, blue: 0.24)]
+        }
+        if title.contains("色调") {
+            return [Color(red: 0.27, green: 0.68, blue: 0.44), Color(white: 0.28), Color(red: 0.82, green: 0.34, blue: 0.64)]
+        }
+        if title.contains("饱和") || title.contains("色彩密度") {
+            return [Color(white: 0.30), Color(red: 0.34, green: 0.64, blue: 0.82)]
+        }
+        return nil
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = max(1, geo.size.width)
+            let knobSize: CGFloat = (hovering || dragging) ? 12.5 : 10.5
+            let trackY = geo.size.height / 2
+            let thumbX = min(w - knobSize / 2, max(knobSize / 2, fraction * w))
+
+            ZStack(alignment: .leading) {
+                // 底座细轨
+                Capsule()
+                    .fill(spectrumColors.map { AnyShapeStyle(LinearGradient(colors: $0, startPoint: .leading, endPoint: .trailing)) }
+                          ?? AnyShapeStyle(Color.white.opacity(hovering || dragging ? 0.19 : 0.13)))
+                    .frame(height: 3)
+
+                // 活动发光填充条（非渐变轨道时绘制）
+                if spectrumColors == nil {
+                    if isBipolar {
+                        let zX = zeroFraction * w
+                        let left = min(zX, thumbX)
+                        let fillW = abs(thumbX - zX)
+                        Capsule()
+                            .fill(Color(red: 0.36, green: 0.69, blue: 0.90).opacity(0.92))
+                            .frame(width: max(0, fillW), height: 3)
+                            .offset(x: left)
+                        // 中心 0 刻度点
+                        Rectangle()
+                            .fill(Color.white.opacity(0.45))
+                            .frame(width: 1, height: 7)
+                            .offset(x: zX - 0.5)
+                    } else {
+                        Capsule()
+                            .fill(Color(red: 0.36, green: 0.69, blue: 0.90).opacity(0.92))
+                            .frame(width: max(0, thumbX), height: 3)
+                    }
+                } else if isBipolar {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.5))
+                        .frame(width: 1, height: 7)
+                        .offset(x: zeroFraction * w - 0.5)
+                }
+
+                // 哑光金属圆钮
+                Circle()
+                    .fill(Color(white: dragging ? 1.0 : 0.93))
+                    .frame(width: knobSize, height: knobSize)
+                    .overlay(Circle().stroke(Color.black.opacity(0.55), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.55), radius: dragging ? 3 : 2, y: 1)
+                    .position(x: thumbX, y: trackY)
+            }
+            .frame(height: geo.size.height)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { g in
+                        dragging = true
+                        let ratio = min(1, max(0, Double(g.location.x / w)))
+                        value = range.lowerBound + ratio * span
+                    }
+                    .onEnded { _ in
+                        dragging = false
+                        onEnd()
+                    }
+            )
+            .simultaneousGesture(
+                TapGesture(count: 2).onEnded {
+                    if let reset { value = reset; onEnd() }
+                }
+            )
+        }
+        .frame(height: 18)
+    }
+}
+
+/// 一行精密滑块：名称、专业细轨、等宽数值；双击名称或轨道复位。
 struct ValueSlider: View {
     let title: String
     @Binding var value: Double
@@ -158,16 +260,97 @@ struct ValueSlider: View {
     var reset: Double? = nil
     var display: (Double) -> String = { String(format: "%+.0f", $0 * 100) }
     var onEnd: () -> Void
+    @State private var hovering = false
     var body: some View {
-        HStack(spacing: 10) {
-            Text(title).font(.callout).lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                .frame(minWidth: 52, alignment: .leading)
+        HStack(spacing: 9) {
+            Text(title).font(.system(size: 12)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(hovering ? Color.white : Color(white: 0.78))
+                .frame(minWidth: 54, alignment: .leading)
                 .onTapGesture(count: 2) { if let reset { value = reset; onEnd() } }
-                .help(reset == nil ? "" : "双击复位")
-            Slider(value: $value, in: range, onEditingChanged: { editing in if !editing { onEnd() } })
-                .controlSize(.small).accessibilityLabel(title)
-            Text(display(value)).font(.callout).monospacedDigit().foregroundStyle(.secondary)
-                .frame(width: 42, alignment: .trailing)
+                .help(reset == nil ? "" : "双击复位「\(title)」")
+            ProSliderTrack(value: $value, range: range, title: title, reset: reset, onEnd: onEnd)
+                .accessibilityLabel(title)
+            Text(display(value)).font(.system(size: 11.5)).monospacedDigit()
+                .foregroundStyle(hovering ? Color.white : Color(white: 0.56))
+                .frame(width: 40, alignment: .trailing)
+        }
+        .onHover { hovering = $0 }
+    }
+}
+
+/// Lightroom 风格实时 RGB 直方图卡片：后台线程计算，不卡主界面。
+struct ProHistogramCard: View {
+    let path: String?
+    @Binding var expanded: Bool
+    @State private var histogram: ToneHistogram?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Label("直方图", systemImage: "chart.bar.xaxis")
+                    .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color(white: 0.72))
+                Spacer()
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
+                } label: {
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                }.buttonStyle(.plain)
+            }
+            .padding(.horizontal, 10).frame(height: 28)
+
+            if expanded {
+                ZStack {
+                    Color(white: 0.085)
+                    Canvas { ctx, size in
+                        // 四等分暗网线
+                        for i in 1..<4 {
+                            let x = size.width * CGFloat(i) / 4
+                            var grid = Path()
+                            grid.move(to: CGPoint(x: x, y: 0))
+                            grid.addLine(to: CGPoint(x: x, y: size.height))
+                            ctx.stroke(grid, with: .color(.white.opacity(0.05)), lineWidth: 1)
+                        }
+                        guard let h = histogram else { return }
+                        let peak = max(1, (h.red + h.green + h.blue + h.luma).max() ?? 1)
+                        func drawChannel(_ bins: [Int], _ color: Color) {
+                            guard bins.count > 1 else { return }
+                            var path = Path()
+                            let step = size.width / CGFloat(bins.count - 1)
+                            path.move(to: CGPoint(x: 0, y: size.height))
+                            for (i, count) in bins.enumerated() {
+                                let ratio = min(1, pow(Double(count) / Double(peak), 0.72))
+                                path.addLine(to: CGPoint(x: CGFloat(i) * step, y: size.height * (1 - CGFloat(ratio) * 0.92)))
+                            }
+                            path.addLine(to: CGPoint(x: size.width, y: size.height))
+                            path.closeSubpath()
+                            ctx.fill(path, with: .color(color))
+                        }
+                        drawChannel(h.red, Color(red: 0.92, green: 0.30, blue: 0.30).opacity(0.35))
+                        drawChannel(h.green, Color(red: 0.30, green: 0.82, blue: 0.45).opacity(0.35))
+                        drawChannel(h.blue, Color(red: 0.30, green: 0.58, blue: 0.96).opacity(0.38))
+                        drawChannel(h.luma, Color.white.opacity(0.24))
+                    }
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Text("暗部"); Spacer(); Text("中间调"); Spacer(); Text("高光")
+                        }
+                        .font(.system(size: 9)).foregroundStyle(.white.opacity(0.30))
+                        .padding(.horizontal, 6).padding(.bottom, 3)
+                    }
+                }
+                .frame(height: 66)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .padding(.horizontal, 8).padding(.bottom, 8)
+            }
+        }
+        .background(Color(white: 0.175), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.06), lineWidth: 1))
+        .task(id: path) {
+            guard let path else { histogram = nil; return }
+            let loaded = await Task.detached(priority: .utility) { ToneHistogram.load(path) }.value
+            if !Task.isCancelled { histogram = loaded }
         }
     }
 }

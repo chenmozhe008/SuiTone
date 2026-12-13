@@ -37,7 +37,7 @@ class PreviewCache:
                 os.link(entry / 'preview.png', preview)
                 os.link(entry / 'thumb.jpg', thumbnail)
                 with Image.open(preview) as image:
-                    if image.format != 'PNG' or max(image.size) > 1200:
+                    if image.format != 'PNG' or max(image.size) > 2400:
                         raise ValueError('Unexpected cached preview')
                     image.verify()
                 with Image.open(thumbnail) as image:

@@ -349,12 +349,12 @@ class EngineTests(unittest.TestCase):
 
     def test_interactive_preview_cannot_replace_the_full_resolution_frame(self):
         with TemporaryDirectory() as folder:
-            engine,asset,_=self.export_fixture(Path(folder),size=(720,480))
+            engine,asset,_=self.export_fixture(Path(folder),size=(1600,1066))
             params=dict(exposure=.10)
             fast=engine.preview(asset.id,params,interactive=True)
             final=engine.preview(asset.id,params)
-            with Image.open(fast['preview']) as image:self.assertEqual(max(image.size),480)
-            with Image.open(final['preview']) as image:self.assertEqual(image.size,(720,480))
+            with Image.open(fast['preview']) as image:self.assertEqual(max(image.size),1080)
+            with Image.open(final['preview']) as image:self.assertEqual(image.size,(1600,1066))
             self.assertNotEqual(fast['preview'],final['preview'])
 
     def test_sharp_detail_matches_export_at_original_pixel_coordinates(self):
