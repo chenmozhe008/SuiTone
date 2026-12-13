@@ -9,3 +9,8 @@ SWIFT_TEST_FLAGS=(--build-system native
   -Xswiftc -plugin-path -Xswiftc "$CLT/usr/lib/swift/host/plugins/testing"
   -Xlinker -rpath -Xlinker "$CLT/Library/Developer/Frameworks"
   -Xlinker -F -Xlinker "$CLT/Library/Developer/Frameworks")
+
+# 公开样片整条工作流会占用本机分割模型；低内存环境按需串行，普通测试沿用默认参数。
+if [[ "${SUITONE_SERIAL_TESTS:-0}" == "1" ]]; then
+  SWIFT_TEST_FLAGS+=(-j 1 --no-parallel)
+fi

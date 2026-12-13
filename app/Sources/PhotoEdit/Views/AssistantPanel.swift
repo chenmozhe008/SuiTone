@@ -7,45 +7,31 @@ struct AssistantPanel: View {
     @State private var showingSaveStyle = false
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // 这里只显示正在用哪个服务；选择和配置都在设置窗口里（一个地方管）。
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("对话调整").font(.headline)
-                    Spacer()
+            if layerName == nil {
+                HStack(spacing: 8) {
+                    Menu {
+                        Button("打开对话设置…") { store.settingsTab = "chat" }
+                        if (store.currentProvider?.available ?? false) && !store.visionEnabled {
+                            Button("允许 AI 看图…") { showingVisionConsent = true }
+                        }
+                    } label: {
+                        Text(store.currentProvider?.title ?? "选择对话服务")
+                            .lineLimit(1)
+                    }.fixedSize().help(engineSummary).disabled(store.chatting)
+                    Spacer(minLength: 8)
                     if !store.chatMessages.isEmpty {
                         Button("清空") { store.clearCurrentChat() }
-                            .buttonStyle(.plain)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
                             .disabled(store.chatting)
                             .help("清空当前图集的对话记录，不撤销已应用的调色")
                     }
-                }
-                HStack(spacing: 8) {
-                    Image(systemName: store.assistantReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(store.assistantReady ? Color.green : Color.yellow)
-                    Text(engineSummary).font(.callout).foregroundStyle(store.assistantReady ? Color.secondary : Color.yellow)
-                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 8)
-                    Button(store.assistantReady ? "更换" : "去设置") { store.settingsTab = "chat" }
-                        .buttonStyle(.bordered).disabled(store.chatting)
-                }
-            }.padding(16)
-            if (store.currentProvider?.available ?? false) && !store.visionEnabled {
-                VStack(alignment: .leading, spacing: 10) {
-                    Label("允许 AI 看图以获得更具体的调整", systemImage: "eye").font(.callout.weight(.medium))
-                    Text("常用指令可以在本机处理。启用后会把缩小的预览图发到 \(visionDestination)。")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Button("允许看图") { showingVisionConsent = true }.buttonStyle(.borderedProminent).disabled(store.chatting)
-                }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(white: 0.22), in: RoundedRectangle(cornerRadius: 8))
-                    .padding(.horizontal, 16).padding(.bottom, 12)
+                }.controlSize(.small).padding(.horizontal, 16).padding(.vertical, 8)
             }
             Divider()
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        if !store.suggestions.isEmpty {
+                        if layerName == nil && !store.suggestions.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
                                 Text("推荐调整").font(.callout.weight(.semibold))
                                 Text(store.suggestionSource == "ai" ? "根据照片由 AI 推荐" : "根据原图亮度和识别区域推荐")
@@ -63,8 +49,8 @@ struct AssistantPanel: View {
                         }
                         if store.chatMessages.isEmpty {
                             VStack(alignment: .leading, spacing: 12) {
-                                Text("描述你需要的调整").font(.callout)
-                                Text("询问调色建议，或直接调整当前照片和整组照片。调整结果可继续编辑和撤销。")
+                                Text(layerName == nil ? "描述你需要的调整" : "描述要对这一层做的调整").font(.callout)
+                                Text(layerName == nil ? "说一句你的修图要求。调整结果可继续编辑和撤销。" : "只调整当前图层，不会改变背景或其他图层。")
                                     .font(.callout).foregroundStyle(.secondary).lineSpacing(4)
                             }.padding(.top, 4)
                         }
@@ -83,7 +69,7 @@ struct AssistantPanel: View {
                 .onChange(of: store.chatting) { _, running in if running { proxy.scrollTo("thinking", anchor: .bottom) } }
             }
             VStack(alignment: .leading, spacing: 8) {
-                if store.validRepairSelection {
+                if layerName == nil && !store.floatingEditOpen && store.validRepairSelection {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("已选择当前照片中的区域").font(.callout).foregroundStyle(.secondary)
                         FlowLayout(spacing: 8) {
@@ -94,7 +80,7 @@ struct AssistantPanel: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    if !store.references.isEmpty {
+                    if layerName == nil && !store.references.isEmpty {
                         ScrollView(.horizontal) {
                             HStack(spacing: 6) {
                                 ForEach(store.references) { reference in
@@ -106,14 +92,17 @@ struct AssistantPanel: View {
                             }
                         }.scrollIndicators(.hidden)
                     }
-                    ChatInputField(text: $store.chatDraft, placeholder: "说一句要求，或先在照片上框一块再说…",
+                    ChatInputField(text: $store.chatDraft, placeholder: layerName == nil ? "说一句修图要求…" : "例如：这一层亮一点…",
                                    onSubmit: { if canSend { store.sendChat() } })
                         .frame(minHeight: 44, maxHeight: 120).accessibilityLabel("修图对话输入")
                     HStack(spacing: 12) {
-                        Button { store.chooseImport(reference: true) } label: {
-                            Label(store.references.isEmpty ? "参考图" : "参考图 \(store.references.count)", systemImage: "photo.badge.plus")
-                        }.buttonStyle(.plain).foregroundStyle(.secondary).help("添加一张参考图，说“照参考图调”")
-                        Text((usesLocalTone ? "本机 · " : "") + "作用于\(store.scopeLabel)").foregroundStyle(.secondary)
+                        if layerName == nil {
+                            Button { store.chooseImport(reference: true) } label: {
+                                Label(store.references.isEmpty ? "参考图" : "参考图 \(store.references.count)", systemImage: "photo.badge.plus")
+                            }.buttonStyle(.plain).foregroundStyle(.secondary).help("添加一张参考图，说“照参考图调”")
+                        }
+                        Text(layerName.map { "仅作用于 \($0)" } ?? ((usesLocalTone ? "本机 · " : "") + "作用于\(store.scopeLabel)"))
+                            .foregroundStyle(.secondary).lineLimit(1)
                         Spacer()
                         if store.chatting {
                             Button { store.cancelChat() } label: {
@@ -139,8 +128,8 @@ struct AssistantPanel: View {
             store.loadAPIKey()
             if store.usesAPI && !store.assistantReady { store.settingsTab = "chat" }
         }
-        .task(id: "\(store.currentAlbumID ?? "")|\(store.current?.assetID ?? "")|\(store.assistantProvider)|\(store.visionEnabled)|\(store.assistantReady)|\(store.apiCredentials?.model ?? "")") {
-            if let assetID = store.current?.assetID { await store.loadSuggestions(for: assetID) }
+        .task(id: "\(store.currentAlbumID ?? "")|\(store.current?.assetID ?? "")|\(store.assistantProvider)|\(store.visionEnabled)|\(layerName ?? "")|\(store.assistantReady)|\(store.apiCredentials?.model ?? "")") {
+            if layerName == nil, let assetID = store.current?.assetID { await store.loadSuggestions(for: assetID) }
             else { store.suggestions = [] }
         }
         .sheet(isPresented: $showingVisionConsent) {
@@ -161,6 +150,8 @@ struct AssistantPanel: View {
 
     }
 
+    private var layerName: String? { store.scopedLayer?.name }
+
     private var canSend: Bool {
         store.canSendChat(store.chatDraft)
     }
@@ -175,43 +166,45 @@ struct AssistantPanel: View {
             Text(message.role == "user" ? "你" : "修图助手")
                 .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             FormattedReplyText(text: message.wasUndone ? "这次调整已撤销。" : message.text)
-            if let card = message.generation, !message.wasUndone {
-                GenerationCardView(store: store, messageID: message.id, card: card)
-            }
-            if let batch = message.batchTone, !message.wasUndone {
-                BatchToneCardView(store: store, messageID: message.id, card: batch)
-            }
-            if !message.variants.isEmpty {
-                variantGrid(message)
-            }
-            if message.affectedPhotos.count > 1 && !message.wasUndone {
-                Label("已同步调整 \(message.affectedPhotos.count) 张照片", systemImage: "checkmark.circle")
-                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-            }
-            bubbleFooter(message, isLatestAssistant: isLatestAssistant)
-            if isLatestAssistant && message.changeID != nil && !message.wasUndone && store.current != nil {
-                if store.canEditPortrait && store.portraitChange(for: message) {
-                    Button("去微调人像", systemImage: "slider.horizontal.3") { store.openPortraitControls() }
-                        .disabled(store.toneControlsBlocked || store.chatting)
-                        .accessibilityIdentifier("portrait-controls-handoff")
+            if layerName == nil {
+                if let card = message.generation, !message.wasUndone {
+                    GenerationCardView(store: store, messageID: message.id, card: card)
                 }
-                if let region = store.localChangeRegion(for: message) {
-                    Button("去微调" + RegionNames.title(region), systemImage: "slider.horizontal.3") {
-                        store.openAssistantLocalControls(region)
-                    }.disabled(store.toneControlsBlocked || store.chatting)
+                if let batch = message.batchTone, !message.wasUndone {
+                    BatchToneCardView(store: store, messageID: message.id, card: batch)
                 }
-                let controls = store.toneControls(for: message)
-                if !controls.isEmpty {
-                    FlowLayout(spacing: 6) {
-                        ForEach(controls) { control in
-                            Button("微调" + control.title, systemImage: control.icon) { store.openToneControl(control) }
-                                .buttonStyle(.bordered).controlSize(.small)
-                                .disabled(store.toneControlsBlocked || store.chatting)
-                                .accessibilityIdentifier("tone-control-" + control.rawValue)
+                if !message.variants.isEmpty {
+                    variantGrid(message)
+                }
+                if message.affectedPhotos.count > 1 && !message.wasUndone {
+                    Label("已同步调整 \(message.affectedPhotos.count) 张照片", systemImage: "checkmark.circle")
+                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                }
+                bubbleFooter(message, isLatestAssistant: isLatestAssistant)
+                if isLatestAssistant && message.changeID != nil && !message.wasUndone && store.current != nil {
+                    if store.canEditPortrait && store.portraitChange(for: message) {
+                        Button("去微调人像", systemImage: "slider.horizontal.3") { store.openPortraitControls() }
+                            .disabled(store.toneControlsBlocked || store.chatting)
+                            .accessibilityIdentifier("portrait-controls-handoff")
+                    }
+                    if let region = store.localChangeRegion(for: message) {
+                        Button("去微调" + RegionNames.title(region), systemImage: "slider.horizontal.3") {
+                            store.openAssistantLocalControls(region)
+                        }.disabled(store.toneControlsBlocked || store.chatting)
+                    }
+                    let controls = store.toneControls(for: message)
+                    if !controls.isEmpty {
+                        FlowLayout(spacing: 6) {
+                            ForEach(controls) { control in
+                                Button("微调" + control.title, systemImage: control.icon) { store.openToneControl(control) }
+                                    .buttonStyle(.bordered).controlSize(.small)
+                                    .disabled(store.toneControlsBlocked || store.chatting)
+                                    .accessibilityIdentifier("tone-control-" + control.rawValue)
+                            }
                         }
                     }
+                    latestGradingControls
                 }
-                latestGradingControls
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -133,6 +133,8 @@ import Testing
                                      original: "/source.png", width: 1200, height: 800, similarTo: nil)
         store.photos = [PhotoRecord(imported: imported, assetID: "original")]
         store.currentID = "photo"
+        // 老用例覆盖从调整页进入裁切。对话现在是默认主页，这里显式给出进入前的页签。
+        store.lastMainTab = "adjust"
         store.inspectorTab = "crop"
         return store
     }
@@ -274,6 +276,18 @@ import Testing
     }
 
     /// 确定之后切照片：不该再弹「裁切还没应用」。
+    @Test @MainActor func cropReturnsToConversationWhenOpenedFromChat() {
+        let store = fixture()
+        store.lastMainTab = "chat"
+        addSecond(store)
+        store.beginCrop()
+        store.cropDraft = [0.2, 0.15, 0.5, 0.6]
+        store.finishCrop()
+        store.activate("photo2")
+        #expect(store.currentID == "photo2")
+        #expect(store.inspectorTab == "chat")
+    }
+
     @Test @MainActor func confirmedCropSwitchesWithoutAsking() {
         let store = fixture()
         addSecond(store)

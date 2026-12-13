@@ -5,45 +5,35 @@ struct InspectorView: View {
     @Bindable var store: WorkspaceStore
     private static let titles = ["repair": "移除杂物", "quality": "画质增强", "cutout": "抠图", "selection": "选区", "aiedit": "AI 改图", "crop": "裁切与旋转"]
     private var toolMode: Bool { Self.titles[store.inspectorTab] != nil }
-    /// 从 AI 改图点进来画选区：这一页是 AI 改图的子步骤，不是独立的「选区」工具。
-    private var aiSelection: Bool { store.inspectorTab == "selection" && store.selectionForAI }
-
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                mainTab("调整", icon: "slider.horizontal.3", id: "adjust")
-                mainTab("对话", icon: "bubble.left.and.bubble.right", id: "chat")
-            }.padding(.horizontal, 16).frame(height: 64)
             if toolMode {
-                Divider()
-                HStack(spacing: 10) {
-                    if aiSelection { aiSelectionTitle } else { Text(Self.titles[store.inspectorTab] ?? "").font(.headline) }
-                    Spacer(minLength: 8)
-                    // 裁切页不设「完成」：裁完还得接着转、拉直，跳走反而要再点回来。
-                    // 想换页直接点上面的页签（离开时自动应用），这里只提示一下回车。
-                    if store.inspectorTab == "crop" {
-                        Text("回车应用，换页点上方页签").font(.caption).foregroundStyle(.secondary)
-                    } else if aiSelection {
-                        // 这一页唯一的出口，做成跟 AI 改图一个颜色的实心按钮：
-                        // 以前是个细边框小灰块，标完位置找不到怎么回去。
-                        Button { store.finishAISelection() } label: {
-                            Label("返回 AI 改图", systemImage: "arrow.uturn.backward")
-                                .font(.callout.weight(.semibold))
-                                .padding(.horizontal, 11).frame(height: 30)
-                                .foregroundStyle(Color.white)
-                                .background(ToolAccent.ai.fill, in: RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(ToolAccent.ai.border.opacity(0.9), lineWidth: 0.8))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(store.busy)
-                        .keyboardShortcut(.defaultAction)
-                        .help("回 AI 改图写要求（Esc 也行）")
-                    } else {
-                        Button(store.inspectorTab == "cutout" ? "退出抠图" : "完成") { store.inspectorTab = store.lastMainTab }
-                            .buttonStyle(.borderedProminent).disabled(store.busy)
+                HStack(spacing: 12) {
+                    Button {
+                        if store.inspectorTab == "selection", store.selectionForAI { store.finishAISelection() }
+                        else { store.inspectorTab = store.lastMainTab }
+                    } label: { Label("返回", systemImage: "chevron.backward") }
+                    .buttonStyle(.plain).disabled(store.busy || store.repairDraft != nil)
+                    Divider().frame(height: 16)
+                    Text(Self.titles[store.inspectorTab] ?? "").font(.headline)
+                    Spacer()
+                    if store.inspectorTab == "crop", store.cropEditing {
+                        Text("回车应用").font(.caption).foregroundStyle(.secondary)
                     }
-                }.padding(.horizontal, 16).frame(height: 56)
+                }.padding(.horizontal, 16).frame(height: 58)
+            } else {
+                HStack(spacing: 8) {
+                    mainTab("对话", icon: "bubble.left.and.bubble.right", id: "chat")
+                    mainTab("调整", icon: "slider.horizontal.3", id: "adjust")
+                }.padding(.horizontal, 16).frame(height: 58)
+                if let layer = store.scopedLayer {
+                    HStack {
+                        Text("正在单独调整：\(layer.name)").lineLimit(1)
+                        Spacer()
+                        Button("回到整张") { store.exitLayerScope() }.buttonStyle(.plain)
+                    }.font(.callout).padding(.horizontal, 16).frame(height: 32)
+                        .background(ToolAccent.blue.border.opacity(0.11))
+                }
             }
             Divider()
             switch store.inspectorTab {
@@ -53,7 +43,10 @@ struct InspectorView: View {
             case "selection": SelectionPanel(store: store)
             case "aiedit": AIEditPanel(store: store)
             case "crop": CropPanel(store: store)
-            case "adjust": AdjustPanel(store: store)
+            case "adjust":
+                if let layer = store.scopedLayer {
+                    LayerAdjustPanel(store: store, layer: layer).id((store.current?.assetID ?? "") + layer.id.uuidString)
+                } else { AdjustPanel(store: store) }
             default: AssistantPanel(store: store)
             }
         }.background(Color(white: 0.15))
@@ -64,10 +57,14 @@ struct InspectorView: View {
                     store.stopTargetedMix(); store.stopSharpDetail()
                     store.toneControlFocus = nil
                 }
-                store.finishRepairTransition(to: tab)
+                let keepPanel = store.floatingEditOpen && ["chat", "adjust"].contains(tab)
+                if !keepPanel {
+                    if store.floatingEditOpen { store.closeFloatingEdit() }
+                    store.finishRepairTransition(to: tab)
+                }
                 if old == "adjust" { store.portraitEditingPhotoID = nil }
                 if old == "cutout" { store.clearRepairSelection() }
-                store.repairEnabled = ["repair", "cutout", "selection"].contains(tab)
+                if !keepPanel { store.repairEnabled = ["repair", "cutout", "selection"].contains(tab) }
                 if !store.compareAvailable { store.splitCompare = false }
                 store.cutoutPreview = nil; store.cutoutSnapshot = nil
                 if tab == "cutout" { store.repairTool = "object" }
@@ -90,20 +87,6 @@ struct InspectorView: View {
             }
     }
 
-    /// 一行的来路 + 现在的页名：紫色小字「AI 改图 › 选区」，下面写这一页要干什么。
-    /// 只在画选区这一页出现，说明「你是从 AI 改图进来的」，而不是 AI 改图那页还开着。
-    private var aiSelectionTitle: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 3) {
-                Image(systemName: "sparkles").font(.system(size: 9, weight: .bold))
-                Text("AI 改图").font(.system(size: 10.5, weight: .semibold))
-                Image(systemName: "chevron.right").font(.system(size: 8, weight: .heavy))
-                Text("选区").font(.system(size: 10.5, weight: .semibold))
-            }.foregroundStyle(ToolAccent.ai.text)
-            Text("标出要改的位置").font(.headline)
-        }.fixedSize()
-    }
-
     private func mainTab(_ title: String, icon: String, id: String) -> some View {
         let selected = store.inspectorTab == id
         return Button {
@@ -111,10 +94,10 @@ struct InspectorView: View {
             store.inspectorTab = id
         } label: {
             Label(title, systemImage: icon).font(.body.weight(.semibold))
-                .frame(maxWidth: .infinity).frame(height: 42)
+                .frame(maxWidth: .infinity).frame(height: 36)
                 .foregroundStyle(selected ? Color.white : Color(white: 0.82))
                 .background(selected ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color(white: 0.24), in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(selected ? Color.cyan.opacity(0.6) : Color.white.opacity(0.10)))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(selected ? ToolAccent.blue.border.opacity(0.55) : Color.white.opacity(0.10)))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
             .disabled(store.busy || (store.importing && !store.canReviewDuringImport) || store.repairDraft != nil)

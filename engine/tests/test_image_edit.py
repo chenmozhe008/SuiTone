@@ -383,6 +383,7 @@ class NativeSelectionJobTests(unittest.TestCase):
                     out = BytesIO(); output.save(out, 'PNG')
                     return [{'data': out.getvalue(), 'mime': 'image/png'}]
                 payload = dict(id='photo', service=service, api_key='test', image_consent=True,
+                               model='gemini-nano-banana-2.1' if service == 'gemini' else None,
                                prompt='在水面加一条船', params={'exposure': .5}, quality={'denoise':False,'scale':1}, selection={'box':[.4,.3,.6,.7]})
                 with patch('image_edit.call_service', side_effect=fake_call):
                     job = bridge.start(payload)['id']; deadline = monotonic() + 5

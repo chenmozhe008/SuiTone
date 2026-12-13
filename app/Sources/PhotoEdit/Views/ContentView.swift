@@ -21,9 +21,16 @@ struct ContentView: View {
                             CanvasHeader(store: store)
                             if store.grid { ComparisonGrid(store: store) }
                             else if let photo = store.current, photo.isMissing { MissingPhotoView(name: photo.imported.name) }
-                            else { PhotoCanvas(store: store) }
+                            else {
+                                PhotoCanvas(store: store)
+                                    .overlay {
+                                        if ["chat", "adjust"].contains(store.inspectorTab) {
+                                            FloatingEditPanel(store: store).id(store.currentID)
+                                        }
+                                    }
+                            }
                             Divider()
-                            FilmstripView(store: store).frame(height: 150)
+                            FilmstripView(store: store).frame(height: 136)
                         }.frame(minWidth: 560)
                         InspectorView(store: store).frame(minWidth: 320, idealWidth: 350, maxWidth: 390)
                             .disabled(store.current?.isMissing == true)
@@ -145,18 +152,16 @@ private struct CanvasHeader: View {
                  help: store.compareAvailable ? "拖动画面上的分隔线比较原图和调整后" : "请先完成当前工具，再查看对比") { store.toggleCompare() }
                 .disabled(!store.compareAvailable)
             Divider().frame(height: 18)
-            chip("画质", "wand.and.stars", store.inspectorTab == "quality", help: "降噪与放大") { pick("quality") }
-                .disabled(store.current == nil || store.controlsBlocked)
-            chip("选区", "lasso", store.inspectorTab == "selection", help: "画选区，可以多笔加减") { pick("selection") }
-                .disabled(store.current == nil || store.controlsBlocked && store.inspectorTab != "selection")
+            chip("裁切", "crop.rotate", store.inspectorTab == "crop", help: "裁切、旋转与翻转") { pick("crop") }
+                .disabled(store.controlsBlocked)
             }
             if group != 1 {
             chip("移除", "bandage", store.inspectorTab == "repair", help: "移除杂物") { pick("repair") }
-                .disabled(store.current == nil || store.controlsBlocked && store.inspectorTab != "repair")
-            chip("裁切", "crop.rotate", store.inspectorTab == "crop", help: "裁切、旋转、翻转和自由旋转") { pick("crop") }
-                .disabled(store.current == nil || store.controlsBlocked && store.inspectorTab != "crop")
+                .disabled(store.controlsBlocked && store.inspectorTab != "repair")
             chip("抠图", "scissors", store.inspectorTab == "cutout", help: "抠出照片中的主体，另存透明 PNG") { pick("cutout") }
-                .disabled(store.current == nil || store.controlsBlocked)
+                .disabled(store.controlsBlocked)
+            chip("画质", "wand.and.stars", store.inspectorTab == "quality", help: "降噪与放大") { pick("quality") }
+                .disabled(store.controlsBlocked)
             }
         }.fixedSize().disabled(store.current?.isMissing == true)
     }
@@ -179,49 +184,18 @@ private struct CanvasHeader: View {
     }
 
     private func pick(_ name: String) {
-        if name == "selection" { store.selectionForAI = false }
+        if store.floatingEditOpen { store.closeFloatingEdit() }
         store.inspectorTab = store.inspectorTab == name ? store.lastMainTab : name
     }
 
-    private var aiOff: Bool {
-        store.current == nil || store.current?.isMissing == true || (store.controlsBlocked && store.inspectorTab != "aiedit")
-    }
-
-    /// AI 改图不是普通工具：它要调外部服务、会生成新画面，所以用紫色当身份色。
-    /// 未选中时用淡紫底提示入口；选中时用实心紫色区分当前页面。
-    private var aiButton: some View {
-        let on = store.inspectorTab == "aiedit"
-        return Button {
-            store.inspectorTab = on ? store.lastMainTab : "aiedit"
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "sparkles").font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(on ? AnyShapeStyle(Color.white) : AnyShapeStyle(ToolAccent.ai.text))
-                Text("AI 改图").font(.callout.weight(.semibold))
-            }
-            .foregroundStyle(on ? Color.white : Color.white.opacity(0.82))
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .background {
-                if on { ToolAccent.ai.fill } else { Color.purple.opacity(0.18) }
-            }
-            .clipShape(Capsule())
-            .overlay(Capsule().stroke(on ? ToolAccent.ai.border.opacity(0.9) : Color.purple.opacity(0.38), lineWidth: 0.8))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .opacity(aiOff ? 0.4 : 1)
-        .disabled(aiOff)
-        .help("AI 改图：换背景、加东西、去掉大物体，会生成新画面")
-    }
     var body: some View {
         // 工具按钮始终带文字；窗口窄时先藏照片名，再把按钮间距收紧，不退化成看不懂的纯图标。
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) { title; Spacer(minLength: 12); toolButtons(spacing: 8); Divider().frame(height: 18); aiButton; gridPicker }.frame(height: 54)
-            HStack(spacing: 10) { Spacer(minLength: 0); toolButtons(spacing: 6); Divider().frame(height: 18); aiButton; gridPicker }.frame(height: 54)
+            HStack(spacing: 12) { title; Spacer(minLength: 12); toolButtons(spacing: 8); Divider().frame(height: 18); gridPicker }.frame(height: 54)
+            HStack(spacing: 10) { Spacer(minLength: 0); toolButtons(spacing: 6); Divider().frame(height: 18); gridPicker }.frame(height: 54)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 4) { toolButtons(spacing: 4, group: 1); Spacer(minLength: 0); gridPicker }
-                HStack(spacing: 4) { toolButtons(spacing: 4, group: 2); Spacer(minLength: 0); aiButton }
+                HStack(spacing: 4) { toolButtons(spacing: 4, group: 2); Spacer(minLength: 0) }
             }.padding(.vertical, 8)
         }.padding(.horizontal, 18)
     }
@@ -238,7 +212,7 @@ private struct CanvasHeader: View {
             Image(systemName: "rectangle").tag(false)
             Image(systemName: "square.grid.2x2").tag(true)
         }.pickerStyle(.segmented).labelsHidden().frame(width: 72).disabled(store.inspectorTab == "repair")
-            .onChange(of: store.grid) { _, value in if value { store.refreshGrid() } }
+            .onChange(of: store.grid) { _, value in if value { store.closeFloatingEdit(); store.refreshGrid() } }
             .help("单张／整批预览")
     }
 }

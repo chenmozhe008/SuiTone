@@ -268,6 +268,8 @@ struct RemovalOperation: Codable, Equatable, Sendable {
     var point: [Double]? = nil
     /// 换成 AI 生成图：存在 Application Support/SuiTone/generated 里的文件路径（此时 box 为整张）
     var generated: String? = nil
+    /// 保存分层原件和变换；兼容旧工程，旧引擎仍能从 generated 打开本次合成。
+    var layerRecipe: LayerRecipe? = nil
     /// 多笔选区（按顺序加减）；有它时忽略上面的单笔字段
     var parts: [SelectionPart]? = nil
     /// 新底图的裁切记录，或手动局部选区绘制时的构图。

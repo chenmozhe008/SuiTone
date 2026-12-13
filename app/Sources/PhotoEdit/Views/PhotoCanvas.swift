@@ -61,7 +61,7 @@ struct PhotoCanvas: View {
                         }.frame(width:w,height:h,alignment:.top)
                     }
                     // AI 改图页不画选区，但已经画好的选区要留着看得见：否则切回来不知道这次会改哪一块。
-                    if (store.repairEnabled || store.inspectorTab == "aiedit"), store.usesSelectionParts, store.repairDraft == nil, store.repairMaskOverlay == nil, let overlay = store.selectionOverlay {
+                    if (store.repairEnabled || (store.floatingEditOpen || store.inspectorTab == "aiedit")), store.usesSelectionParts, store.repairDraft == nil, store.repairMaskOverlay == nil, let overlay = store.selectionOverlay {
                         LocalPhoto(path: overlay).frame(width: w, height: h).allowsHitTesting(false)
                     }
                     if store.usesSelectionParts, let b = store.selectionDraftBox {
@@ -70,13 +70,13 @@ struct PhotoCanvas: View {
                             .allowsHitTesting(false)
                     }
                     // 即梦标记只有点和框：自己在画面上画标记，不去分割照片。
-                    if store.supportsJimengSelection && (store.selectionForAI || store.inspectorTab == "aiedit"), store.repairDraft == nil { markShapes(w: w, h: h) }
-                    if store.supportsJimengSelection && (store.selectionForAI || store.inspectorTab == "aiedit") {
+                    if store.supportsJimengSelection && (store.selectionForAI || (store.floatingEditOpen || store.inspectorTab == "aiedit")), store.repairDraft == nil { markShapes(w: w, h: h) }
+                    if store.supportsJimengSelection && (store.selectionForAI || (store.floatingEditOpen || store.inspectorTab == "aiedit")) {
                         annotationShapes(w: w, h: h)
                         annotationTextFields(w: w, h: h)
                     }
                     // 每个标记钉一个编号，跟即梦一样：提示词里说「标记1」时，画面上能对上号。
-                    if store.supportsJimengSelection, (store.selectionForAI || store.inspectorTab == "aiedit"), store.repairDraft == nil {
+                    if store.supportsJimengSelection, (store.selectionForAI || (store.floatingEditOpen || store.inspectorTab == "aiedit")), store.repairDraft == nil {
                         ForEach(Array(store.selectionParts.filter(\.isNumberedAIMarker).enumerated()), id: \.offset) { index, part in
                             // 框的编号钉在左上角，不挡住框里的东西；点和画笔仍在中心。
                             let anchor: CGPoint = part.box.map { b in
@@ -121,6 +121,12 @@ struct PhotoCanvas: View {
                     }
                 }
                 .frame(width:w,height:h)
+                .overlay {
+                    if store.layerCanvasEditable, let recipe = store.layerRecipe, let layer = store.activeLayer {
+                        LayerDragSurface(store: store, recipe: recipe, layer: layer)
+                            .id(layer.id)
+                    }
+                }
                 .offset(store.cropEditing && store.cropExpanded ? cropViewOffset : .zero)
                 .contentShape(Rectangle())
                 .onContinuousHover { phase in
@@ -142,12 +148,13 @@ struct PhotoCanvas: View {
                     hoverTextIndex = nil
                 }
                 .gesture(DragGesture(minimumDistance:0).onEnded {value in
+                    if store.layerCanvasEditable { return }
                     if store.targetedMixChannel != nil || draggingMix {
                         if draggingMix { store.moveTargetedMix(vertical: value.translation.height, ended: true) }
                         draggingMix = false
                         return
                     }
-                    if store.inspectorTab == "crop" { return }
+                    if store.inspectorTab == "crop" || store.layerCanvasEditable { return }
                     if drawingChatSelection { drawingChatSelection = false; return }
                     let tap=hypot(value.translation.width,value.translation.height)<4
                     let point=[Double(min(1,max(0,value.location.x/w))),Double(min(1,max(0,value.location.y/h)))]
@@ -219,7 +226,7 @@ struct PhotoCanvas: View {
                         store.moveTargetedMix(vertical: value.translation.height)
                         return
                     }
-                    if store.inspectorTab == "crop" { return }
+                    if store.inspectorTab == "crop" || store.layerCanvasEditable { return }
                     if splitActive {store.splitPosition=min(1,max(0,value.location.x/w));return}
                     if store.inspectorTab == "chat", !store.repairEnabled, !store.controlsBlocked, !store.chatting {
                         guard hypot(value.translation.width,value.translation.height)>=4 || drawingChatSelection else { return }
@@ -316,11 +323,11 @@ struct PhotoCanvas: View {
                         canvasLabel(store.cutoutPreview == nil ? "在照片上点一下要保留的人或物" : "方格表示透明背景 · 可在右侧保存抠图")
                             .padding(10).allowsHitTesting(false)
                     }
-                    else if store.inspectorTab == "aiedit" && store.versionPreview != nil {canvasLabel("版本预览，照片未改动").padding(10)}
+                    else if (store.floatingEditOpen || store.inspectorTab == "aiedit") && store.versionPreview != nil {canvasLabel("版本预览，照片未改动").padding(10)}
                     else if store.targetedMixChannel != nil { canvasLabel(store.targetedMixHint).padding(10).allowsHitTesting(false) }
                     else if store.showOriginal {canvasLabel("原图").padding(10)}
                     else if store.repairDraft != nil {canvasLabel(store.repairShowingBefore ? "修复前" : "修复预览").padding(10)}
-                    else if store.inspectorTab == "aiedit" && store.selectionOverlay != nil && !store.selectionParts.isEmpty {
+                    else if (store.floatingEditOpen || store.inspectorTab == "aiedit") && store.selectionOverlay != nil && !store.selectionParts.isEmpty {
                         canvasLabel("参考选区", color: .cyan).padding(10)
                     }
                     else if !store.overlay.isEmpty && !splitActive {
@@ -369,7 +376,7 @@ struct PhotoCanvas: View {
 
     /// 画面显示比例：按裁切和旋转后实际要出的形状算，裁切页里仍显示完整画面以便重新框。
     private func displayRatio(_ photo: PhotoRecord) -> CGFloat {
-        if store.inspectorTab == "aiedit", !store.showOriginal,
+        if (store.floatingEditOpen || store.inspectorTab == "aiedit"), !store.showOriginal,
            let path = store.versionPreview, let ratio = PhotoSize.ratio(path) { return ratio }
         // 以渲染出来的预览为准：旋转、自由旋转、裁切都已经算进这张图里了，
         // 自己再按原图比例推一遍，转到 90° 时裁切框就会跑到画面外面（框和照片对不上）。
@@ -532,7 +539,7 @@ struct PhotoCanvas: View {
     private var splitActive: Bool {
         store.inspectorTab != "crop"
             && store.splitCompare && !store.showOriginal && !store.repairEnabled && store.repairDraft == nil && store.overlay.isEmpty
-            && !(store.inspectorTab == "aiedit" && !store.selectionParts.isEmpty)
+            && !((store.floatingEditOpen || store.inspectorTab == "aiedit") && !store.selectionParts.isEmpty)
     }
 
     /// 裁切页铺满画布的拖动层：坐标从画布换算到照片，落在灰色留白上也照常算。
@@ -641,7 +648,7 @@ struct PhotoCanvas: View {
     private func displayPath(_ photo:PhotoRecord)->String {
         // 「原图」永远压在最前：AI 改图页正在看某个版本时，按原图也得真能看回原图。
         if store.showOriginal {return photo.imported.original}
-        if store.inspectorTab == "aiedit", let version = store.versionPreview {return version}
+        if (store.floatingEditOpen || store.inspectorTab == "aiedit"), let version = store.versionPreview {return version}
         if let draft = store.repairDraft, draft.photoID == photo.id {
             return store.repairShowingBefore ? draft.beforePath : draft.previewPath
         }

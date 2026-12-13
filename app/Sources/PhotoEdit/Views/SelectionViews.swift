@@ -223,7 +223,11 @@ struct SelectionPanel: View {
                             // 已经在 AI 改图流程里：再给一个「AI 局部改图」既是原地打转，
                             // 也是画面上唯一一块紫色实底，看着像这页还停在 AI 改图。
                             if !store.selectionForAI {
-                                action("AI 局部改图", "sparkles", highlighted: true) { store.inspectorTab = "aiedit" }
+                                action("AI 局部改图", "sparkles", highlighted: true) {
+                                    store.openFloatingEdit()
+                                    store.floatingEditLayers = false
+                                    store.exitLayerScope()
+                                }
                             }
                         }
                         if store.editingSelectionKey != nil {

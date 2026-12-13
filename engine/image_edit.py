@@ -6,13 +6,54 @@ from pathlib import Path
 import json
 import re
 from urllib.request import Request
-from PIL import Image
+from PIL import Image, ImageOps
+import nano_banana3 as nb3
 from api_providers import _open, _send, clean_key
 
 GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta'
 
 
-def gemini_edit(key, model, image, prompt, *, references=(), aspect_ratio=None, opener=_open):
+def _nb3_png(raw):
+    if not isinstance(raw, bytes) or not 0 < len(raw) <= 32 * 1024 * 1024:
+        raise ValueError('发送给 Gemini 的图片太大或无效')
+    try:
+        with Image.open(BytesIO(raw)) as source:
+            if max(source.size) > 8192 or source.width * source.height > 70_000_000:
+                raise ValueError()
+            source = ImageOps.exif_transpose(source)
+            out = BytesIO()
+            mode = 'RGBA' if 'A' in source.getbands() or 'transparency' in source.info else 'RGB'
+            source.convert(mode).save(out, 'PNG')
+        return out.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        raise ValueError('发送给 Gemini 的图片无法读取') from None
+
+
+def _gemini_nb3(key, image, prompt, *, references, aspect_ratio, mask, image_size,
+                background, layer_count, opener):
+    body = nb3.make_request(prompt, _nb3_png(image), mask=mask,
+                            references=tuple(_nb3_png(ref) for ref in references),
+                            aspect_ratio=aspect_ratio, image_size=image_size,
+                            background=background, layers=layer_count)
+    raw = json.dumps(body, ensure_ascii=False).encode()
+    if len(raw) > 64 * 1024 * 1024:
+        raise ValueError('原图与参考图的总大小超过限制，请减少参考图')
+    request = Request('https://generativelanguage.googleapis.com' + nb3.PATH,
+                      data=raw, method='POST',
+                      headers={'Content-Type':'application/json','x-goog-api-key':key,
+                               'Api-Revision':nb3.API_REVISION})
+    payload = _send(request, {'title':'Gemini'}, opener, timeout=nb3.TIMEOUT,
+                    limit=128 * 1024 * 1024 if layer_count else 64 * 1024 * 1024, key=key)
+    try:
+        response = json.loads(payload)
+    except (ValueError, TypeError):
+        raise ValueError('Gemini 没有返回可用结果，原照片未改变') from None
+    return [dict(mime='image/png', data=png)
+            for png in nb3.parse_result(response, expected_layers=layer_count)]
+
+
+def gemini_edit(key, model, image, prompt, *, references=(), aspect_ratio=None, mask=None,
+                image_size='1K', background='auto', layer_count=None, opener=_open):
     """返回图片字节；调用方负责用户授权、持久化、费用和数量控制。
     references 为额外参考图，Gemini 支持一张消息里多张输入图。"""
     key=clean_key(key) if isinstance(key,str) else ''
@@ -21,6 +62,10 @@ def gemini_edit(key, model, image, prompt, *, references=(), aspect_ratio=None, 
     if not isinstance(prompt,str) or not prompt.strip() or len(prompt)>8000:raise ValueError('请描述需要的图片编辑')
     references=list(references)
     if 1+len(references)>image_limit('gemini',model):raise ValueError(f'{model} 一次最多带 {image_limit("gemini",model)} 张图（含原图），现在是 {1+len(references)} 张')
+    if model == nb3.MODEL:
+        return _gemini_nb3(key, image, prompt, references=references, aspect_ratio=aspect_ratio,
+                           mask=mask, image_size=image_size, background=background,
+                           layer_count=layer_count, opener=opener)
     parts=[{'text':prompt}]
     for label,data in [('输入图片',image)]+[('参考图',ref) for ref in references]:
         if not isinstance(data,bytes) or not 0<len(data)<=15*1024*1024:raise ValueError(label+'大小无效')
@@ -70,8 +115,8 @@ IMAGE_SERVICES = {
                    models=['doubao-seedream-5-5-261028', 'doubao-seedream-5-0-pro-260628', 'doubao-seedream-5-0-flash-260915',
                            'doubao-seedream-5-0-260128', 'doubao-seedream-4-5-251128',
                            'doubao-seedream-4-0-250828']),
-    'gemini': dict(title='Gemini', default_model='gemini-nano-banana-2.1', paid=True,
-                   models=['gemini-nano-banana-2.1']),
+    'gemini': dict(title='Gemini', default_model=nb3.MODEL, paid=True,
+                   models=[nb3.MODEL, 'gemini-nano-banana-2.1', 'gemini-3-pro-image', 'gemini-2.5-flash-image']),
     'ideogram': dict(title='Ideogram', default_model='ideogram-4-6', paid=True,
                      models=['ideogram-4-6', 'ideogram-4-6-very_low', 'ideogram-4-6-low', 'ideogram-4-6-high',
                              'ideogram-4-5', 'ideogram-4-5-very_low', 'ideogram-4-5-low', 'ideogram-4-5-high']),
@@ -97,6 +142,7 @@ OFFICIAL_IMAGE_LIMITS = {
     'gemini-3-pro-image': 14,
     'gemini-3-pro-image-preview': 14,
     'gemini-nano-banana-2.1': 14,
+    nb3.MODEL: 14,
     'mock': 1,
     'ideogram-4-6': 5,
     'ideogram-4-5': 5,
@@ -144,7 +190,8 @@ def mock_edit(image_bytes, prompt):
     return [dict(mime='image/png', data=out.getvalue())]
 
 
-def call_service(service, key, model, image_bytes, prompt, *, references=(), aspect_ratio=None, mask=None, opener=_open):
+def call_service(service, key, model, image_bytes, prompt, *, references=(), aspect_ratio=None,
+                 mask=None, image_size='1K', background='auto', layer_count=None, opener=_open):
     if service not in IMAGE_SERVICES: raise ValueError('未知的出图服务')
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 4000: raise ValueError('缺少生成要求')
     if aspect_ratio and (aspect_ratio not in IMAGE_RATIOS or service == 'ideogram'):
@@ -162,7 +209,11 @@ def call_service(service, key, model, image_bytes, prompt, *, references=(), asp
     if service == 'ideogram':
         from ideogram_edit import ideogram_edit
         return ideogram_edit(key, model or IMAGE_SERVICES['ideogram']['default_model'], image_bytes, prompt, references=references, mask=mask, opener=opener)
-    if service == 'gemini': return gemini_edit(key, model or IMAGE_SERVICES['gemini']['default_model'], image_bytes, prompt, references=references, aspect_ratio=aspect_ratio, opener=opener)
+    if service == 'gemini':
+        return gemini_edit(key, model or IMAGE_SERVICES['gemini']['default_model'], image_bytes,
+                           prompt, references=references, aspect_ratio=aspect_ratio, mask=mask,
+                           image_size=image_size, background=background, layer_count=layer_count,
+                           opener=opener)
     from jimeng_edit import jimeng_edit
     return jimeng_edit(key, model or IMAGE_SERVICES['jimeng']['default_model'], image_bytes, prompt, references=references, aspect_ratio=aspect_ratio, opener=opener)
 
@@ -503,6 +554,18 @@ class ImageEditBridge:
         prompt = data.get('prompt')
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 4000: raise ValueError('缺少生成要求')
         selection = data.get('selection')
+        is_nb3 = service == 'gemini' and (data.get('model') or nb3.MODEL) == nb3.MODEL
+        layer_count = data.get('layer_count')
+        if layer_count is not None and (
+                not is_nb3 or type(layer_count) is not int or not 3 <= layer_count <= 6
+                or selection is not None or data.get('reference_paths')):
+            raise ValueError('在线拆层只用 Nano Banana 3 的一张原图，不叠加选区或参考图')
+        if is_nb3:
+            if data.get('image_size', '1K') not in ('1K', '2K', '4K'):
+                raise ValueError('不支持的生成画质')
+            background = data.get('background', 'auto')
+            if background not in ('auto', 'transparent', 'opaque') or (layer_count and background != 'auto'):
+                raise ValueError('拆层须保留背景层，不支持强制透明')
         annotations = data.get('annotations') or []
         validate_annotations(annotations)
         if annotations and (service != 'jimeng' or not jimeng_supports_interactive(data.get('model'))):
@@ -569,8 +632,10 @@ class ImageEditBridge:
             # 完整渲染当前画面，生成版本采用时重置参数，避免重复应用。
             with self.engine.lock:
                 rendered = self.engine.render_full_png(data['id'], data.get('params', {}), data.get('quality'))
+            is_nb3 = data['service'] == 'gemini' and (data.get('model') or nb3.MODEL) == nb3.MODEL
+            layer_count = data.get('layer_count')
             with Image.open(rendered['path']) as image:
-                full = image.convert('RGB')
+                full = image.convert('RGBA' if is_nb3 and 'A' in image.getbands() and not data.get('selection') else 'RGB')
             selection = data.get('selection')
             # 即梦的点标记只表示坐标，不能把分割模型猜出的大片背景当成用户选区。
             # 点标记参与时交给模型理解整图；手画区域仍可用蒙版保护选区外的像素。
@@ -583,7 +648,16 @@ class ImageEditBridge:
                 sent = marked_selection_image(sent, hard, selection.get('parts') or [selection])
             if data.get('annotations'):
                 sent = draw_annotations(sent, data['annotations'])
-            buffer = BytesIO(); sent.save(buffer, 'JPEG', quality=92)
+            if is_nb3 and layer_count is not None and min(sent.size) < 16:
+                raise ValueError('原图太窄，暂不能拆层')
+            if is_nb3 and hard is not None and min(sent.size) < 512:
+                ratio = 512 / min(sent.size)
+                if ratio * max(sent.size) > 4096:
+                    raise ValueError('画幅过窄，不能使用硬蒙版')
+                sent = sent.resize(tuple(round(dim * ratio) for dim in sent.size), Image.Resampling.LANCZOS)
+            buffer = BytesIO()
+            if is_nb3: sent.save(buffer, 'PNG')
+            else: sent.save(buffer, 'JPEG', quality=92)
             references = self._load_references(data.get('reference_paths') or [])
             native_mask = None
             if hard is not None and data['service'] == 'ideogram':
@@ -594,6 +668,10 @@ class ImageEditBridge:
                 if native.getextrema() != (0, 255):
                     raise ValueError('选区过小或覆盖整张照片，请调整选区后重试')
                 out = BytesIO(); native.save(out, 'PNG'); native_mask = out.getvalue()
+            if hard is not None and is_nb3:
+                import numpy as np
+                matte = Image.fromarray(np.uint8(hard) * 255, 'L').resize(sent.size, Image.Resampling.NEAREST)
+                out = BytesIO(); matte.save(out, 'PNG'); native_mask = out.getvalue()
             if event.is_set(): raise InterruptedError()
             prompt = data['prompt']
             if data.get('annotations'):
@@ -608,21 +686,49 @@ class ImageEditBridge:
                 if len(prompt) > 4000: raise ValueError('编辑要求和批注过长，请缩短后重试')
             if selection and data['service'] == 'jimeng':
                 prompt = jimeng_interactive_prompt(prompt, hard, selection, data.get('model'), data.get('selection_guidance', 'coordinates'))
-            elif hard is not None and data['service'] == 'gemini':
+            elif hard is not None and data['service'] == 'gemini' and not is_nb3:
                 prompt = prompt_for_selection(prompt, hard)
             results = call_service(data['service'], data.get('api_key'), data.get('model'), buffer.getvalue(), prompt,
-                                   references=references, aspect_ratio=data.get('aspect_ratio') or None, mask=native_mask)
+                                   references=references, aspect_ratio=data.get('aspect_ratio') or None, mask=native_mask,
+                                   image_size=data.get('image_size', '1K'), background=data.get('background', 'auto'),
+                                   layer_count=layer_count)
             if event.is_set(): raise InterruptedError()
+            if layer_count is not None:
+                # The transparent originals are version dependencies. Keep these outside
+                # the per-session preview directory, with unique, private output names.
+                from tempfile import mkdtemp
+                import shutil
+                root = self.engine.generated_dir
+                root.mkdir(parents=True, exist_ok=True)
+                if root.is_symlink() or not root.is_dir():
+                    raise ValueError("图层保存位置不可用")
+                directory = Path(mkdtemp(prefix="nb3-layers-", dir=root))
+                paths = []
+                try:
+                    for index, item in enumerate(results):
+                        if event.is_set(): raise InterruptedError()
+                        path = directory / f"layer-{index:02d}.png"
+                        with path.open("xb") as output:
+                            output.write(item['data'])
+                        paths.append(str(path))
+                    if event.is_set(): raise InterruptedError()
+                except BaseException:
+                    shutil.rmtree(directory)
+                    raise
+                with self.lock: self.jobs[key] = dict(state='done', paths=paths)
+                return
             paths = []
             raw_paths = []
             for item in results[:4]:
-                with Image.open(BytesIO(item['data'])) as out: generated = out.convert('RGB')
+                if event.is_set(): raise InterruptedError()
+                with Image.open(BytesIO(item['data'])) as out:
+                    generated = out.convert('RGBA' if is_nb3 and not selection and 'A' in out.getbands() else 'RGB')
                 if selection:
                     raw_path = self.engine.folder / (uuid4().hex + '-model-raw.png')
                     generated.save(raw_path, 'PNG')
                     raw_paths.append(str(raw_path))
                 if selection and hard is not None:
-                    if data['service'] in ('jimeng', 'gemini'):
+                    if data['service'] in ('jimeng', 'gemini') and not is_nb3:
                         generated = composite_guided_selection(full, generated, hard)
                     else:
                         generated = composite_selection(full, generated, selection, hard=hard)

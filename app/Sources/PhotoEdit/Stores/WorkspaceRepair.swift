@@ -58,7 +58,7 @@ extension WorkspaceStore {
     }
 
     /// 选区、移除、AI 改图三页用多笔选区；抠图仍是点哪个主体抠哪个。
-    var usesSelectionParts: Bool { ["selection", "repair", "aiedit"].contains(inspectorTab) }
+    var usesSelectionParts: Bool { (floatingEditOpen && !floatingEditLayers) || ["selection", "repair", "aiedit"].contains(inspectorTab) }
 
     /// 选区也要能撤销：和参数改动共用同一个栈，⌘Z 才不会在画完选区后变灰。
     private func recordSelection(_ label: String, before: [SelectionPart]) {
@@ -135,7 +135,7 @@ extension WorkspaceStore {
             ? selectionParts.filter { !$0.isNumberedAIMarker } : selectionParts
         // AI 改图页的选区是画面重点，用青色标注，跟普通选区的淡红区分开；
         // 从 AI 改图点进来画选区的这一页也算在内，颜色不能中途变。
-        let color = (inspectorTab == "aiedit" || (selectionForAI && inspectorTab == "selection")) ? "cyan" : "red"
+        let color = (floatingEditOpen || inspectorTab == "aiedit" || (selectionForAI && inspectorTab == "selection")) ? "cyan" : "red"
         selectionOverlayColor = color
         // 全是标记：画布自己画圈和框，不再问引擎要遮罩。
         if drawsMarksLocally || parts.isEmpty { return }

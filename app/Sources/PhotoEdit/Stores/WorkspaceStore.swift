@@ -49,7 +49,7 @@ final class WorkspaceStore {
     var splitPosition = 0.5
     var compareAvailable: Bool {
         current != nil && !grid && inspectorTab != "crop" && !repairEnabled && repairDraft == nil
-            && !(inspectorTab == "aiedit" && !selectionParts.isEmpty)
+            && !((floatingEditOpen || inspectorTab == "aiedit") && !selectionParts.isEmpty)
     }
     func toggleOriginal() {
         stopSharpDetail()
@@ -78,8 +78,15 @@ final class WorkspaceStore {
     var progressDone = 0
     var progressTotal = 0
     /// 右栏：chat / adjust 两页常驻；repair / quality 由画布工具栏进入，完成后回到 lastMainTab。
-    var inspectorTab = "adjust"
-    var lastMainTab = "adjust"
+    var inspectorTab = "chat"
+    var lastMainTab = "chat"
+    var floatingEditOpen = false
+    var floatingEditLayers = false
+    var aiDraft = ""
+    var selectedLayerID: UUID?
+    var scopedLayerID: UUID?
+    var layerTask: Task<Void, Never>?
+    var layerError: String?
     var portraitEditingPhotoID: String?
     var toneControlFocus: ToneControlFocus?
 
@@ -258,7 +265,7 @@ final class WorkspaceStore {
             repairTool = "mark"
         }
         if !supportsJimengSelection && !["brush", "lasso", "object", "box"].contains(repairTool) { repairTool = "brush" }
-        if inspectorTab == "aiedit" { repairEnabled = true; splitCompare = false }
+        if floatingEditOpen || inspectorTab == "aiedit" { repairEnabled = true; splitCompare = false }
         else { inspectorTab = "selection" }
     }
 
@@ -267,7 +274,8 @@ final class WorkspaceStore {
         guard selectionForAI else { return }
         // 回 AI 改图页之前先把没写完的文字收尾：空框不留，写好的保持选中。
         finishAnnotationText()
-        inspectorTab = "aiedit"
+        if floatingEditOpen { endFloatingSelection() }
+        else { inspectorTab = "aiedit" }
         focusAIEditor = true
     }
     var repairStrokes: [[[Double]]] = []
@@ -448,9 +456,9 @@ final class WorkspaceStore {
     var scopeLabel: String { targets.count > 1 ? "所选 \(targets.count) 张" : "当前照片" }
     var canUndo: Bool { !undoChanges.isEmpty }
     var canRedo: Bool { !redoChanges.isEmpty }
-    var controlsBlocked: Bool { busy || importing || batchWorking || repairDraft != nil }
+    var controlsBlocked: Bool { layerTask != nil || busy || importing || batchWorking || repairDraft != nil }
     var toneControlsBlocked: Bool {
-        busy || batchWorking || repairDraft != nil || (importing && (!canReviewDuringImport || current?.ready != true || targets.count != 1))
+        layerTask != nil || busy || batchWorking || repairDraft != nil || (importing && (!canReviewDuringImport || current?.ready != true || targets.count != 1))
     }
     var undoBlocked: Bool { toneControlsBlocked || (importing && undoChanges.last?.libraryBefore != nil) }
     var redoBlocked: Bool { toneControlsBlocked || (importing && redoChanges.last?.libraryAfter != nil) }
@@ -741,6 +749,8 @@ final class WorkspaceStore {
         let firstSelected = selected.count > 1 && id.map { selectedIDs.contains($0) } == true ? selected.first?.id : id
         let changedPhoto = currentID != firstSelected
         if changedPhoto {
+            closeFloatingEdit()
+            aiDraft = ""; selectedLayerID = nil; layerError = nil
             assistantHistoryStart = chatMessages.count
             suggestions = []; suggestionSource = "local"
         }
@@ -965,6 +975,10 @@ final class WorkspaceStore {
         // 正在写文字：Esc 先收这一段输入，别一下把人弹出这一页。
         if editingAnnotationIndex != nil { finishAnnotationText(); return true }
         if sharpDetailPoint != nil { stopSharpDetail(); return true }
+        if floatingEditOpen {
+            if repairEnabled && selectionForAI { endFloatingSelection() } else { closeFloatingEdit() }
+            return true
+        }
         if inspectorTab == "selection" && selectionForAI { finishAISelection(); return true }
         if localRegion != nil { selectLocalRegion(nil); return true }
         return false
