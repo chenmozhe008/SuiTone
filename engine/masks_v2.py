@@ -319,3 +319,20 @@ def refine_sky_mask(sky, lab):
     guide = (lab[..., 0].astype(np.float32) / 100.0)
     refined = np.clip(_guided(guide, sky.astype(np.float32), r, eps=3e-4), 0.0, 1.0)
     return refined.astype(np.float64)
+
+
+def portrait_landmarks(image):
+    """Mesh positions on this exact rendered image; unknown models return no mask."""
+    with _face_lock:
+        detector = _get_face_detector()
+        if detector is None:
+            return []
+        try:
+            import mediapipe as mp
+            view = image.convert('RGB')
+            view.thumbnail((1200,1200))
+            out = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.asarray(view, np.uint8)))
+            return [np.array([(p.x*image.width,p.y*image.height) for p in mesh])
+                    for mesh in (out.face_landmarks or []) if len(mesh) >= 468]
+        except (ImportError, OSError, RuntimeError, ValueError):
+            return []

@@ -314,6 +314,8 @@ final class WorkspaceStore {
     var cullMetrics: [String: CullMetrics] = [:]
     var cullGroups: [String: Int] = [:]
     var cullProgress = 0
+    var cullAnalysisRunning = false
+    var cullBackgroundAlbumID: String?
     var cullFailed: Set<String> = []
     var showAutoImport = false
     /// 用户的个人审美偏好（1–2 句话），对话调色时自动带给 AI

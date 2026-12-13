@@ -83,6 +83,7 @@ def _faces(rgb):
         except (RuntimeError, ValueError):
             _detector = None
             return [], False
+    from cull_v2 import expression
     faces = []
     height, width = rgb.shape[:2]
     transforms = result.facial_transformation_matrixes
@@ -90,8 +91,13 @@ def _faces(rgb):
         xs, ys = [p.x for p in points], [p.y for p in points]
         scores = {shape.category_name: shape.score for shape in shapes}
         transform = transforms[index] if index < len(transforms) else None
-        faces.append(dict(box=[max(min(xs), 0.), max(min(ys), 0.), min(max(xs), 1.), min(max(ys), 1.)],
-                          blink=_blink_score(points, scores, transform, width, height)))
+        box = [max(min(xs), 0.), max(min(ys), 0.), min(max(xs), 1.), min(max(ys), 1.)]
+        blink = _blink_score(points, scores, transform, width, height)
+        item = dict(box=box, blink=blink, expression=expression(scores, transform, blink))
+        eye_points = np.array([(points[k].x, points[k].y) for group in EYE_LANDMARKS for k in group])
+        if np.isfinite(eye_points).all():
+            item['eyes_box'] = np.clip(np.r_[eye_points.min(axis=0), eye_points.max(axis=0)], 0, 1).tolist()
+        faces.append(item)
     return faces, True
 
 
@@ -149,9 +155,10 @@ def capture_time(path):
         return None
 
 
-def analyze(image, source=None, crops=None, metric_edge=EDGE, check_eyes=True):
+def analyze(image, source=None, crops=None, metric_edge=EDGE, check_eyes=True, anonymous_people=False):
     """量一张照片。crops 是目录时把人脸小图存进去，确认时能直接看清谁闭眼。"""
     from masks_v2 import vision_cull_signals
+    from cull_v2 import scene_feature, strong_quality_hints, face_appearance
     original = ImageOps.exif_transpose(image).convert('RGB')
     signals = vision_cull_signals(original)
     image = original
@@ -174,6 +181,22 @@ def analyze(image, source=None, crops=None, metric_edge=EDGE, check_eyes=True):
             path = Path(crops) / f'{Path(source).stem if source else "face"}-{id(image)}-{index}.jpg'
             image.crop(box).save(path, quality=85)
             face['crop'] = str(path)
+            eye_box = face.get('eyes_box')
+            if eye_box:
+                l,t,r,b = eye_box
+                margin_x, margin_y = (r-l)*.12, max((r-l)*.085,(b-t)*.36)
+                px = tuple(int(v) for v in ((l-margin_x)*original.width,(t-margin_y)*original.height,
+                                             (r+margin_x)*original.width,(b+margin_y)*original.height))
+                px = tuple(np.clip(px,[0,0,0,0],[original.width,original.height,original.width,original.height]).tolist())
+                if px[2] > px[0]+12 and px[3] > px[1]+4:
+                    eye_path = path.with_name(path.stem+'-eyes.jpg')
+                    eyes = original.crop(px)
+                    if max(eyes.size)<=1600:
+                        eyes.save(eye_path,quality=94)
+                        face['eye_crop'] = str(eye_path)
+        if anonymous_people:
+            signature = face_appearance(rgb, face['box'])
+            if signature: face['appearance'] = signature
     bits = np.asarray(image.resize((HASH_SIZE, HASH_SIZE), Image.Resampling.BOX).convert('L'), np.float32)
     median_l = float(np.median(gray))
     shadow_ratio = float((gray <= 5).mean())
@@ -187,7 +210,8 @@ def analyze(image, source=None, crops=None, metric_edge=EDGE, check_eyes=True):
                 highlight=float((gray >= 250).mean()), shadow=shadow_ratio, median=median_l,
                 is_raw=source is not None and Path(source).suffix.lower() in RAW_EXTENSIONS,
                 time=capture_time(source) if source else None, bits=(bits > bits.mean()).astype(int).ravel().tolist(),
-                scene=scene, crop_hint=crop_hint)
+                scene=scene, crop_hint=crop_hint, scene_feature=scene_feature(rgb),
+                quality_hints=strong_quality_hints(gray, faces))
 
 
 def _classify_scene(rgb, faces, median_l, shadow_ratio, labels=None):
@@ -298,12 +322,19 @@ def _crop_hint(faces):
 
 def groups(items):
     """按拍摄顺序把连拍归组：只和前一张比，避免同地点隔很久的照片被串到一起。返回每张的组号，单张是 None。"""
+    from cull_v2 import similarity
     assigned, current, size = [None] * len(items), 0, 1
     for index in range(1, len(items)):
         before, now = items[index - 1], items[index]
         difference = int(np.count_nonzero(np.asarray(before['bits']) != np.asarray(now['bits'])))
         near = before.get('time') is not None and now.get('time') is not None and abs(now['time'] - before['time']) <= BURST_SECONDS
-        if difference <= (SIMILAR_BITS_NEAR if near else SIMILAR_BITS):
+        feature = similarity(before.get('scene_feature'), now.get('scene_feature'))
+        known_time = before.get('time') is not None and now.get('time') is not None
+        matches = difference <= (SIMILAR_BITS_NEAR if near else SIMILAR_BITS)
+        if feature is not None:
+            matches = ((not known_time or near) and feature >= (.86 if near else .95)
+                       and difference <= (112 if near else 54))
+        if matches:
             assigned[index - 1] = assigned[index] = current
             size += 1
         else:
