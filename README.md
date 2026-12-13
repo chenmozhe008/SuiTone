@@ -290,8 +290,7 @@ cd SuiTone
 ## 反馈
 
 - [GitHub Issues](https://github.com/chenmozhe008/SuiTone/issues)
-- 邮件：327529709@qq.com
-- 应用内「关于 → 反馈」也会生成一封邮件草稿
+- 应用内「关于 → 反馈」也可直接打开 GitHub Issues 并复制版本信息
 
 报问题时请附上系统版本、芯片、应用版本（左下角可见）和复现步骤。反馈里不要贴 API 密钥。
 

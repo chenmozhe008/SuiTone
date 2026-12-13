@@ -74,6 +74,32 @@ struct PhotoLiveSheet: View {
                         }.disabled(store.current == nil)
                     }
                     HStack {
+                        Text("保纹理匀肤").frame(width: 72, alignment: .leading)
+                        Slider(value: Binding(
+                            get: { settings.recipes[selectedScene.rawValue]?["portrait_smooth"] ?? 0 },
+                            set: { v in
+                                var r = settings.recipes[selectedScene.rawValue] ?? [:]
+                                r["portrait_smooth"] = v
+                                settings.recipes[selectedScene.rawValue] = r
+                            }
+                        ), in: 0...0.6, step: 0.05).controlSize(.small)
+                        Text("\(Int(((settings.recipes[selectedScene.rawValue]?["portrait_smooth"] ?? 0) * 100).rounded()))%")
+                            .font(.caption.monospacedDigit()).frame(width: 34, alignment: .trailing)
+                    }
+                    HStack {
+                        Text("淡化瑕疵").frame(width: 72, alignment: .leading)
+                        Slider(value: Binding(
+                            get: { settings.recipes[selectedScene.rawValue]?["portrait_spots"] ?? 0 },
+                            set: { v in
+                                var r = settings.recipes[selectedScene.rawValue] ?? [:]
+                                r["portrait_spots"] = v
+                                settings.recipes[selectedScene.rawValue] = r
+                            }
+                        ), in: 0...0.6, step: 0.05).controlSize(.small)
+                        Text("\(Int(((settings.recipes[selectedScene.rawValue]?["portrait_spots"] ?? 0) * 100).rounded()))%")
+                            .font(.caption.monospacedDigit()).frame(width: 34, alignment: .trailing)
+                    }
+                    HStack {
                         Text("已绑定 \(settings.recipes.count) / 5 个场景").foregroundStyle(.secondary)
                         Button("导入方案…", action: loadEvent)
                         Button("存为方案…", action: saveEvent)
@@ -188,24 +214,44 @@ struct PhotoLiveReviewPanel: View {
                             }
                         }
                     }.frame(width:155)
-                    VStack(spacing:8) {
-                        compare(item).frame(minHeight: 180, maxHeight:.infinity)
-                        HStack {
-                            Text("原图 / 成片").font(.caption).foregroundStyle(.secondary)
-                            Slider(value:$comparison,in:0...1).accessibilityLabel("原图与成片分隔线")
-                            Text("曝光")
-                            Slider(value:$exposure,in:-0.5...0.5,step:0.05).accessibilityLabel("交付前微调曝光")
-                            Text(String(format:"%+.2f",exposure)).font(.caption.monospacedDigit())
-                        }.font(.caption)
-                        if let warning=item.delivery ?? (item.flags ?? []).first {
-                            Text(warning).font(.caption).foregroundStyle(.secondary)
+                    VStack(spacing: 10) {
+                        compare(item).frame(minHeight: 220, maxHeight: .infinity)
+                        HStack(spacing: 14) {
+                            Button("排除 (X)") { review(item, false) }
+                                .keyboardShortcut("x", modifiers: [])
+                                .disabled(store.photoLivePending)
+                            Spacer(minLength: 8)
+                            HStack(spacing: 8) {
+                                if let warning = item.delivery ?? (item.flags ?? []).first {
+                                    Text(warning)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                    Divider().frame(height: 14)
+                                }
+                                Text("曝光微调")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .onTapGesture(count: 2) { exposure = 0 }
+                                    .help("双击归零")
+                                Slider(value: $exposure, in: -0.5...0.5, step: 0.05)
+                                    .controlSize(.small)
+                                    .frame(width: 130)
+                                    .accessibilityLabel("交付前微调曝光")
+                                Text(String(format: "%+.2f", exposure))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 38, alignment: .trailing)
+                            }
+                            Spacer(minLength: 8)
+                            Button("通过并导出") { review(item, true) }
+                                .buttonStyle(.borderedProminent)
+                                .keyboardShortcut(.defaultAction)
+                                .disabled(store.photoLivePending)
                         }
-                        HStack {
-                            Button("排除") { review(item, false) }.keyboardShortcut("x",modifiers:[])
-                            Spacer()
-                            Button("通过并导出") { review(item,true) }
-                                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                        }.disabled(store.photoLivePending).padding(.top,2)
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08)))
                     }
                 }
             } else {
@@ -218,23 +264,69 @@ struct PhotoLiveReviewPanel: View {
     }
 
     @ViewBuilder private func compare(_ item: PhotoLiveRow) -> some View {
-        if let after=item.preview.flatMap(NSImage.init(contentsOfFile:)) {
+        if let after = item.preview.flatMap(NSImage.init(contentsOfFile:)) {
             GeometryReader { g in
-                ZStack(alignment:.leading) {
-                    Image(nsImage:after).resizable().scaledToFit()
-                        .brightness(exposure*0.12).frame(width:g.size.width,height:g.size.height)
-                    if let before=item.source.flatMap(NSImage.init(contentsOfFile:)) {
-                        Image(nsImage:before).resizable().scaledToFit()
-                            .frame(width:g.size.width,height:g.size.height)
-                            .mask(alignment:.leading) { Rectangle().frame(width:g.size.width*comparison) }
-                        Rectangle().fill(.white.opacity(0.7)).frame(width:1)
-                            .offset(x:g.size.width*comparison)
+                let ratio = max(after.size.width, 1) / max(after.size.height, 1)
+                let w = max(1, min(g.size.width - 24, (g.size.height - 16) * ratio))
+                let h = w / ratio
+                let x = w * comparison
+                ZStack {
+                    Image(nsImage: after)
+                        .resizable()
+                        .frame(width: w, height: h)
+                        .brightness(exposure * 0.12)
+                    if let before = item.source.flatMap(NSImage.init(contentsOfFile:)) {
+                        Image(nsImage: before)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: w, height: h)
+                            .clipped()
+                            .mask(alignment: .leading) {
+                                Rectangle().frame(width: x)
+                            }
+                        Rectangle()
+                            .fill(Color.white.opacity(0.9))
+                            .frame(width: 1.5, height: h)
+                            .position(x: x, y: h / 2)
+                            .shadow(color: .black.opacity(0.45), radius: 2)
+                        Image(systemName: "chevron.left.chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.black)
+                            .frame(width: 28, height: 28)
+                            .background(.white.opacity(0.95), in: Circle())
+                            .shadow(color: .black.opacity(0.4), radius: 3)
+                            .position(x: x, y: h / 2)
+                        HStack {
+                            reviewBadge("原片").opacity(comparison > 0.1 ? 1 : 0)
+                            Spacer()
+                            reviewBadge("自动成片").opacity(comparison < 0.9 ? 1 : 0)
+                        }
+                        .padding(10)
+                        .frame(width: w, height: h, alignment: .bottom)
+                        .allowsHitTesting(false)
                     }
-                }.clipped()
+                }
+                .frame(width: w, height: h)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0).onChanged { value in
+                        comparison = min(1, max(0, value.location.x / w))
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else {
             Text("成片预览还未就绪").foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
         }
+    }
+
+    private func reviewBadge(_ text: String) -> some View {
+        Text(text)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.white.opacity(0.92))
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(.black.opacity(0.58), in: RoundedRectangle(cornerRadius: 5))
     }
 
     private func review(_ item: PhotoLiveRow,_ apply: Bool) {

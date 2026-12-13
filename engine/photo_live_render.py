@@ -235,6 +235,54 @@ def _balance_group_faces(rgb, original, faces, strength, proxy_size):
     return result
 
 
+def _soft_portrait_retouch(rgb, faces, smooth, spots):
+    """直播快修可选的轻量保纹理磨皮与瑕疵淡化：仅作用于检测到的人脸脸颊皮肤 ROI，不碰眼眉唇与背景。"""
+    smooth = float(np.clip(smooth or 0., 0., 1.))
+    spots = float(np.clip(spots or 0., 0., 1.))
+    if (not smooth and not spots) or not faces:
+        return rgb
+    from grade import rgb2lab, lab2rgb
+    from portrait_studio import frequency_retouch
+    h, w = rgb.shape[:2]
+    result = rgb.copy()
+    for face in faces[:6]:
+        try:
+            x0, y0, x1, y1 = (float(v) for v in face['box'])
+        except (KeyError, ValueError, TypeError):
+            continue
+        if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1):
+            continue
+        px0, py0 = max(0, int(x0 * w)), max(0, int(y0 * h))
+        px1, py1 = min(w, int(x1 * w)), min(h, int(y1 * h))
+        if min(px1 - px0, py1 - py0) < 36:
+            continue
+        roi = result[py0:py1, px0:px1]
+        rh, rw = roi.shape[:2]
+        mask = np.zeros((rh, rw), np.uint8)
+        cv2.ellipse(mask, (rw // 2, int(rh * 0.58)), (max(1, int(rw * 0.34)), max(1, int(rh * 0.30))), 0, 0, 360, 255, -1)
+        # 挖掉眼眉带与唇部，保留五官锐度
+        cv2.rectangle(mask, (int(rw * 0.14), int(rh * 0.24)), (int(rw * 0.86), int(rh * 0.48)), 0, -1)
+        cv2.ellipse(mask, (rw // 2, int(rh * 0.76)), (max(1, int(rw * 0.22)), max(1, int(rh * 0.10))), 0, 0, 360, 0, -1)
+        ycrcb = cv2.cvtColor(roi, cv2.COLOR_RGB2YCrCb)
+        skin = (mask > 0) & (ycrcb[..., 0] > 35) & (ycrcb[..., 1] > 131) & (ycrcb[..., 1] < 196) & (ycrcb[..., 2] > 68) & (ycrcb[..., 2] < 136)
+        if np.count_nonzero(skin) < 80:
+            continue
+        alpha = cv2.GaussianBlur(skin.astype(np.float32), (0, 0), max(1.5, rw * 0.02)) * skin
+        lab = rgb2lab(roi.astype(np.float32) / 255.)
+        out = frequency_retouch(lab, alpha, smooth) if smooth > 0 else lab.copy()
+        if spots > 0:
+            a_ch = out[..., 1].astype(np.float32)
+            a_blur = cv2.GaussianBlur(a_ch, (0, 0), max(2.0, rw * 0.025))
+            red_spots = alpha * np.clip((a_ch - a_blur - 2.4) / 5.0, 0., 1.)
+            out[..., 1] -= red_spots * spots * np.clip(a_ch - a_blur, 0., 6.) * 0.65
+            l_ch = out[..., 0].astype(np.float32)
+            l_blur = cv2.GaussianBlur(l_ch, (0, 0), max(2.0, rw * 0.025))
+            out[..., 0] += red_spots * spots * np.clip(l_blur - l_ch, 0., 4.) * 0.55
+        updated = np.uint8(np.clip(lab2rgb(out), 0, 1) * 255 + .5)
+        result[py0:py1, px0:px1] = np.where(alpha[..., None] > 0.01, updated, roi)
+    return result
+
+
 def extract_sample_supported(path):
     from cull import analyze
     image=load_image(path,long=640).convert('RGB')
@@ -277,6 +325,9 @@ def make_renderer(*, classify=None, edge=2560):
                 located=_refine_group_landmarks(proxy,hints.get('faces') or [])
                 edited=_balance_group_faces(edited,orig,located,recipe['group_face_balance'],proxy.size)
             edited=_match_skin(edited,hints.get('faces') or [],recipe)
+            if recipe.get('portrait_smooth',0)>0 or recipe.get('portrait_spots',0)>0:
+                edited=_soft_portrait_retouch(edited,hints.get('faces') or [],
+                                              recipe.get('portrait_smooth',0),recipe.get('portrait_spots',0))
         output=Image.fromarray(edited,'RGB')
         flags=[]
         faces=hints.get('faces') or []
