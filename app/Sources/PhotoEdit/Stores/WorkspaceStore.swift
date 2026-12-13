@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor @Observable
@@ -72,11 +73,42 @@ final class WorkspaceStore {
     var grid = false
     var canvasZoom: CGFloat = 1.0
     var canvasPan: CGSize = .zero
-    var filmstripCollapsed = false
+    var filmstripCollapsed = UserDefaults.standard.bool(forKey: "suitone.filmstripCollapsed") {
+        didSet { UserDefaults.standard.set(filmstripCollapsed, forKey: "suitone.filmstripCollapsed") }
+    }
+    /// 画布衬底明暗：charcoal（#171717 Adobe 深炭黑）/ neutral（#212121）/ soft（#2C2C2C）
+    var canvasBackdrop: String = UserDefaults.standard.string(forKey: "suitone.canvasBackdrop") ?? "charcoal" {
+        didSet { UserDefaults.standard.set(canvasBackdrop, forKey: "suitone.canvasBackdrop") }
+    }
+    /// 双击照片缩放倍率（1.5 / 2.0 / 3.0）
+    var doubleClickZoom: Double = {
+        let v = UserDefaults.standard.double(forKey: "suitone.doubleClickZoom")
+        return v >= 1.2 ? v : 2.0
+    }() {
+        didSet { UserDefaults.standard.set(doubleClickZoom, forKey: "suitone.doubleClickZoom") }
+    }
+    /// 预览清晰度（像素长边：1200 极速 / 1800 高清 / 2400 超清）
+    var previewEdge: Int = {
+        let v = UserDefaults.standard.integer(forKey: "suitone.previewEdge")
+        return [1200, 1800, 2400].contains(v) ? v : 1800
+    }() {
+        didSet { UserDefaults.standard.set(previewEdge, forKey: "suitone.previewEdge") }
+    }
+    var showHistogram: Bool = UserDefaults.standard.object(forKey: "suitone.showHistogram") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showHistogram, forKey: "suitone.showHistogram") }
+    }
+    var canvasBackgroundColor: Color {
+        switch canvasBackdrop {
+        case "neutral": return Color(white: 0.13)
+        case "soft": return Color(white: 0.175)
+        default: return Color(white: 0.09)
+        }
+    }
     func resetCanvasZoom() { canvasZoom = 1.0; canvasPan = .zero }
     func cycleCanvasZoom() {
-        if canvasZoom < 1.15 { canvasZoom = 2.0; canvasPan = .zero }
-        else if canvasZoom < 2.6 { canvasZoom = 3.0 }
+        let target = CGFloat(doubleClickZoom)
+        if canvasZoom < 1.15 { canvasZoom = target; canvasPan = .zero }
+        else if canvasZoom < 2.8 && target < 2.8 { canvasZoom = 3.0 }
         else { resetCanvasZoom() }
     }
     var busy = false

@@ -1,35 +1,243 @@
 import SwiftUI
 
-/// 统一的设置窗口：对话和看图（调色用）、AI 改图（生成新图用）。所有「设置」入口都打开这里。
+/// macOS 左侧分栏完整偏好设置中心：通用与画布、对话与审美、AI 改图、导出与直播、快捷键。
 struct SettingsSheet: View {
     @Bindable var store: WorkspaceStore
     @State private var selectedProvider = ""
-    private var tab: Binding<String> { Binding(get: { store.settingsTab ?? "chat" }, set: { store.settingsTab = $0 }) }
+    private var tab: Binding<String> { Binding(get: { store.settingsTab ?? "general" }, set: { store.settingsTab = $0 }) }
     private func close() { store.settingsTab = nil }
 
+    private struct NavItem: Identifiable {
+        let id: String
+        let title: String
+        let icon: String
+    }
+
+    private let navItems: [NavItem] = [
+        NavItem(id: "general", title: "通用与画布", icon: "macwindow"),
+        NavItem(id: "chat", title: "对话与审美", icon: "bubble.left.and.bubble.right"),
+        NavItem(id: "image", title: "AI 改图", icon: "sparkles"),
+        NavItem(id: "export", title: "导出与直播", icon: "square.and.arrow.up"),
+        NavItem(id: "shortcuts", title: "快捷键", icon: "keyboard"),
+    ]
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
+        HStack(spacing: 0) {
+            // 左侧 macOS 风格导航栏
+            VStack(alignment: .leading, spacing: 4) {
+                Text("偏好设置")
+                    .font(.system(size: 15, weight: .semibold))
+                    .padding(.horizontal, 10).padding(.top, 18).padding(.bottom, 10)
+                ForEach(navItems) { item in
+                    let active = tab.wrappedValue == item.id
+                    Button {
+                        tab.wrappedValue = item.id
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: item.icon)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .frame(width: 18)
+                                .foregroundStyle(active ? Color.white : (item.id == "image" ? ToolAccent.ai.text : Color.secondary))
+                            Text(item.title).font(.callout.weight(active ? .semibold : .regular))
+                            Spacer()
+                        }
+                        .foregroundStyle(active ? Color.white : Color(white: 0.80))
+                        .padding(.horizontal, 10).frame(height: 32)
+                        .background(active ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+                Spacer()
+                Button("完成", action: close)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.cancelAction)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 6).padding(.bottom, 14)
+            }
+            .padding(.horizontal, 10)
+            .frame(width: 176)
+            .background(Color(white: 0.12))
+
+            Divider()
+
+            // 右侧内容区
+            VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text("设置").font(.title2.weight(.semibold))
+                    Text(navItems.first(where: { $0.id == tab.wrappedValue })?.title ?? "设置")
+                        .font(.title3.weight(.semibold))
                     Spacer()
-                    Button("完成", action: close).keyboardShortcut(.cancelAction)
+                    if tab.wrappedValue == "chat" || tab.wrappedValue == "image" {
+                        badge
+                    }
                 }
-                Picker("类别", selection: tab) {
-                    Text("对话和看图").tag("chat")
-                    Text("AI 改图").tag("image")
-                }.pickerStyle(.segmented).labelsHidden()
-                HStack(spacing: 8) {
-                    Text(tab.wrappedValue == "chat" ? "用于调色：理解你的话、看照片、调参数，不生成新图。"
-                         : "用于生成新图：换背景、加东西、去掉大物体。每次发送前都会先请你确认，按服务商计费。")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    badge
+                .padding(.horizontal, 22).padding(.top, 18).padding(.bottom, 12)
+                Divider()
+
+                switch tab.wrappedValue {
+                case "general": generalView
+                case "chat": chat
+                case "image": ImageServiceSheet(store: store, done: close)
+                case "export": exportAndLiveView
+                case "shortcuts": shortcutsView
+                default: generalView
                 }
-            }.padding([.horizontal, .top], 24)
-            if tab.wrappedValue == "chat" { chat } else { ImageServiceSheet(store: store, done: close) }
-        }.frame(width: 780)
-        .preferredColorScheme(.dark)  // 弹出窗口不随主窗口自动变深色，要单独指定
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(white: 0.15))
+        }
+        .frame(width: 860, height: 550)
+        .preferredColorScheme(.dark)
+    }
+
+    // MARK: 1. 通用与画布
+
+    private var generalView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                settingsCard("画布外观与衬底") {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("画布背景明暗").font(.callout.weight(.medium))
+                            Text("深炭黑衬底能更好地判断照片暗部层次与色彩准确度。").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Picker("", selection: $store.canvasBackdrop) {
+                            Text("深炭黑").tag("charcoal")
+                            Text("中性深灰").tag("neutral")
+                            Text("柔和灰").tag("soft")
+                        }.pickerStyle(.segmented).labelsHidden().frame(width: 210)
+                    }
+                    Divider().opacity(0.4)
+                    Toggle("在调整页顶部显示实时 RGB 直方图", isOn: $store.showHistogram)
+                    Toggle("默认收起底部胶片条（给照片更大视野）", isOn: $store.filmstripCollapsed)
+                }
+
+                settingsCard("清晰度与缩放") {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("工作预览清晰度").font(.callout.weight(.medium))
+                            Text("拖动滑块时采用 1080px 流畅代理，松手后自动切换为下方高清预览（新导入或重启后生效）。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Picker("", selection: $store.previewEdge) {
+                            Text("极速 1200px").tag(1200)
+                            Text("高清 1800px").tag(1800)
+                            Text("超清 2400px").tag(2400)
+                        }.pickerStyle(.segmented).labelsHidden().frame(width: 250)
+                    }
+                    Divider().opacity(0.4)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("双击照片缩放倍率").font(.callout.weight(.medium))
+                            Text("在画布上双击照片时，快速在「适应窗口」与此倍率间切换。").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Picker("", selection: $store.doubleClickZoom) {
+                            Text("150%").tag(1.5)
+                            Text("200%").tag(2.0)
+                            Text("300%").tag(3.0)
+                        }.pickerStyle(.segmented).labelsHidden().frame(width: 190)
+                    }
+                }
+            }.padding(22)
+        }
+    }
+
+    // MARK: 4. 导出与直播
+
+    private var exportAndLiveView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                settingsCard("默认导出参数") {
+                    HStack {
+                        Text("输出格式").font(.callout)
+                        Spacer()
+                        Picker("", selection: Binding(
+                            get: { store.exportOptions.format ?? "jpeg" },
+                            set: { store.exportOptions.format = $0 }
+                        )) {
+                            Text("JPEG").tag("jpeg")
+                            Text("PNG").tag("png")
+                            Text("TIFF").tag("tiff")
+                        }.pickerStyle(.segmented).labelsHidden().frame(width: 200)
+                    }
+                    Divider().opacity(0.4)
+                    HStack {
+                        Text("JPEG 品质").font(.callout)
+                        Spacer()
+                        ProSliderTrack(value: Binding(
+                            get: { Double(store.exportOptions.quality) },
+                            set: { store.exportOptions.quality = Int(round($0)) }
+                        ), range: 70...100, title: "JPEG 品质", reset: 94, onEnd: {})
+                            .frame(width: 180)
+                        Text("\(store.exportOptions.quality)%").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
+                    }
+                    Divider().opacity(0.4)
+                    Toggle("导出时保留拍摄元数据（EXIF / 相机与镜头信息）", isOn: $store.exportOptions.metadata)
+                }
+
+                settingsCard("照片直播与批量") {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("照片直播热文件夹与 5 场景活动方案本").font(.callout.weight(.medium))
+                            Text("支持 4 路后台并发渲染、自动水平拉直、LED 大屏防死白与轻量人像匀肤。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("打开照片直播…") {
+                            close()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { store.showPhotoLive = true }
+                        }.buttonStyle(.bordered)
+                    }
+                }
+            }.padding(22)
+        }
+    }
+
+    // MARK: 5. 快捷键
+
+    private var shortcutsView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                settingsCard("修图与预览") {
+                    shortcutRow("按住或点按 \\", "切换查看原图")
+                    shortcutRow("双击照片", "在「适应窗口」与放大倍率间切换")
+                    shortcutRow("双指捏合", "无级缩放画布（最高 400%）")
+                    shortcutRow("⌘Z / ⇧⌘Z", "撤销 / 重做（覆盖调色、改图与分层）")
+                    shortcutRow("⌘,", "打开偏好设置")
+                }
+                settingsCard("选片与批量") {
+                    shortcutRow("← / →", "切换上一张 / 下一张照片")
+                    shortcutRow("P / X / U", "标记留用 / 排除 / 取消标记")
+                    shortcutRow("⇧⌘S", "批量同步调色设置到所选照片")
+                    shortcutRow("回车（裁切/复核）", "确认裁切 或 直播待复核通过放行")
+                }
+            }.padding(22)
+        }
+    }
+
+    private func shortcutRow(_ key: String, _ desc: String) -> some View {
+        HStack {
+            Text(desc).font(.callout).foregroundStyle(Color(white: 0.85))
+            Spacer()
+            Text(key).font(.caption.monospaced().weight(.medium))
+                .foregroundStyle(Color(white: 0.90))
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Color(white: 0.24), in: RoundedRectangle(cornerRadius: 5))
+        }
+    }
+
+    private func settingsCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                content()
+            }
+            .padding(14)
+            .background(Color(white: 0.18), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.06), lineWidth: 1))
+        }
     }
 
     private var badge: some View {
@@ -43,20 +251,19 @@ struct SettingsSheet: View {
             default: return ("已配置　看图未验证", true)
             }
         }()
-        return Text(text).font(.callout.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 3)
+        return Text(text).font(.caption.weight(.medium)).padding(.horizontal, 9).padding(.vertical, 3)
             .foregroundStyle(ok ? Color.green : Color.yellow)
             .background((ok ? Color.green : Color.yellow).opacity(0.15), in: Capsule())
     }
 
     @ViewBuilder private var chat: some View {
         HStack(alignment: .top, spacing: 0) {
-            // 左边：全部服务和状态；右边：选中服务的设置。
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     group("本机账号（用你的订阅）", store.providers.filter { !$0.isAPI })
                     group("API 密钥（按用量付费）", store.providers.filter(\.isAPI))
                 }.padding(12)
-            }.frame(width: 220).background(Color(white: 0.13))
+            }.frame(width: 210).background(Color(white: 0.13))
             Divider()
             VStack(alignment: .leading, spacing: 0) {
                 if let provider = store.providers.first(where: { $0.id == selectedProvider }) {
@@ -72,7 +279,7 @@ struct SettingsSheet: View {
                     Text("每次口述调色都会自动参考这句话，随时可改。").font(.caption).foregroundStyle(.secondary)
                 }.padding(.horizontal, 20).padding(.vertical, 12)
             }.frame(maxWidth: .infinity)
-        }.frame(height: 470).padding(.top, 16)
+        }
         .onAppear { if selectedProvider.isEmpty { selectedProvider = store.assistantProvider } }
     }
 
@@ -110,7 +317,7 @@ struct SettingsSheet: View {
             } else if provider.available && (!provider.isAPI || store.apiKeySaved(provider.id)) {
                 Button("使用此服务") { use(provider) }.buttonStyle(.borderedProminent)
             }
-        }.padding(.horizontal, 24)
+        }.padding(.horizontal, 20).padding(.top, 16)
         if provider.isAPI {
             APISettingsSheet(store: store, provider: provider, done: close, onSave: { use(provider) }).id(provider.id)
         } else {
@@ -126,7 +333,7 @@ struct SettingsSheet: View {
                     Text(store.visionEnabled ? "已允许它看照片预览。" : "第一次对话时会请你允许它看照片预览。")
                         .font(.callout).foregroundStyle(.secondary)
                 }
-            }.padding(24)
+            }.padding(20)
         }
     }
 

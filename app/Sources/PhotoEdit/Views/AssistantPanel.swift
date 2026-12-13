@@ -380,27 +380,27 @@ struct AssistantPanel: View {
         let displayedStrength = store.current?.parameters.effectStrength ?? 1.0
         let activeParams = activeInlineParameters
         return VStack(alignment: .leading, spacing: 6) {
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Text("效果强度").font(.caption).foregroundStyle(.secondary).frame(width: 50, alignment: .leading)
-                    Slider(value: Binding(
+                    Text("效果强度").font(.system(size: 11.5)).foregroundStyle(Color(white: 0.72)).frame(width: 50, alignment: .leading)
+                    ProSliderTrack(value: Binding(
                         get: { displayedStrength },
                         set: { value in
                             store.beginEditing("效果强度")
                             store.update { $0.effectStrength = value }
                         }
-                    ), in: 0...1, onEditingChanged: { editing in
-                        if !editing { store.finishEditing() }
-                    }).controlSize(.small).disabled(store.chatting || store.toneControlsBlocked)
+                    ), range: 0...1, title: "效果强度", reset: 1.0, onEnd: store.finishEditing)
+                        .disabled(store.chatting || store.toneControlsBlocked)
                     Text("\(Int(round(displayedStrength * 100)))%")
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
+                        .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
                 }
                 ForEach(activeParams, id: \.title) { spec in
                     inlineParamSlider(spec)
                 }
             }
-            .padding(.horizontal, 9).padding(.vertical, 7)
-            .background(Color(white: 0.13), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(Color(white: 0.125), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.06), lineWidth: 1))
             FlowLayout(spacing: 6) {
                 ForEach(["再浓郁一点", "收轻一半", "换 3 个不同方向"], id: \.self) { pill in
                     Button { store.sendQuickFollowup(pill) } label: {
@@ -445,7 +445,7 @@ struct AssistantPanel: View {
     private func inlineParamSlider(_ spec: InlineParamSpec) -> some View {
         let value = store.current?.parameters[keyPath: spec.path] ?? spec.neutral
         return HStack(spacing: 8) {
-            Text(spec.title).font(.caption).foregroundStyle(.secondary)
+            Text(spec.title).font(.system(size: 11.5)).foregroundStyle(Color(white: 0.72))
                 .frame(width: 50, alignment: .leading).lineLimit(1)
                 .onTapGesture(count: 2) {
                     store.beginEditing(spec.title)
@@ -453,17 +453,16 @@ struct AssistantPanel: View {
                     store.finishEditing()
                 }
                 .help("双击复位「\(spec.title)」")
-            Slider(value: Binding(
+            ProSliderTrack(value: Binding(
                 get: { store.current?.parameters[keyPath: spec.path] ?? spec.neutral },
                 set: { newValue in
                     store.beginEditing(spec.title)
                     store.update { $0[keyPath: spec.path] = newValue }
                 }
-            ), in: spec.range, onEditingChanged: { editing in
-                if !editing { store.finishEditing() }
-            }).controlSize(.small).disabled(store.chatting || store.toneControlsBlocked)
+            ), range: spec.range, title: spec.title, reset: spec.neutral, onEnd: store.finishEditing)
+                .disabled(store.chatting || store.toneControlsBlocked)
             Text(spec.format(value))
-                .font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
+                .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
         }
     }
 

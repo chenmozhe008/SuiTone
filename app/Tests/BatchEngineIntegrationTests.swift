@@ -42,7 +42,7 @@ import Testing
         let folder = try fixtureFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let source = folder.appendingPathComponent("drag.png")
-        try photo(source, gray: 0.4, size: NSSize(width: 720, height: 480))
+        try photo(source, gray: 0.4, size: NSSize(width: 1600, height: 1066))
         let store = makeStore(folder)
         store.importURLs([source])
         await waitUntil { store.current?.previewPath != nil && store.previewTask == nil }
@@ -52,13 +52,13 @@ import Testing
             return try #require(NSBitmapImageRep(data: data)?.pixelsWide)
         }
         let originalWidth = try pixelWidth(original)
-        try #require(originalWidth > 480)
+        try #require(originalWidth > 1080)
         store.beginEditing("曝光")
         store.update { $0.exposure = 0.3 }
         await waitUntil { store.current?.previewPath != original }
         let during = try #require(store.current?.previewPath)
         #expect(store.editingOrigin != nil && store.undoChanges.isEmpty)
-        #expect(try pixelWidth(during) == 480)
+        #expect(try pixelWidth(during) == 1080)
         store.update { $0.exposure = 0.46 }
         store.finishEditing()
         await waitUntil { store.previewTask == nil }

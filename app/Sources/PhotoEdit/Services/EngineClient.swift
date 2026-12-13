@@ -100,6 +100,8 @@ actor EngineClient {
         }
         environment["PHOTO_EDIT_SESSION_TOKEN"] = token
         environment["PYTHONUNBUFFERED"] = "1"
+        let savedEdge = UserDefaults.standard.integer(forKey: "suitone.previewEdge")
+        environment["SUITONE_PREVIEW_EDGE"] = String([1200, 1800, 2400].contains(savedEdge) ? savedEdge : 1800)
         // 发行包把模型放在 App 内；源码运行时引擎用 ~/.cache/photo-edit。
         if let models = Bundle.main.resourceURL?.appendingPathComponent("models"),
            FileManager.default.fileExists(atPath: models.path) {

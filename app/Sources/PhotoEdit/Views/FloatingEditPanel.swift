@@ -117,10 +117,11 @@ struct CanvasContextualBar: View {
                     markingControls
                 }
             }
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(Color(white: 0.13).opacity(0.95), in: RoundedRectangle(cornerRadius: 11))
-            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.white.opacity(0.14)))
-            .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+            .padding(.horizontal, 9).padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11))
+            .background(Color(white: 0.10).opacity(0.72), in: RoundedRectangle(cornerRadius: 11))
+            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.white.opacity(0.15)))
+            .shadow(color: .black.opacity(0.55), radius: 18, y: 8)
             .offset(x: offset.width + dragging.width, y: offset.height + dragging.height)
             .padding(.bottom, 14)
         }
@@ -168,15 +169,45 @@ struct CanvasContextualBar: View {
                 .help("笔刷大小")
         }
 
+        if store.repairEnabled && !["ink", "arrow", "text"].contains(store.repairTool) {
+            Divider().frame(height: 16).padding(.horizontal, 2)
+            HStack(spacing: 2) {
+                Button { store.selectionSubtract = false } label: {
+                    Image(systemName: "plus").font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(!store.selectionSubtract ? Color.white : Color.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(!store.selectionSubtract ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                }.buttonStyle(.plain).help("添加选区")
+                Button { store.selectionSubtract = true } label: {
+                    Image(systemName: "minus").font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(store.selectionSubtract ? Color.white : Color.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(store.selectionSubtract ? Color.orange.opacity(0.75) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                }.buttonStyle(.plain).help("减去选区（按住 ⌥ 也可临时切换）")
+            }
+            .padding(2)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+        }
+
         if hasAnyMarks {
             Divider().frame(height: 16).padding(.horizontal, 2)
+            if !store.selectionParts.isEmpty {
+                Button {
+                    store.undoSelectionPart()
+                } label: {
+                    Image(systemName: "arrow.uturn.backward").font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).help("撤销上一笔标记/选区")
+            }
             Button {
                 store.clearRepairSelection()
                 store.clearAnnotations()
             } label: {
                 Image(systemName: "trash").font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                    .frame(width: 26, height: 26)
+                    .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }.buttonStyle(.plain).help("清除全部标记与批注")
         }
