@@ -11,7 +11,7 @@ struct AIEditWorkspacePanel: View {
                 subTab("AI 改图", icon: "sparkles", layers: false)
                 subTab("分层画布", icon: "square.3.layers.3d", layers: true)
                 Spacer(minLength: 4)
-                Text(store.floatingEditLayers ? "拖动照片移动主体" : "下方工具条点选标记")
+                Text(store.floatingEditLayers ? "拖动照片移动主体" : "直接点照片即可标记")
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             .padding(.horizontal, 12).frame(height: 38)

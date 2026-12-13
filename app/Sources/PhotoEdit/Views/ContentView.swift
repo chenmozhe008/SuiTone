@@ -26,11 +26,6 @@ struct ContentView: View {
                             else {
                                 PhotoCanvas(store: store)
                                     .background(store.canvasBackgroundColor)
-                                    .overlay {
-                                        if store.inspectorTab == "aiedit" {
-                                            CanvasContextualBar(store: store)
-                                        }
-                                    }
                             }
                             Divider()
                             FilmstripView(store: store)
@@ -38,7 +33,7 @@ struct ContentView: View {
                                        idealHeight: store.filmstripCollapsed ? 34 : 144,
                                        maxHeight: store.filmstripCollapsed ? 34 : 162)
                         }.frame(minWidth: 560)
-                        InspectorView(store: store).frame(minWidth: 340, idealWidth: 380, maxWidth: 520)
+                        InspectorView(store: store).frame(minWidth: 300, idealWidth: 320, maxWidth: 500)
                             .disabled(store.current?.isMissing == true)
                     }
                 }
@@ -267,11 +262,16 @@ private struct WorkspaceStatus: View {
     @EnvironmentObject private var updates: UpdateChecker
     var body: some View {
         HStack(spacing: 10) {
+            Button { store.settingsTab = "general" } label: {
+                Label("设置", systemImage: "gearshape")
+                    .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3.5)
+                    .background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 6))
+            }.buttonStyle(.plain).foregroundStyle(Color(white: 0.84)).help("打开偏好设置（⌘,）")
             Button { AboutState.shared.tab = .intro; openWindow(id: "about") } label: {
                 Label("关于", systemImage: "info.circle")
-                    .font(.callout.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Color(white: 0.23), in: RoundedRectangle(cornerRadius: 7))
-            }.buttonStyle(.plain).help("关于随心 AI 修图")
+                    .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3.5)
+                    .background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 6))
+            }.buttonStyle(.plain).foregroundStyle(Color(white: 0.84)).help("关于随心 AI 修图")
             switch updates.phase {
             case .downloading(let fraction):
                 ProgressView(value: fraction).frame(width: 55).controlSize(.mini)

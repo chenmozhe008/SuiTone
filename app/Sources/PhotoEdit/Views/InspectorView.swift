@@ -23,11 +23,15 @@ struct InspectorView: View {
                     }
                 }.padding(.horizontal, 14).frame(height: 46)
             } else {
-                HStack(spacing: 6) {
+                HStack(spacing: 2) {
                     mainTab("对话", icon: "bubble.left.and.bubble.right", id: "chat")
                     mainTab("调整", icon: "slider.horizontal.3", id: "adjust")
                     mainTab("AI 改图", icon: "sparkles", id: "aiedit", isAI: true)
-                }.padding(.horizontal, 12).frame(height: 46)
+                }
+                .padding(3)
+                .background(Color(white: 0.105), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.06), lineWidth: 1))
+                .padding(.horizontal, 12).padding(.vertical, 8)
                 if let layer = store.scopedLayer {
                     HStack {
                         Text("正在单独调整：\(layer.name)").lineLimit(1)
@@ -128,22 +132,17 @@ struct InspectorView: View {
             store.finishEditing()
             store.inspectorTab = id
         } label: {
-            Label(title, systemImage: icon).font(.callout.weight(.semibold))
-                .frame(maxWidth: .infinity).frame(height: 32)
-                .foregroundStyle(selected ? Color.white : Color(white: 0.80))
-                .background {
-                    if selected {
-                        if isAI {
-                            RoundedRectangle(cornerRadius: 8).fill(ToolAccent.ai.fill)
-                        } else {
-                            RoundedRectangle(cornerRadius: 8).fill(Color(red: 0.18, green: 0.42, blue: 0.57))
-                        }
-                    } else {
-                        RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.22))
-                    }
-                }
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? (isAI ? ToolAccent.ai.border.opacity(0.65) : ToolAccent.blue.border.opacity(0.55)) : Color.white.opacity(0.08)))
-                .contentShape(Rectangle())
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(selected ? (isAI ? ToolAccent.ai.text : Color(red: 0.45, green: 0.76, blue: 0.96)) : Color(white: 0.56))
+                Text(title).font(.system(size: 12, weight: selected ? .semibold : .regular))
+            }
+            .frame(maxWidth: .infinity).frame(height: 27)
+            .foregroundStyle(selected ? Color.white : Color(white: 0.68))
+            .background(selected ? Color(white: 0.23) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? Color.white.opacity(0.11) : Color.clear, lineWidth: 1))
+            .contentShape(Rectangle())
         }.buttonStyle(.plain)
             .disabled(store.busy || (store.importing && !store.canReviewDuringImport) || store.repairDraft != nil)
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -181,16 +180,16 @@ struct ProSliderTrack: View {
     var body: some View {
         GeometryReader { geo in
             let w = max(1, geo.size.width)
-            let knobSize: CGFloat = (hovering || dragging) ? 12.5 : 10.5
+            let knobSize: CGFloat = (hovering || dragging) ? 11.0 : 9.5
             let trackY = geo.size.height / 2
             let thumbX = min(w - knobSize / 2, max(knobSize / 2, fraction * w))
 
             ZStack(alignment: .leading) {
-                // 底座细轨
+                // 底座 2pt 极细轨（Lightroom 精确比例）
                 Capsule()
                     .fill(spectrumColors.map { AnyShapeStyle(LinearGradient(colors: $0, startPoint: .leading, endPoint: .trailing)) }
-                          ?? AnyShapeStyle(Color.white.opacity(hovering || dragging ? 0.19 : 0.13)))
-                    .frame(height: 3)
+                          ?? AnyShapeStyle(Color.white.opacity(hovering || dragging ? 0.18 : 0.12)))
+                    .frame(height: 2)
 
                 // 活动发光填充条（非渐变轨道时绘制）
                 if spectrumColors == nil {
@@ -199,32 +198,30 @@ struct ProSliderTrack: View {
                         let left = min(zX, thumbX)
                         let fillW = abs(thumbX - zX)
                         Capsule()
-                            .fill(Color(red: 0.36, green: 0.69, blue: 0.90).opacity(0.92))
-                            .frame(width: max(0, fillW), height: 3)
+                            .fill(Color(red: 0.40, green: 0.72, blue: 0.92).opacity(0.92))
+                            .frame(width: max(0, fillW), height: 2)
                             .offset(x: left)
-                        // 中心 0 刻度点
                         Rectangle()
-                            .fill(Color.white.opacity(0.45))
-                            .frame(width: 1, height: 7)
+                            .fill(Color.white.opacity(0.42))
+                            .frame(width: 1, height: 6)
                             .offset(x: zX - 0.5)
                     } else {
                         Capsule()
-                            .fill(Color(red: 0.36, green: 0.69, blue: 0.90).opacity(0.92))
-                            .frame(width: max(0, thumbX), height: 3)
+                            .fill(Color(red: 0.40, green: 0.72, blue: 0.92).opacity(0.92))
+                            .frame(width: max(0, thumbX), height: 2)
                     }
                 } else if isBipolar {
                     Rectangle()
-                        .fill(Color.white.opacity(0.5))
-                        .frame(width: 1, height: 7)
+                        .fill(Color.white.opacity(0.45))
+                        .frame(width: 1, height: 6)
                         .offset(x: zeroFraction * w - 0.5)
                 }
 
-                // 哑光金属圆钮
+                // 干净哑光微圆钮
                 Circle()
-                    .fill(Color(white: dragging ? 1.0 : 0.93))
+                    .fill(Color(white: dragging ? 1.0 : 0.91))
                     .frame(width: knobSize, height: knobSize)
-                    .overlay(Circle().stroke(Color.black.opacity(0.55), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.55), radius: dragging ? 3 : 2, y: 1)
+                    .shadow(color: .black.opacity(0.65), radius: dragging ? 2.5 : 1.5, y: 0.5)
                     .position(x: thumbX, y: trackY)
             }
             .frame(height: geo.size.height)
@@ -278,78 +275,77 @@ struct ValueSlider: View {
     }
 }
 
-/// Lightroom 风格实时 RGB 直方图卡片：后台线程计算，不卡主界面。
+/// Photoshop / Lightroom 风格 256 级真实 RGB 加色混合直方图：
+/// 使用 plusLighter 光学叠加（红+绿=黄、绿+蓝=青、红+蓝=品红、三色重叠=纯净白），无杂字干扰。
 struct ProHistogramCard: View {
     let path: String?
     @Binding var expanded: Bool
-    @State private var histogram: ToneHistogram?
+    @State private var histogram: ToneHistogram.Smooth256?
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label("直方图", systemImage: "chart.bar.xaxis")
-                    .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color(white: 0.72))
+                Text("直方图")
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(Color(white: 0.62))
                 Spacer()
                 Button {
                     withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
                 } label: {
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                        .font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Color(white: 0.50))
                 }.buttonStyle(.plain)
             }
-            .padding(.horizontal, 10).frame(height: 28)
+            .padding(.horizontal, 10).frame(height: 24)
 
             if expanded {
                 ZStack {
-                    Color(white: 0.085)
+                    Color(white: 0.068)
                     Canvas { ctx, size in
-                        // 四等分暗网线
+                        // 四等分极细参考线
                         for i in 1..<4 {
                             let x = size.width * CGFloat(i) / 4
                             var grid = Path()
                             grid.move(to: CGPoint(x: x, y: 0))
                             grid.addLine(to: CGPoint(x: x, y: size.height))
-                            ctx.stroke(grid, with: .color(.white.opacity(0.05)), lineWidth: 1)
+                            ctx.stroke(grid, with: .color(.white.opacity(0.045)), lineWidth: 0.5)
                         }
                         guard let h = histogram else { return }
-                        let peak = max(1, (h.red + h.green + h.blue + h.luma).max() ?? 1)
-                        func drawChannel(_ bins: [Int], _ color: Color) {
-                            guard bins.count > 1 else { return }
-                            var path = Path()
-                            let step = size.width / CGFloat(bins.count - 1)
-                            path.move(to: CGPoint(x: 0, y: size.height))
-                            for (i, count) in bins.enumerated() {
-                                let ratio = min(1, pow(Double(count) / Double(peak), 0.72))
-                                path.addLine(to: CGPoint(x: CGFloat(i) * step, y: size.height * (1 - CGFloat(ratio) * 0.92)))
+                        func curvePath(_ bins: [Double]) -> Path {
+                            var p = Path()
+                            let step = size.width / CGFloat(max(1, bins.count - 1))
+                            p.move(to: CGPoint(x: 0, y: size.height))
+                            for (i, v) in bins.enumerated() {
+                                let y = size.height - CGFloat(v) * (size.height - 4)
+                                p.addLine(to: CGPoint(x: CGFloat(i) * step, y: y))
                             }
-                            path.addLine(to: CGPoint(x: size.width, y: size.height))
-                            path.closeSubpath()
-                            ctx.fill(path, with: .color(color))
+                            p.addLine(to: CGPoint(x: size.width, y: size.height))
+                            p.closeSubpath()
+                            return p
                         }
-                        drawChannel(h.red, Color(red: 0.92, green: 0.30, blue: 0.30).opacity(0.35))
-                        drawChannel(h.green, Color(red: 0.30, green: 0.82, blue: 0.45).opacity(0.35))
-                        drawChannel(h.blue, Color(red: 0.30, green: 0.58, blue: 0.96).opacity(0.38))
-                        drawChannel(h.luma, Color.white.opacity(0.24))
-                    }
-                    VStack {
-                        Spacer()
-                        HStack {
-                            Text("暗部"); Spacer(); Text("中间调"); Spacer(); Text("高光")
-                        }
-                        .font(.system(size: 9)).foregroundStyle(.white.opacity(0.30))
-                        .padding(.horizontal, 6).padding(.bottom, 3)
+                        var additive = ctx
+                        additive.blendMode = .plusLighter
+                        let rPath = curvePath(h.red)
+                        let gPath = curvePath(h.green)
+                        let bPath = curvePath(h.blue)
+                        additive.fill(rPath, with: .color(Color(red: 0.72, green: 0.11, blue: 0.12)))
+                        additive.fill(gPath, with: .color(Color(red: 0.11, green: 0.68, blue: 0.22)))
+                        additive.fill(bPath, with: .color(Color(red: 0.14, green: 0.36, blue: 0.82)))
+                        additive.stroke(rPath, with: .color(Color(red: 0.92, green: 0.28, blue: 0.28).opacity(0.55)), lineWidth: 0.7)
+                        additive.stroke(gPath, with: .color(Color(red: 0.28, green: 0.88, blue: 0.40).opacity(0.55)), lineWidth: 0.7)
+                        additive.stroke(bPath, with: .color(Color(red: 0.32, green: 0.58, blue: 0.96).opacity(0.55)), lineWidth: 0.7)
                     }
                 }
-                .frame(height: 66)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .frame(height: 62)
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(.black.opacity(0.55), lineWidth: 1))
                 .padding(.horizontal, 8).padding(.bottom, 8)
             }
         }
-        .background(Color(white: 0.175), in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.06), lineWidth: 1))
+        .background(Color(white: 0.16), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.055), lineWidth: 1))
         .task(id: path) {
             guard let path else { histogram = nil; return }
-            let loaded = await Task.detached(priority: .utility) { ToneHistogram.load(path) }.value
+            let loaded = await Task.detached(priority: .utility) { ToneHistogram.loadSmooth256(path) }.value
             if !Task.isCancelled { histogram = loaded }
         }
     }
