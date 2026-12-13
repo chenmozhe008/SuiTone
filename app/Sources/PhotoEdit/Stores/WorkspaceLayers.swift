@@ -137,6 +137,9 @@ extension WorkspaceStore {
         floatingEditOpen = true
         floatingEditLayers = layerRecipe != nil
         layerError = nil
+        if !floatingEditLayers {
+            beginFloatingSelection()
+        }
     }
     func closeFloatingEdit() {
         guard floatingEditOpen else { return }

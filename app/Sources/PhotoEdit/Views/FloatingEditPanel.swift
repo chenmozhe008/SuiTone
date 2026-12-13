@@ -8,6 +8,7 @@ struct FloatingEditPanel: View {
     @State private var panelHeight: CGFloat = 0
     @State private var contentHeight: CGFloat = 230
     @State private var options = FloatingEditOptions()
+    @State private var minimized = false
 
     var body: some View {
         GeometryReader { canvas in
@@ -34,22 +35,28 @@ struct FloatingEditPanel: View {
                             )
                             .help("拖动小窗")
                             .accessibilityHidden(true)
-                        Button { store.closeFloatingEdit() } label: {
+                        Button { withAnimation(.easeOut(duration: 0.16)) { minimized.toggle() } } label: {
+                            Image(systemName: minimized ? "chevron.up" : "chevron.down").frame(width: 24, height: 24)
+                        }.buttonStyle(.plain).foregroundStyle(.secondary)
+                            .help(minimized ? "展开改图小窗" : "收起小窗方便在图上标记（不退出标记状态）")
+                        Button { minimized = false; store.closeFloatingEdit() } label: {
                             Image(systemName: "xmark").frame(width: 24, height: 24)
                         }.buttonStyle(.plain).foregroundStyle(.secondary)
                             .accessibilityLabel("收起 AI 改图")
                     }.padding(.horizontal, 12).frame(height: 40)
-                    Divider()
-                    ScrollView {
-                        Group {
-                            if store.floatingEditLayers { LayerPalette(store: store) }
-                            else { AIEditPanel(store: store, compactOptions: options) }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
-                    }.scrollBounceBehavior(.basedOnSize)
-                        .frame(height: min(contentHeight, max(0, availableHeight - 41)))
+                    if !minimized {
+                        Divider()
+                        ScrollView {
+                            Group {
+                                if store.floatingEditLayers { LayerPalette(store: store) }
+                                else { AIEditPanel(store: store, compactOptions: options) }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
+                        }.scrollBounceBehavior(.basedOnSize)
+                            .frame(height: min(contentHeight, max(0, availableHeight - 41)))
+                    }
                 }
                 .frame(width: width)
                 .background(Color(white: 0.15), in: RoundedRectangle(cornerRadius: 14))
@@ -88,8 +95,14 @@ struct FloatingEditPanel: View {
         let selected = store.floatingEditLayers == layers
         return Button {
             if layers && store.repairEnabled && store.selectionForAI { store.endFloatingSelection() }
-            if !layers { store.exitLayerScope() }
-            store.floatingEditLayers = layers
+            if !layers {
+                store.exitLayerScope()
+                store.floatingEditLayers = false
+                store.beginFloatingSelection()
+            } else {
+                store.floatingEditLayers = true
+            }
+            minimized = false
         } label: {
             Text(title).font(.callout.weight(selected ? .semibold : .regular))
                 .foregroundStyle(selected ? Color.white : .secondary)

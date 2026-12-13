@@ -1,19 +1,36 @@
 import SwiftUI
 
-/// 调整页三层：风格 → 光线／颜色／质感总滑块（点三角展开细项）→ 局部。全部改同一份参数，AI 改完滑块同步移动。
+/// 调整页：顶部横向 5 分区（风格／基础／精调／人像／局部），单屏直达不长滚；全部改同一份参数，AI 改完滑块同步移动。
 struct AdjustPanel: View {
+    private enum AdjustSubTab: String, CaseIterable, Identifiable {
+        case style = "风格"
+        case basic = "基础"
+        case pro = "精调"
+        case portrait = "人像"
+        case local = "局部"
+        var id: String { rawValue }
+    }
+
     @Bindable var store: WorkspaceStore
+    @State private var subTab: AdjustSubTab = .basic
     @State private var expandedStyles = false
-    @State private var expanded: Set<String> = []
-    @State private var curvesExpanded = false
+    @State private var expanded: Set<String> = ["light", "color"]
+    @State private var curvesExpanded = true
     @State private var mixExpanded = false
     @State private var wheelsExpanded = false
     @State private var sharpExpanded = false
 
     init(store: WorkspaceStore) {
         self.store = store
-        // 定位某项调整时，从第一帧就展示相应分组，避免先折叠再撑开。
-        if let focus = store.toneControlFocus, store.currentID == focus.photoID {
+        if store.canEditPortrait && store.portraitEditingPhotoID == store.currentID {
+            _subTab = State(initialValue: .portrait)
+        } else if store.localRegion != nil {
+            _subTab = State(initialValue: .local)
+        } else if let focus = store.toneControlFocus, store.currentID == focus.photoID {
+            switch focus.destination {
+            case .curves, .hsl, .wheels, .sharpen: _subTab = State(initialValue: .pro)
+            default: _subTab = State(initialValue: .basic)
+            }
             _expanded = State(initialValue: [focus.destination.group])
         }
     }
@@ -33,35 +50,92 @@ struct AdjustPanel: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            adjustmentScroll.onChange(of: store.toneControlFocus, initial: true) { _, focus in
-                guard let focus, store.currentID == focus.photoID else { return }
-                expanded.insert(focus.destination.group)
-                switch focus.destination {
-                case .curves: curvesExpanded = true
-                case .hsl: mixExpanded = true
-                case .wheels: wheelsExpanded = true
-                case .sharpen: sharpExpanded = true
-                default: break
+        VStack(spacing: 0) {
+            if store.current != nil {
+                adjustSubTabBar
+                Divider()
+            }
+            ScrollViewReader { proxy in
+                adjustmentScroll.onChange(of: store.toneControlFocus, initial: true) { _, focus in
+                    guard let focus, store.currentID == focus.photoID else { return }
+                    expanded.insert(focus.destination.group)
+                    switch focus.destination {
+                    case .curves: subTab = .pro; curvesExpanded = true
+                    case .hsl: subTab = .pro; mixExpanded = true
+                    case .wheels: subTab = .pro; wheelsExpanded = true
+                    case .sharpen: subTab = .pro; sharpExpanded = true
+                    default: subTab = .basic
+                    }
+                    Task { @MainActor in
+                        await Task.yield()
+                        guard store.toneControlFocus == focus, store.inspectorTab == "adjust" else { return }
+                        proxy.scrollTo(focus.destination, anchor: .top)
+                    }
                 }
-                Task { @MainActor in
-                    await Task.yield()
-                    guard store.toneControlFocus == focus, store.inspectorTab == "adjust" else { return }
-                    proxy.scrollTo(focus.destination, anchor: .top)
+                .onChange(of: store.portraitEditingPhotoID) { _, id in
+                    if id != nil && id == store.currentID && store.canEditPortrait { subTab = .portrait }
+                }
+                .onChange(of: store.localRegion) { _, region in
+                    if region != nil { subTab = .local }
                 }
             }
         }
     }
 
+    private func tabHasEdits(_ tab: AdjustSubTab) -> Bool {
+        guard let p = store.current?.parameters else { return false }
+        switch tab {
+        case .style:
+            return store.current?.lookName != nil && store.current?.lookName != "原图"
+        case .basic:
+            return abs(p.exposure) > 0.01 || abs(p.contrast) > 0.01 || abs(p.highlights) > 0.01
+                || abs(p.shadows) > 0.01 || abs(p.whites) > 0.01 || abs(p.blacks) > 0.01
+                || abs(p.temperature) > 0.01 || abs(p.tint) > 0.01 || abs(p.saturation - 1) > 0.01
+                || abs(p.vibrance) > 0.01 || abs(p.colorDensity) > 0.01 || abs(p.highlightRollOff) > 0.01
+                || abs(p.dehazeAmt) > 0.01 || abs(p.clarity) > 0.01 || abs(p.fade) > 0.01
+        case .pro:
+            return !p.lutId.isEmpty || p.sharpenAmount > 0.01 || !p.curves.isEmpty || !p.hsl.isEmpty
+        case .portrait:
+            return abs(p.faceLight) > 0.01 || p.skinDeyellow > 0.01 || p.skinSpotFade > 0.01 || p.groupFaceBalance > 0.01
+        case .local:
+            return !p.local.isEmpty
+        }
+    }
+
+    private var adjustSubTabBar: some View {
+        HStack(spacing: 4) {
+            ForEach(AdjustSubTab.allCases) { tab in
+                let selected = subTab == tab
+                Button {
+                    store.finishEditing()
+                    if tab != .pro { store.stopSharpDetail() }
+                    if tab != .portrait { store.portraitEditingPhotoID = nil }
+                    if tab != .local { store.localRegion = nil }
+                    subTab = tab
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(tab.rawValue)
+                        if tabHasEdits(tab) {
+                            Circle().fill(ToolAccent.blue.border).frame(width: 4, height: 4)
+                        }
+                    }
+                    .font(.caption.weight(selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Color.white : Color(white: 0.72))
+                    .frame(maxWidth: .infinity).frame(height: 26)
+                    .background(selected ? Color(white: 0.25) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(Color(white: 0.14))
+    }
+
     private var adjustmentScroll: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 18) {
                 if store.current == nil {
                     Text("导入照片后可在这里调整。").font(.callout).foregroundStyle(.secondary)
-                } else if store.canEditPortrait && store.portraitEditingPhotoID == store.currentID {
-                    portraitSection
-                } else if let region = store.localRegion {
-                    localSection(region)
                 } else {
                     if store.targets.count > 1, let photo = store.current {
                         Text("已选 \(store.targets.count) 张。风格应用到所选照片，滑块和 LUT 只调整当前的「\(photo.imported.name)」。")
@@ -69,31 +143,40 @@ struct AdjustPanel: View {
                             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.blue.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
                     }
-                    styleSection
-                    group("light", "光线", master: \.light, auto: true) {
-                        slider("曝光", \.exposure, -3...3, reset: 0) { String(format: "%+.1f", $0) }
-                        slider("对比", \.contrast, 0...2, reset: 0) { String(format: "%.0f", $0 * 100) }
-                        slider("高光", \.highlights, -1...1, reset: 0)
-                        slider("高光柔化", \.highlightRollOff, 0...1, reset: 0) { String(format: "%.0f%%", $0 * 100) }
-                            .help("平滑收住亮部层次，避免亮处变成一片白。")
-                        slider("阴影", \.shadows, -1...1, reset: 0)
-                        slider("白色", \.whites, -1...1, reset: 0)
-                        slider("黑色", \.blacks, -1...1, reset: 0)
+                    switch subTab {
+                    case .style:
+                        styleSection
+                        Divider()
+                        ReferencePanel(store: store).disabled(store.importing)
+                    case .basic:
+                        group("light", "光线", master: \.light, auto: true) {
+                            slider("曝光", \.exposure, -3...3, reset: 0) { String(format: "%+.1f", $0) }
+                            slider("对比", \.contrast, 0...2, reset: 0) { String(format: "%.0f", $0 * 100) }
+                            slider("高光", \.highlights, -1...1, reset: 0)
+                            slider("高光柔化", \.highlightRollOff, 0...1, reset: 0) { String(format: "%.0f%%", $0 * 100) }
+                                .help("平滑收住亮部层次，避免亮处变成一片白。")
+                            slider("阴影", \.shadows, -1...1, reset: 0)
+                            slider("白色", \.whites, -1...1, reset: 0)
+                            slider("黑色", \.blacks, -1...1, reset: 0)
+                        }.id(ToneControlDestination.light)
+                        group("color", "颜色", master: \.vibrance, auto: true) {
+                            slider("色温", \.temperature, -1...1, reset: 0)
+                            slider("色调", \.tint, -1...1, reset: 0)
+                            slider("饱和", \.saturation, 0...2, reset: 1) { String(format: "%+.0f", ($0 - 1) * 100) }
+                            slider("色彩密度", \.colorDensity, 0...1, reset: 0) { String(format: "%.0f%%", $0 * 100) }
+                                .help("让浓色更沉稳，尽量保留中性灰与肤色。")
+                        }.id(ToneControlDestination.color)
+                        group("texture", "质感", master: \.texture, auto: false, detail: "去雾、褪黑、清晰度") {
+                            slider("去雾", \.dehazeAmt, 0...1, reset: 0) { String(format: "%.0f", $0 * 100) }
+                            slider("褪黑", \.fade, 0...1, reset: 0) { String(format: "%.0f", $0 * 100) }
+                            slider("清晰度", \.clarity, -1...1, reset: 0)
+                        }.id(ToneControlDestination.texture)
+                    case .pro:
                         ToneCurveControl(store: store, expanded: $curvesExpanded).id(ToneControlDestination.curves)
-                    }.id(ToneControlDestination.light)
-                    group("color", "颜色", master: \.vibrance, auto: true) {
-                        slider("色温", \.temperature, -1...1, reset: 0)
-                        slider("色调", \.tint, -1...1, reset: 0)
-                        slider("饱和", \.saturation, 0...2, reset: 1) { String(format: "%+.0f", ($0 - 1) * 100) }
-                        slider("色彩密度", \.colorDensity, 0...1, reset: 0) { String(format: "%.0f%%", $0 * 100) }
-                            .help("让浓色更沉稳，尽量保留中性灰与肤色。")
+                        Divider()
                         LookupTableControl(store: store)
+                        Divider()
                         ColorAdjustmentTools(store: store, mixExpanded: $mixExpanded, wheelsExpanded: $wheelsExpanded)
-                    }.id(ToneControlDestination.color)
-                    group("texture", "质感", master: \.texture, auto: false, detail: "暗角、柔光、颗粒") {
-                        slider("去雾", \.dehazeAmt, 0...1, reset: 0) { String(format: "%.0f", $0 * 100) }
-                        slider("褪黑", \.fade, 0...1, reset: 0) { String(format: "%.0f", $0 * 100) }
-                        slider("清晰度", \.clarity, -1...1, reset: 0)
                         Divider()
                         DisclosureGroup("锐化", isExpanded: $sharpExpanded) {
                             VStack(alignment: .leading, spacing: 10) {
@@ -108,9 +191,15 @@ struct AdjustPanel: View {
                             }.padding(.top, 8)
                         }.onChange(of: sharpExpanded) { _, open in if !open { store.stopSharpDetail() } }
                             .id(ToneControlDestination.sharpen)
-                    }.id(ToneControlDestination.texture)
-                    regionSection
-                    ReferencePanel(store: store).disabled(store.importing)
+                    case .portrait:
+                        portraitSection
+                    case .local:
+                        if let region = store.localRegion {
+                            localSection(region)
+                        } else {
+                            regionSection
+                        }
+                    }
                 }
             }.padding(16).disabled(store.toneControlsBlocked)
         }
