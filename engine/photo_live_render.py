@@ -40,9 +40,10 @@ def straighten_angle(gray):
 def _scene_map(result, aspect):
     kind=result.get('scene')
     if kind in {'audience','group','stage'}:return kind
+    count=len(result.get('faces') or [])
+    if count>=2:return 'group'
     if kind=='portrait':return 'speaker'
-    if kind=='scene' and len(result.get('faces',[]))==1 and aspect<1.23:return 'speaker'
-    if len(result.get('faces',[]))>=3:return 'group'
+    if kind=='scene' and count==1 and aspect<1.23:return 'speaker'
     return 'venue'
 
 
@@ -126,6 +127,114 @@ def _match_skin(rgb,faces,recipe):
     return result
 
 
+def _refine_group_landmarks(image, faces):
+    """远处合照小脸只信局部复核；不让一个粗检测框直接修改像素。"""
+    from cull import _faces
+    w,h=image.size
+    completed=[]
+    retried=0
+    for face in faces:
+        if face.get('eyes_box') is not None or retried>=8:
+            completed.append(face)
+            continue
+        try:
+            ax,ay,ar,ab=map(float,face['box'])
+            fw,fh=(ar-ax)*w,(ab-ay)*h
+            if not (float(face['focus'])>=18 and min(fw,fh)>=28):
+                completed.append(face)
+                continue
+        except (ValueError,KeyError,TypeError):
+            completed.append(face)
+            continue
+        retried+=1
+        x,y=max(0,round(ax*w-.38*fw)),max(0,round(ay*h-.38*fh))
+        r,b=min(w,round(ar*w+.38*fw)),min(h,round(ab*h+.38*fh))
+        tile=image.crop((x,y,r,b))
+        if min(tile.size)<250:
+            ratio=min(3.,250/min(tile.size))
+            tile=tile.resize(tuple(round(d*ratio) for d in tile.size),Image.Resampling.BICUBIC)
+        found,_=_faces(np.ascontiguousarray(tile))
+        out=face
+        if len(found)==1 and found[0].get('eyes_box'):
+            candidate=found[0]
+            def project(box):
+                return [(x+box[0]*(r-x))/w,(y+box[1]*(b-y))/h,
+                        (x+box[2]*(r-x))/w,(y+box[3]*(b-y))/h]
+            box=project(candidate['box'])
+            cx,cy=(box[0]+box[2])/2,(box[1]+box[3])/2
+            if (ax<cx<ar and ay<cy<ab and .48*(ar-ax)<box[2]-box[0]<1.38*(ar-ax)
+                    and .48*(ab-ay)<box[3]-box[1]<1.38*(ab-ay)):
+                out=dict(face,box=box,eyes_box=project(candidate['eyes_box']))
+        completed.append(out)
+    return completed
+
+
+def _balance_group_faces(rgb, original, faces, strength, proxy_size):
+    """按脸轻提受阴影影响的皮肤，不把天生深肤色当作曝光问题。"""
+    if not strength or len(faces) < 2:
+        return rgb
+    h,w=original.shape[:2]
+    pw,ph=proxy_size
+    inspected=[]
+    for face in faces:
+        # Require landmark-backed geometry, not a coarse Vision-only fallback box.
+        try:
+            x0,y0,x1,y1=map(float,face['box'])
+            ex0,ey0,ex1,ey1=map(float,face['eyes_box'])
+            focus=float(face['focus'])
+            if not (focus>=18 and 0.008<=x0<ex0<ex1<x1<=.992 and .008<=y0<ey0<ey1<y1<=.992):
+                continue
+            if min((x1-x0)*pw,(y1-y0)*ph)<32:
+                continue
+        except (KeyError,ValueError,TypeError):
+            continue
+        x,y,r,b=round(x0*w),round(y0*h),round(x1*w),round(y1*h)
+        if min(r-x,b-y)<24:
+            continue
+        patch=original[y:b,x:r]
+        Y,Cr,Cb=cv2.split(cv2.cvtColor(patch,cv2.COLOR_RGB2YCrCb))
+        gy,gx=np.ogrid[:b-y,:r-x]
+        # Cheeks below the eyes; exclude eye area, jaw edge and adjacent clothing.
+        q=((gx/(r-x)-.5)/.32)**2+((gy/(b-y)-.62)/.25)**2
+        # Broad skin gate with tapered ends retains different complexions. It is never
+        # the sole permission to adjust: require both landmark geometry and shadow.
+        skin=(Cr>=129)&(Cr<=184)&(Cb>=66)&(Cb<=140)
+        eligible=(q<.82)&skin&(Y>=25)&(Y<=211)&(np.max(patch,axis=2)<231)
+        if np.count_nonzero(eligible)<max(70, .10*np.count_nonzero(q<.82)):
+            continue
+        q20,q55,q82=np.quantile(Y[eligible],[.20,.55,.82])
+        inspected.append((x,y,r,b,q,eligible,Y,float(q20),float(q55),float(q82)))
+    if len(inspected)<2:
+        return rgb
+    # Relative ceiling, not a shared target complexion. A dim face also needs
+    # evidence of shade within itself, otherwise uniform dark skin stays untouched.
+    reference=float(np.quantile([z[8] for z in inspected],.72))
+    overall=np.zeros((h,w),dtype=np.float32)
+    for x,y,r,b,q,eligible,Y,lo,mid,light in inspected:
+        gap=reference-lo
+        if gap<22 or light-lo<19 or lo>=130:
+            continue
+        shape=np.clip(1-q/.82,0,1)
+        shape=(shape*shape*(3-2*shape)).astype(np.float32)
+        shade=np.clip((light-Y.astype(np.float32))/max(18.,light-lo),0,1)
+        amount=np.float32(np.clip(strength,0,1)*min(.075,gap/255*.45))
+        delta=shape*shade*amount*eligible
+        # Do not stack proposals when landmarks overlap.
+        overall[y:b,x:r]=np.maximum(overall[y:b,x:r],delta)
+    active=overall>0
+    if not np.any(active):
+        return rgb
+    result=rgb.copy()
+    values=rgb[active].astype(np.float32)
+    high=values.max(axis=1)
+    # Keep the brightest channel from crossing a deliberately conservative ceiling,
+    # and preserve RGB ratios instead of pushing one skin hue toward another.
+    limit=np.clip((220.-high)/28.,0,1)
+    gain=1.+overall[active]*limit
+    result[active]=np.uint8(np.clip(values*gain[:,None]+.5,0,255))
+    return result
+
+
 def extract_sample_supported(path):
     from cull import analyze
     image=load_image(path,long=640).convert('RGB')
@@ -163,7 +272,11 @@ def make_renderer(*, classify=None, edge=2560):
         orig=np.asarray(image)
         recipe=recipes.get(scene,{})
         edited=_color(orig, recipe, scene)
-        if not angle: edited=_match_skin(edited,hints.get('faces',[]),recipe)
+        if not angle:
+            if scene=='group' and recipe.get('group_face_balance',0)>0:
+                located=_refine_group_landmarks(proxy,hints.get('faces') or [])
+                edited=_balance_group_faces(edited,orig,located,recipe['group_face_balance'],proxy.size)
+            edited=_match_skin(edited,hints.get('faces') or [],recipe)
         output=Image.fromarray(edited,'RGB')
         flags=[]
         faces=hints.get('faces') or []

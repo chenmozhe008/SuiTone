@@ -242,6 +242,35 @@ import Testing
         #expect(cancelledID == "delayed-job")
     }
 
+    @Test @MainActor func testExtendedVisualReviewOnlyRepeatsAfterApprovedCorrection() async {
+        let store = fixture(), items = store.photos
+        var first = items[0].parameters; first.exposure = 0.3
+        let job = AssistantJob(state:"done", reply:"", selection:"none", changes:[
+            AssistantChange(id:"original", params:first, notes:[])], error:nil)
+        var rounds = 0
+        await store.applyAssistantResult(job, items:items, review: { prepared in
+            rounds += 1
+            if rounds == 1 {
+                var adjusted=prepared[0].parameters; adjusted.exposure = 0.24
+                return [AssistantChange(id:"original", params:adjusted, notes:[])]
+            }
+            #expect(prepared[0].parameters.exposure == 0.24)
+            return []
+        }, maxReviewPasses: 2)
+        store.previewTask?.cancel()
+        #expect(rounds == 2)
+        #expect(store.photos[0].parameters.exposure == 0.24)
+
+        let other = fixture()
+        var noChangeRounds = 0
+        await other.applyAssistantResult(job, items:other.photos, review: { _ in
+            noChangeRounds += 1
+            return []
+        }, maxReviewPasses: 2)
+        other.previewTask?.cancel()
+        #expect(noChangeRounds == 1)
+    }
+
     @Test @MainActor func testVisualReviewPreservesExplicitNumericRequest() async {
         let store = fixture(), items = store.photos
         var first = items[0].parameters; first.exposure = 0.2

@@ -162,6 +162,7 @@ extension WorkspaceStore {
         let referenceIDs = sampleScope == nil ? references.map(\.id) : []
         let scopes = referenceScopes, only = matchOnly
         let provider = assistantProvider, sendImages = visionEnabled, credentials = apiCredentials
+        let reviewLimit = extendedVisionReviewEnabled ? 2 : 1
         let repair: (id: String, operation: RemovalOperation)? = {
             guard sampleScope == nil, validRepairSelection, let photo = current, let box = selectionBox,
                   items.contains(where: { $0.id == photo.id }) else { return nil }
@@ -230,7 +231,7 @@ extension WorkspaceStore {
                         await applyAssistantResult(result, items: items,
                             referenceIDs: referenceIDs, scopes: scopes, only: only, repair: repair,
                             undoCandidate: undoAvailable ? undoCandidate?.id : nil, review: review,
-                            reviewFeedback: { reviewReply },
+                            reviewFeedback: { reviewReply }, maxReviewPasses: reviewLimit,
                             preserveExactValues: message.rangeOfCharacter(from: .decimalDigits) != nil)
                         return
                     }
@@ -415,7 +416,7 @@ extension WorkspaceStore {
                               referenceIDs: [String] = [], scopes: [String: String] = [:], only: String = "all",
                               repair: (id: String, operation: RemovalOperation)? = nil, undoCandidate: UUID? = nil,
                               review: (([PhotoRecord]) async throws -> [AssistantChange])? = nil,
-                              reviewFeedback: (() -> String?)? = nil,
+                              reviewFeedback: (() -> String?)? = nil, maxReviewPasses: Int = 1,
                               preserveExactValues: Bool = false, localTone: Bool = false) async {
         guard !assistantCancellationRequested else { return }
         let album = currentAlbumID
@@ -503,36 +504,48 @@ extension WorkspaceStore {
             }
         }
         if let review, !preparedResults.isEmpty {
-            do {
-                let changes = try await review(preparedResults.map { $0.0 })
-                let ids = Set(preparedResults.map { $0.0.assetID })
-                guard Set(changes.map(\.id)).count == changes.count,
-                      changes.allSatisfy({ ids.contains($0.id) && ($0.operations ?? []).isEmpty }) else {
-                    throw EngineError(message: "复看结果不在允许的范围")
-                }
-                for change in changes {
-                    guard let index = preparedResults.firstIndex(where: { $0.0.assetID == change.id }) else { continue }
-                    let (photo, origin, notes) = preparedResults[index]
-                    if change.params != photo.parameters {
-                        if preserveExactValues {
-                            details.append(photo.imported.name + "：保留你指定的数值，已跳过复看调整")
-                            continue
-                        }
-                        guard try reviewKeepsRequestedParameters(original: origin.parameters,
-                                                                 first: photo.parameters, reviewed: change.params) else {
-                            details.append(photo.imported.name + "：复看涉及未请求的参数，已跳过复看调整")
-                            continue
-                        }
-                        let updated = try await prepareOperation(.parameters(change.params, name: look, notes: notes + change.notes), on: photo)
-                        preparedResults[index] = (updated, origin, notes + change.notes)
+            let passes = maxReviewPasses >= 2 && preparedResults.count == 1 && !preserveExactValues ? 2 : 1
+            for pass in 0..<passes {
+                guard currentAlbumID == album, !assistantCancellationRequested, !Task.isCancelled else { return }
+                if pass > 0 && !preparedResults.allSatisfy({ candidate, origin, _ in
+                    photos.first(where: { $0.id == candidate.id })?.snapshot == origin
+                }) { break }
+                var appliedCorrection = false
+                do {
+                    let changes = try await review(preparedResults.map { $0.0 })
+                    let ids = Set(preparedResults.map { $0.0.assetID })
+                    guard Set(changes.map(\.id)).count == changes.count,
+                          changes.allSatisfy({ ids.contains($0.id) && ($0.operations ?? []).isEmpty }) else {
+                        throw EngineError(message: "复看结果不在允许的范围")
                     }
+                    guard currentAlbumID == album, !assistantCancellationRequested, !Task.isCancelled else { return }
+                    for change in changes {
+                        guard let index = preparedResults.firstIndex(where: { $0.0.assetID == change.id }) else { continue }
+                        let (photo, origin, notes) = preparedResults[index]
+                        if change.params != photo.parameters {
+                            if preserveExactValues {
+                                details.append(photo.imported.name + "：保留你指定的数值，已跳过复看调整")
+                                continue
+                            }
+                            guard try reviewKeepsRequestedParameters(original: origin.parameters,
+                                                                     first: photo.parameters, reviewed: change.params) else {
+                                details.append(photo.imported.name + "：复看涉及未请求的参数，已跳过复看调整")
+                                continue
+                            }
+                            let updated = try await prepareOperation(.parameters(change.params, name: look, notes: notes + change.notes), on: photo)
+                            preparedResults[index] = (updated, origin, notes + change.notes)
+                            appliedCorrection = true
+                        }
+                    }
+                    reviewAccepted = true
+                    if !appliedCorrection { break }
+                } catch {
+                    if assistantCancellationRequested || Task.isCancelled {
+                        chatMessages.append(ChatMessage(role: "assistant", text: "已取消，本次没有应用调整。")); return
+                    }
+                    reviewFailure = (pass == 0 ? "复看未完成，保留首轮调整：" : "再次复看未完成，保留已核对的调整：") + error.localizedDescription
+                    break
                 }
-                reviewAccepted = true
-            } catch {
-                if assistantCancellationRequested || Task.isCancelled {
-                    chatMessages.append(ChatMessage(role: "assistant", text: "已取消，本次没有应用调整。")); return
-                }
-                reviewFailure = "复看未完成，保留首轮调整：" + error.localizedDescription
             }
         }
         guard currentAlbumID == album else { return }
