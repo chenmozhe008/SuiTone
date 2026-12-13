@@ -382,15 +382,10 @@ struct AIEditPanel: View {
                 SegmentedChoice(options: [
                     .init(value: false, title: "整张照片", icon: "photo", detail: "按整张重绘"),
                     .init(value: true, title: "参考标记", icon: "viewfinder", detail: "按标记与批注")
-                ], selection: $onlySelection, height: 48, disabled: store.controlsBlocked)
-                if onlySelection && !hasSelection {
-                    Text(store.supportsJimengSelection ? "直接在照片上点击或拖拽即可标出位置，底部工具条可切换标记、画笔、圈选、箭头与文字。"
-                         : "在照片底部工具条选择方框、画笔或点选标出要改的区域。")
-                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                } else if onlySelection && store.supportsJimengSelection && store.selectionParts.contains(where: { $0.point != nil && !$0.subtract }) {
-                    Text("点标记交由模型判断修改范围；需要严格限制范围时请用方框或圈选。")
-                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                } else if !onlySelection && hasSelection {
+                ], selection: $onlySelection, height: 46, disabled: store.controlsBlocked)
+                if onlySelection {
+                    inlineMarkingTools
+                } else if hasSelection {
                     HStack(spacing: 6) {
                         Text("当前改整张，已有标记不参与生成。").font(.caption2).foregroundStyle(.secondary)
                         Button("清除标记") { store.clearRepairSelection(); store.clearAnnotations() }
@@ -593,6 +588,10 @@ struct AIEditPanel: View {
             onlySelection = hasSelection
         }
         .onChange(of: hasSelection) { _, marked in if marked { onlySelection = true } }
+        .onChange(of: onlySelection) { _, selected in
+            if selected { store.openAISelection() }
+            else { store.finishAnnotationText(); store.repairEnabled = false }
+        }
         .onChange(of: store.imageService) { _, _ in aspectRatio = "auto" }
         .alert("发送照片并生成？", isPresented: $showingConsent) {
             Button("取消", role: .cancel) {}
@@ -605,6 +604,98 @@ struct AIEditPanel: View {
         } message: {
             Text("当前照片、修改要求及所选参考图将发送给\(service?.title ?? "所选服务")。服务可能计费，原始照片不会被覆盖。")
         }
+    }
+
+    /// 右栏内嵌的即梦／选区标注工具箱：紧贴「参考标记」与输入框，不再和照片底部分家。
+    private var inlineMarkingTools: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 5), count: store.supportsJimengSelection ? 3 : 2), spacing: 5) {
+                ForEach(compactQuickTools) { tool in
+                    let active = store.repairEnabled && store.selectionForAI && store.repairTool == tool.id
+                    Button {
+                        store.openAISelection()
+                        store.repairTool = tool.id
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: tool.icon).font(.system(size: 10.5, weight: .medium))
+                            Text(tool.title).font(.system(size: 11, weight: active ? .semibold : .regular))
+                        }
+                        .frame(maxWidth: .infinity).frame(height: 26)
+                        .foregroundStyle(active ? Color.white : Color(white: 0.78))
+                        .background(active ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color(white: 0.21), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(active ? ToolAccent.blue.border.opacity(0.6) : .white.opacity(0.06), lineWidth: 1))
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain).help(tool.tip)
+                }
+            }
+
+            if store.supportsJimengSelection && ["ink", "arrow", "text"].contains(store.repairTool) {
+                HStack(spacing: 7) {
+                    Text("批注色").font(.caption2).foregroundStyle(.secondary)
+                    ForEach(["red", "yellow", "green", "blue", "white"], id: \.self) { color in
+                        let tint: Color = ["red": .red, "yellow": .yellow, "green": .green, "blue": .cyan, "white": .white][color] ?? .white
+                        Button { store.changeAnnotationColor(color) } label: {
+                            Circle().fill(tint).frame(width: 14, height: 14)
+                                .overlay(Circle().stroke(.white, lineWidth: store.annotationColor == color ? 1.8 : 0))
+                        }.buttonStyle(.plain)
+                    }
+                    Spacer()
+                    if !store.aiAnnotations.isEmpty {
+                        Button("撤销") { store.undo() }.buttonStyle(.link).font(.caption2)
+                            .disabled(!store.canUndo && store.editingAnnotationIndex == nil)
+                        Button("清除") { store.clearAnnotations() }.buttonStyle(.link).font(.caption2)
+                    }
+                }
+            } else {
+                if store.repairTool == "brush" {
+                    HStack(spacing: 8) {
+                        Text("笔刷").font(.caption2).foregroundStyle(.secondary).frame(width: 28, alignment: .leading)
+                        ProSliderTrack(value: $store.brushSize, range: 0.005...0.08, title: "笔刷", reset: 0.025, onEnd: {})
+                        Text("\(Int(store.brushSize * 1000))").font(.caption2.monospacedDigit()).foregroundStyle(.secondary).frame(width: 24, alignment: .trailing)
+                    }
+                }
+                HStack(spacing: 6) {
+                    HStack(spacing: 2) {
+                        Button { store.selectionSubtract = false } label: {
+                            Label("添加", systemImage: "plus").font(.caption2.weight(.medium))
+                                .padding(.horizontal, 7).frame(height: 22)
+                                .foregroundStyle(!store.selectionSubtract ? Color.white : Color.secondary)
+                                .background(!store.selectionSubtract ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                        }.buttonStyle(.plain)
+                        Button { store.selectionSubtract = true } label: {
+                            Label("减去", systemImage: "minus").font(.caption2.weight(.medium))
+                                .padding(.horizontal, 7).frame(height: 22)
+                                .foregroundStyle(store.selectionSubtract ? Color.white : Color.secondary)
+                                .background(store.selectionSubtract ? Color.orange.opacity(0.75) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                        }.buttonStyle(.plain)
+                    }
+                    .padding(2)
+                    .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 6))
+
+                    Spacer()
+                    if !store.selectionParts.isEmpty {
+                        Button { store.undoSelectionPart() } label: {
+                            Label("撤销", systemImage: "arrow.uturn.backward").font(.caption2)
+                        }.buttonStyle(.plain).foregroundStyle(.secondary)
+                    }
+                    if hasSelection {
+                        Button {
+                            store.clearRepairSelection()
+                            store.clearAnnotations()
+                        } label: {
+                            Label("清除", systemImage: "trash").font(.caption2)
+                        }.buttonStyle(.plain).foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if let activeHint = compactQuickTools.first(where: { $0.id == store.repairTool })?.tip {
+                Text(activeHint).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(9)
+        .background(Color(white: 0.145), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.06), lineWidth: 1))
     }
 
     private struct QuickTool: Identifiable {

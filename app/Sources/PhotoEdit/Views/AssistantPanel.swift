@@ -24,8 +24,15 @@ struct AssistantPanel: View {
                     }.fixedSize().help(engineSummary).disabled(store.chatting)
                     Spacer(minLength: 8)
                     if !store.chatMessages.isEmpty {
-                        Button("清空") { store.clearCurrentChat() }
-                            .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                        Button { store.clearCurrentChat() } label: {
+                            Label("清空", systemImage: "trash")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(Color(white: 0.82))
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(Color(white: 0.22), in: RoundedRectangle(cornerRadius: 6))
+                                .contentShape(Rectangle())
+                        }
+                            .buttonStyle(.plain)
                             .disabled(store.chatting)
                             .help("清空当前图集的对话记录，不撤销已应用的调色")
                     }

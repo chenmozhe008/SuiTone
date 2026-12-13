@@ -45,4 +45,57 @@ struct ToneHistogram: Sendable {
         }
         return ToneHistogram(luma: luma, red: red, green: green, blue: blue)
     }
+
+    /// 256 级平滑直方图（Lightroom/PS 质感）：3 点平滑 + 99 分位归一化，避免纯黑/纯白单柱把整条曲线压扁。
+    struct Smooth256: Sendable {
+        let red: [Double]
+        let green: [Double]
+        let blue: [Double]
+    }
+
+    static func loadSmooth256(_ path: String) -> Smooth256? {
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 384
+              ] as CFDictionary),
+              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: width * 4, space: colorSpace,
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+        var r = [Double](repeating: 0, count: 256)
+        var g = r, b = r
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            r[Int(pixels[i])] += 1
+            g[Int(pixels[i + 1])] += 1
+            b[Int(pixels[i + 2])] += 1
+        }
+        func smooth(_ arr: [Double]) -> [Double] {
+            var out = [Double](repeating: 0, count: 256)
+            for i in 0..<256 {
+                let prev = arr[max(0, i - 1)]
+                let cur = arr[i]
+                let next = arr[min(255, i + 1)]
+                out[i] = (prev + cur * 2 + next) * 0.25
+            }
+            return out
+        }
+        let sr = smooth(smooth(r)), sg = smooth(smooth(g)), sb = smooth(smooth(b))
+        // 用内部区间（3...252）的 98 分位作为基准高度，防止纯黑/纯白尖峰把中间调压成一条线。
+        let interior = (Array(sr[3..<253]) + Array(sg[3..<253]) + Array(sb[3..<253])).sorted()
+        let refPeak = max(1.0, interior.isEmpty ? 1.0 : interior[min(interior.count - 1, Int(Double(interior.count) * 0.985))] * 1.15)
+        return Smooth256(
+            red: sr.map { min(1.0, $0 / refPeak) },
+            green: sg.map { min(1.0, $0 / refPeak) },
+            blue: sb.map { min(1.0, $0 / refPeak) }
+        )
+    }
 }

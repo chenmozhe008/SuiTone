@@ -15,7 +15,7 @@ struct SettingsSheet: View {
 
     private let navItems: [NavItem] = [
         NavItem(id: "general", title: "通用与画布", icon: "macwindow"),
-        NavItem(id: "chat", title: "对话与审美", icon: "bubble.left.and.bubble.right"),
+        NavItem(id: "chat", title: "AI 对话", icon: "bubble.left.and.bubble.right"),
         NavItem(id: "image", title: "AI 改图", icon: "sparkles"),
         NavItem(id: "export", title: "导出与直播", icon: "square.and.arrow.up"),
         NavItem(id: "shortcuts", title: "快捷键", icon: "keyboard"),
@@ -76,16 +76,20 @@ struct SettingsSheet: View {
                 switch tab.wrappedValue {
                 case "general": generalView
                 case "chat": chat
-                case "image": ImageServiceSheet(store: store, done: close)
+                case "image":
+                    ScrollView {
+                        ImageServiceSheet(store: store, done: close)
+                    }
                 case "export": exportAndLiveView
                 case "shortcuts": shortcutsView
                 default: generalView
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
             .background(Color(white: 0.15))
         }
-        .frame(width: 860, height: 550)
+        .frame(width: 940, height: 620)
         .preferredColorScheme(.dark)
     }
 
@@ -266,10 +270,15 @@ struct SettingsSheet: View {
             }.frame(width: 210).background(Color(white: 0.13))
             Divider()
             VStack(alignment: .leading, spacing: 0) {
-                if let provider = store.providers.first(where: { $0.id == selectedProvider }) {
-                    detail(provider)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let provider = store.providers.first(where: { $0.id == selectedProvider }) {
+                            detail(provider)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
                 VStack(alignment: .leading, spacing: 6) {
                     Text("我的审美偏好（可选）").font(.callout.weight(.semibold))
@@ -277,8 +286,12 @@ struct SettingsSheet: View {
                         .textFieldStyle(.roundedBorder)
                         .font(.callout)
                     Text("每次口述调色都会自动参考这句话，随时可改。").font(.caption).foregroundStyle(.secondary)
-                }.padding(.horizontal, 20).padding(.vertical, 12)
-            }.frame(maxWidth: .infinity)
+                }
+                .padding(.horizontal, 20).padding(.vertical, 12)
+                .background(Color(white: 0.135))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
         }
         .onAppear { if selectedProvider.isEmpty { selectedProvider = store.assistantProvider } }
     }
