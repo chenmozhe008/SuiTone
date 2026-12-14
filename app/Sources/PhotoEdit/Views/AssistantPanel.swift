@@ -7,6 +7,7 @@ struct AssistantPanel: View {
     @State private var showingSaveStyle = false
     @State private var showingSuggestionsPopover = false
     @State private var expandedHistoryVariants: Set<UUID> = []
+    @State private var hoveringClear = false
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if layerName == nil {
@@ -25,16 +26,19 @@ struct AssistantPanel: View {
                     Spacer(minLength: 8)
                     if !store.chatMessages.isEmpty {
                         Button { store.clearCurrentChat() } label: {
-                            Label("清空", systemImage: "trash")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(Color(white: 0.82))
-                                .padding(.horizontal, 8).padding(.vertical, 4)
-                                .background(Color(white: 0.22), in: RoundedRectangle(cornerRadius: 6))
-                                .contentShape(Rectangle())
+                            HStack(spacing: 4) {
+                                Image(systemName: "eraser").font(.system(size: 11, weight: .medium))
+                                Text("清空对话").font(.system(size: 11.5, weight: .medium))
+                            }
+                            .foregroundStyle(hoveringClear ? Color.white : Color(white: 0.62))
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(hoveringClear ? Color.white.opacity(0.09) : Color.clear, in: Capsule())
+                            .contentShape(Capsule())
                         }
-                            .buttonStyle(.plain)
-                            .disabled(store.chatting)
-                            .help("清空当前图集的对话记录，不撤销已应用的调色")
+                        .buttonStyle(.plain)
+                        .onHover { hoveringClear = $0 }
+                        .disabled(store.chatting)
+                        .help("清空当前图集的对话记录，不撤销已应用的调色")
                     }
                 }.controlSize(.small).padding(.horizontal, 16).padding(.vertical, 8)
             }

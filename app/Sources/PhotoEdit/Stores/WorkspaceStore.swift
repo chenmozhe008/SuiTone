@@ -73,6 +73,7 @@ final class WorkspaceStore {
     var grid = false
     var canvasZoom: CGFloat = 1.0
     var canvasPan: CGSize = .zero
+    var requestedAdjustSubTab: String? = nil
     var filmstripCollapsed = UserDefaults.standard.bool(forKey: "suitone.filmstripCollapsed") {
         didSet { UserDefaults.standard.set(filmstripCollapsed, forKey: "suitone.filmstripCollapsed") }
     }
@@ -683,6 +684,7 @@ final class WorkspaceStore {
             if options["openSheet"] as? String == "autoimport" { showAutoImport = true }
             if options["openSheet"] as? String == "export" { showExportOptions = true }
             if let tab = options["openTab"] as? String { inspectorTab = tab }
+            if let subTab = options["openSubTab"] as? String { requestedAdjustSubTab = subTab }
             // 验收截图用：直接进「从 AI 改图画选区」的状态。`-aiSelection 1`
             if options["aiSelection"] != nil { selectionForAI = true }
             // 验收截图用：套一款风格再截。`-applyStyle nightfilm`

@@ -23,15 +23,15 @@ struct InspectorView: View {
                     }
                 }.padding(.horizontal, 14).frame(height: 46)
             } else {
-                HStack(spacing: 2) {
-                    mainTab("对话", icon: "bubble.left.and.bubble.right", id: "chat")
+                HStack(spacing: 4) {
+                    mainTab("对话", icon: "bubble.left.and.bubble.right.fill", id: "chat")
                     mainTab("调整", icon: "slider.horizontal.3", id: "adjust")
                     mainTab("AI 改图", icon: "sparkles", id: "aiedit", isAI: true)
                 }
-                .padding(3)
-                .background(Color(white: 0.105), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.06), lineWidth: 1))
-                .padding(.horizontal, 12).padding(.vertical, 8)
+                .padding(3.5)
+                .background(Color(white: 0.095), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.07), lineWidth: 1))
+                .padding(.horizontal, 12).padding(.vertical, 9)
                 if let layer = store.scopedLayer {
                     HStack {
                         Text("正在单独调整：\(layer.name)").lineLimit(1)
@@ -128,21 +128,32 @@ struct InspectorView: View {
 
     private func mainTab(_ title: String, icon: String, id: String, isAI: Bool = false) -> some View {
         let selected = store.inspectorTab == id
+        let tone = isAI ? ToolAccent.ai : ToolAccent.blue
         return Button {
             store.finishEditing()
             store.inspectorTab = id
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 5.5) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(selected ? (isAI ? ToolAccent.ai.text : Color(red: 0.45, green: 0.76, blue: 0.96)) : Color(white: 0.56))
-                Text(title).font(.system(size: 12, weight: selected ? .semibold : .regular))
+                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Color.white : (isAI ? ToolAccent.ai.text.opacity(0.82) : Color(white: 0.60)))
+                Text(title).font(.system(size: 13, weight: selected ? .semibold : .medium))
             }
-            .frame(maxWidth: .infinity).frame(height: 31)
-            .foregroundStyle(selected ? Color.white : Color(white: 0.68))
-            .background(selected ? Color(white: 0.23) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? Color.white.opacity(0.11) : Color.clear, lineWidth: 1))
-            .contentShape(Rectangle())
+            .frame(maxWidth: .infinity).frame(height: 35)
+            .foregroundStyle(selected ? Color.white : Color(white: 0.72))
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 7.5).fill(tone.fill)
+                        .shadow(color: Color.black.opacity(0.28), radius: 3, y: 1)
+                } else {
+                    RoundedRectangle(cornerRadius: 7.5).fill(Color.clear)
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 7.5)
+                    .stroke(selected ? tone.border.opacity(0.70) : Color.clear, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7.5))
         }.buttonStyle(.plain)
             .disabled(store.busy || (store.importing && !store.canReviewDuringImport) || store.repairDraft != nil)
             .accessibilityAddTraits(selected ? .isSelected : [])

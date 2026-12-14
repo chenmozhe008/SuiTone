@@ -49,10 +49,30 @@ struct ExportSheet: View {
             HStack(spacing: 0) {
                 presets.frame(width: 216)
                 Divider()
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("导出 \(store.targets.count) 张照片").font(.title2.weight(.semibold)).padding(.horizontal, 22).padding(.top, 20)
+                VStack(alignment: .leading, spacing: 0) {
+                    // 顶部概览头：缩略图 + 张数 + 格式与目标路径摘要
+                    HStack(spacing: 14) {
+                        if let first = store.targets.first {
+                            LocalPhoto(path: first.previewPath ?? first.imported.thumbnail, fill: true)
+                                .frame(width: 60, height: 42)
+                                .clipShape(RoundedRectangle(cornerRadius: 7))
+                                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.white.opacity(0.14), lineWidth: 1))
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("导出 \(store.targets.count) 张照片")
+                                .font(.system(size: 17, weight: .semibold))
+                            Text("\(formatSummary) · \(sampleName)  →  \(Self.folderTitle(store.exportFolder))")
+                                .font(.caption)
+                                .foregroundStyle(Color(white: 0.62))
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 22).padding(.vertical, 16)
+                    .background(Color(white: 0.13))
+                    Divider()
                     ScrollView {
-                        VStack(spacing: 8) {
+                        VStack(spacing: 10) {
                             location
                             fileNaming
                             fileSettings
@@ -61,17 +81,22 @@ struct ExportSheet: View {
                             metadata
                             watermark
                             infoBar
-                        }.padding(.horizontal, 22).padding(.bottom, 12)
+                        }.padding(.horizontal, 22).padding(.vertical, 16)
                     }
                 }
+                .background(Color(white: 0.145))
             }
             Divider()
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Text("目标文件夹：\(store.exportFolder)")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle)
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("导出") { store.export() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                Button("导出 \(store.targets.count) 张") { store.export() }
+                    .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
                     .disabled(!canExport)
-            }.padding(.horizontal, 22).padding(.vertical, 14)
+            }.padding(.horizontal, 22).padding(.vertical, 13).background(Color(white: 0.125))
         }
         .frame(width: 860, height: 660)
         // 打开窗口时焦点不落在输入框里，否则占位文字上一直有光标。
@@ -188,15 +213,23 @@ struct ExportSheet: View {
         return ((store.targets.first?.imported.name ?? "") as NSString).deletingPathExtension + suffix
     }
 
+    private var formatSummary: String {
+        if isJPEG { return "JPEG \(store.exportOptions.quality)%" }
+        if store.exportOptions.format == "psd" { return "PSD \(store.exportOptions.psdDepth)位" }
+        if store.exportOptions.format == "raw_xmp" { return "RAW + XMP" }
+        return "PNG 无损"
+    }
+
     private var fileSettings: some View {
         section("file", "文件设置", summary: isJPEG ? (store.exportOptions.maxFileKb.map { "JPEG，\($0) KB 以内" } ?? "JPEG，品质 \(store.exportOptions.quality)") : store.exportOptions.format == "psd" ? "PSD 分层 · \(store.exportOptions.psdDepth) 位" : store.exportOptions.format == "raw_xmp" ? "RAW 加 XMP" : "PNG") {
-            row("格式") {
-                Picker("格式", selection: Binding(get: { store.exportOptions.format ?? "jpeg" }, set: { store.exportOptions.format = $0 })) {
-                    Text("JPEG").tag("jpeg")
-                    Text("PNG").tag("png")
-                    Text("PSD（分层）").tag("psd")
-                    Text("RAW 加 XMP").tag("raw_xmp")
-                }.labelsHidden().fixedSize()
+            VStack(alignment: .leading, spacing: 6) {
+                Text("导出格式").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                SegmentedChoice(options: [
+                    .init(value: "jpeg", title: "JPEG"),
+                    .init(value: "png", title: "PNG"),
+                    .init(value: "psd", title: "PSD 分层"),
+                    .init(value: "raw_xmp", title: "RAW + XMP")
+                ], selection: Binding(get: { store.exportOptions.format ?? "jpeg" }, set: { store.exportOptions.format = $0 }), height: 34)
             }
             if store.exportOptions.format == "psd" {
                 row("位深") {
@@ -216,8 +249,12 @@ struct ExportSheet: View {
             }
             if isJPEG {
                 row("品质") {
-                    Slider(value: Binding(get: { Double(store.exportOptions.quality) }, set: { store.exportOptions.quality = Int($0) }), in: 40...100, step: 1).frame(width: 200)
-                    Text("\(store.exportOptions.quality)").monospacedDigit().frame(width: 32, alignment: .trailing)
+                    ProSliderTrack(value: Binding(
+                        get: { Double(store.exportOptions.quality) },
+                        set: { store.exportOptions.quality = Int(round($0)) }
+                    ), range: 40...100, title: "品质", reset: 92, onEnd: {})
+                        .frame(width: 220)
+                    Text("\(store.exportOptions.quality)%").monospacedDigit().foregroundStyle(.secondary).frame(width: 38, alignment: .trailing)
                 }
                 row("文件大小") {
                     Toggle("限制为", isOn: Binding(get: { store.exportOptions.maxFileKb != nil }, set: { store.exportOptions.maxFileKb = $0 ? 1024 : nil })).toggleStyle(.checkbox)
@@ -313,11 +350,20 @@ struct ExportSheet: View {
                     }.labelsHidden().fixedSize()
                 }
                 row("大小") {
-                    Slider(value: Binding(get: { store.exportOptions.watermark?.size ?? 0.04 }, set: { store.exportOptions.watermark?.size = $0 }), in: 0.015...0.15).frame(width: 200)
+                    ProSliderTrack(value: Binding(
+                        get: { store.exportOptions.watermark?.size ?? 0.04 },
+                        set: { store.exportOptions.watermark?.size = $0 }
+                    ), range: 0.015...0.15, title: "水印大小", reset: 0.04, onEnd: {})
+                        .frame(width: 220)
+                    Text("\(Int(round((store.exportOptions.watermark?.size ?? 0.04) * 1000)))").monospacedDigit().foregroundStyle(.secondary).frame(width: 38, alignment: .trailing)
                 }
                 row("不透明度") {
-                    Slider(value: Binding(get: { store.exportOptions.watermark?.opacity ?? 0.6 }, set: { store.exportOptions.watermark?.opacity = $0 }), in: 0.1...1).frame(width: 200)
-                    Text("\(Int((store.exportOptions.watermark?.opacity ?? 0.6) * 100))%").monospacedDigit().frame(width: 42, alignment: .trailing)
+                    ProSliderTrack(value: Binding(
+                        get: { store.exportOptions.watermark?.opacity ?? 0.6 },
+                        set: { store.exportOptions.watermark?.opacity = $0 }
+                    ), range: 0.1...1, title: "不透明度", reset: 0.6, onEnd: {})
+                        .frame(width: 220)
+                    Text("\(Int((store.exportOptions.watermark?.opacity ?? 0.6) * 100))%").monospacedDigit().foregroundStyle(.secondary).frame(width: 38, alignment: .trailing)
                 }
             }
         }
@@ -363,8 +409,8 @@ struct ExportSheet: View {
                 VStack(alignment: .leading, spacing: 10, content: content).padding(14)
             }
         }
-        .background(Color(white: 0.19), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(ToolAccent.idleBorder))
+        .background(Color(white: 0.175), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.07), lineWidth: 1))
     }
 
     private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

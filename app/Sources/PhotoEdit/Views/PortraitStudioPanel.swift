@@ -97,8 +97,8 @@ struct PortraitStudioPanel: View {
     private func slider(_ title: String, key: String, values: Binding<[String: Double]>) -> some View {
         HStack(spacing: 8) {
             Text(title).font(.callout).frame(width: 95, alignment: .leading)
-            Slider(value: Binding(get: { values.wrappedValue[key] ?? 0 },
-                                  set: { values.wrappedValue[key] = $0 }), in: 0...1)
+            ProSliderTrack(value: Binding(get: { values.wrappedValue[key] ?? 0 },
+                                          set: { values.wrappedValue[key] = $0 }), range: 0...1, title: title, reset: 0, onEnd: {})
                 .accessibilityLabel(title)
             Text("\(Int(((values.wrappedValue[key] ?? 0) * 100).rounded()))%")
                 .font(.caption.monospacedDigit()).frame(width: 40)

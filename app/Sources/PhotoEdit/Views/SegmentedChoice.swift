@@ -27,42 +27,45 @@ struct SegmentedChoice<Value: Hashable>: View {
                 segment(option)
             }
         }
-        .padding(3)
+        .padding(3.5)
         .frame(height: height)
-        .background(Color(white: 0.15), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(ToolAccent.idleBorder))
+        .background(Color(white: 0.105), in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.white.opacity(0.07), lineWidth: 1))
         .disabled(disabled)
     }
 
     private func segment(_ option: Option) -> some View {
         let active = option.value == selection
         return Button { selection = option.value } label: {
-            VStack(spacing: 2) {
+            VStack(spacing: 2.5) {
                 HStack(spacing: 5) {
                     if let icon = option.icon {
-                        Image(systemName: icon).font(.system(size: 11, weight: .semibold))
+                        Image(systemName: icon).font(.system(size: 11.5, weight: .semibold))
                     }
                     Text(option.title)
-                        .font(.callout.weight(active ? .semibold : .regular))
+                        .font(.system(size: 13, weight: active ? .semibold : .medium))
                         .lineLimit(1).minimumScaleFactor(0.85)
                 }
-                .foregroundStyle(active ? Color.white : Color.white.opacity(0.72))
+                .foregroundStyle(active ? Color.white : Color.white.opacity(0.76))
                 if let detail = option.detail {
                     Text(detail)
-                        .font(.system(size: 10))
-                        .foregroundStyle(active ? Color.white.opacity(0.8) : Color.white.opacity(0.42))
-                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(active ? Color.white.opacity(0.84) : Color.white.opacity(0.46))
+                        .lineLimit(1).minimumScaleFactor(0.82)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                if active { RoundedRectangle(cornerRadius: 9).fill(ToolAccent.blue.fill) }
+                if active {
+                    RoundedRectangle(cornerRadius: 8).fill(ToolAccent.blue.fill)
+                        .shadow(color: Color.black.opacity(0.24), radius: 2.5, y: 1)
+                }
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 9)
-                    .stroke(active ? ToolAccent.blue.border : Color.clear, lineWidth: active ? 1.2 : 0)
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(active ? ToolAccent.blue.border.opacity(0.75) : Color.clear, lineWidth: active ? 1 : 0)
             }
-            .contentShape(Rectangle())
+            .contentShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
         .help(option.help ?? option.title)
