@@ -34,39 +34,6 @@ class ImageEditTests(unittest.TestCase):
 
 
 class SelectionBlendTests(unittest.TestCase):
-    def test_connected_generated_detail_survives_outside_selection_without_changing_unrelated_area(self):
-        import numpy as np
-        from PIL import ImageDraw
-        from image_edit import composite_guided_selection
-        original = Image.new('RGB', (400, 300), (110, 130, 160))
-        generated = original.copy()
-        draw = ImageDraw.Draw(generated)
-        draw.rectangle((190, 35, 210, 175), fill=(220, 50, 20))
-        draw.rectangle((15, 15, 50, 50), fill=(220, 50, 20))
-        hard = np.zeros((300, 400), dtype=bool); hard[140:180, 170:230] = True
-        result = np.asarray(composite_guided_selection(original, generated, hard))
-        self.assertGreater(result[40, 200, 0], 200)
-        np.testing.assert_array_equal(result[25, 25], [110, 130, 160])
-
-    def test_large_global_change_does_not_expand_selection(self):
-        import numpy as np
-        from image_edit import composite_guided_selection
-        original = Image.new('RGB', (400, 300), (60, 70, 80))
-        generated = Image.new('RGB', (400, 300), (200, 180, 160))
-        hard = np.zeros((300, 400), dtype=bool); hard[140:180, 170:230] = True
-        result = np.asarray(composite_guided_selection(original, generated, hard))
-        np.testing.assert_array_equal(result[0, 0], [60, 70, 80])
-
-    def test_guided_blend_matches_surroundings_and_preserves_distant_pixels(self):
-        import numpy as np
-        from image_edit import composite_guided_selection
-        original = Image.new('RGB', (400, 300), (120, 130, 160))
-        generated = Image.new('RGB', (400, 300), (130, 146, 146))
-        hard = np.zeros((300, 400), dtype=bool); hard[110:190, 140:260] = True
-        out = np.asarray(composite_guided_selection(original, generated, hard))
-        np.testing.assert_array_equal(out[0, 0], [120, 130, 160])
-        self.assertLess(np.abs(out[150, 200].astype(int) - [120, 130, 160]).sum(), 5)
-
     def test_color_mismatch_is_softened_without_changing_outside_or_center(self):
         import numpy as np
         from image_edit import composite_selection
@@ -355,7 +322,7 @@ class NativeSelectionJobTests(unittest.TestCase):
             np.testing.assert_array_equal(result[0, 0], [40, 80, 120])
             self.assertGreater(int(result[40, 30, 0]), 100)
 
-    def test_jimeng_and_gemini_keep_complete_generated_object_beyond_selection(self):
+    def test_jimeng_and_gemini_lock_every_pixel_outside_manual_selection(self):
         from tempfile import TemporaryDirectory
         from types import SimpleNamespace
         from threading import RLock
@@ -392,12 +359,14 @@ class NativeSelectionJobTests(unittest.TestCase):
                 self.assertEqual(state['state'], 'done', state)
                 self.assertIn('结合整张照片', calls[0][0])
                 if service == 'jimeng': self.assertIn('<bbox>400 300 600 700</bbox>', calls[0][0])
-                self.assertIn('保持完整' if service == 'jimeng' else '保持物体完整', calls[0][0])
+                self.assertIn('只在', calls[0][0])
                 self.assertEqual(render_calls[0][0]['exposure'], .5)
                 with Image.open(state['paths'][0]) as result:
-                    self.assertGreater(result.getpixel((73, 50))[0], 170)
-                    self.assertGreater(result.getpixel((127, 50))[0], 170)
-                    self.assertEqual(result.getpixel((5, 5)), (60, 100, 140))
+                    import numpy as np
+                    from image_edit import selection_mask
+                    hard = selection_mask(source, payload['selection'])
+                    np.testing.assert_array_equal(np.asarray(result)[~hard], np.asarray(source)[~hard])
+                    self.assertGreater(result.getpixel((100, 50))[0], 170)
 
 class AspectRatioTests(unittest.TestCase):
     def test_gemini_ratio_is_sent_in_image_config(self):

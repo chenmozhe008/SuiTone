@@ -87,6 +87,34 @@ import Testing
         return store
     }
 
+    @Test func shiftRangeAndFilterSwitchDoNotTargetHiddenPhotos() {
+        let s = store(["a", "hidden", "c", "d"])
+        for i in [0, 2, 3] { s.photos[i].starred = true }
+        s.selectedIDs = ["a", "hidden", "d"]
+        s.setPhotoFilter(.picked)
+        #expect(s.selectedIDs == ["a", "d"])
+        s.selectPhoto("c", modifiers: [.shift])
+        #expect(s.selectedIDs == ["a", "c"])
+        #expect(s.targets.map(\.id) == ["a", "c"])
+        s.selectPhoto("d", modifiers: [.shift, .command])
+        #expect(s.selectedIDs == ["a", "c", "d"])
+        s.setPhotoFilter(.excluded)
+        #expect(s.currentID == nil && s.targets.isEmpty)
+        s.setPhotoFilter(.picked)
+        #expect(s.currentID == "a" && s.targets.map(\.id) == ["a"])
+    }
+
+    @Test func importSummaryOnlyReportsNewAndUnavailablePhotos() {
+        #expect(WorkspaceStore.importSummary(added: 2, duplicates: 1, failures: 1)
+            == "照片已导入 · 2 张 · 1 张已在图集中 · 1 项未能读取")
+        #expect(WorkspaceStore.importSummary(added: 0, duplicates: 1, failures: 0, reference: true)
+            == "没有新增参考图 · 1 张已在参考图中")
+        #expect(WorkspaceStore.importSummary(added: 0, duplicates: 0, failures: 1)
+            == "未能导入照片 · 1 项未能读取")
+        #expect(WorkspaceStore.importSummary(added: 0, duplicates: 0, failures: 0)
+            == "没有找到可导入的照片")
+    }
+
     @Test func marksMoveBetweenFiltersAndClear() {
         let s = store(["a", "b", "c"])
         s.mark(picked: true, excluded: false)

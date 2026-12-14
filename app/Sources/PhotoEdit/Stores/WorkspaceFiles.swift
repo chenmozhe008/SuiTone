@@ -43,7 +43,10 @@ extension WorkspaceStore {
                 // 这一轮新加进来的照片。往已有图集里补照片时，光标应该落在新照片上，
                 // 而不是还停在上一张——否则刚导入的照片看上去像没进来。
                 var addedIDs: [String] = []
+                var addedReferences = 0
+                var duplicates = 0
                 var known = Set(photos.map(\.id))
+                var knownReferences = Set(references.map(\.id))
                 while progressDone < scan.paths.count {
                     if Task.isCancelled { status = "已停止导入，已经读入的照片保留"; break }
                     let start = progressDone
@@ -57,12 +60,15 @@ extension WorkspaceStore {
                     var imported: [PhotoRecord] = []
                     for item in result.photos {
                         if reference {
-                            if !references.contains(where: { $0.id == item.id }) { references.append(item) }
+                            if knownReferences.insert(item.id).inserted {
+                                references.append(item)
+                                addedReferences += 1
+                            } else { duplicates += 1 }
                         } else if known.insert(item.id).inserted {
                             var record = PhotoRecord(imported: item, assetID: item.id)
                             record.ready = true; imported.append(record)
                             addedIDs.append(item.id)
-                        }
+                        } else { duplicates += 1 }
                     }
                     photos.append(contentsOf: imported)
                     if reviewWhileImporting, !imported.isEmpty {
@@ -78,7 +84,10 @@ extension WorkspaceStore {
                     }
                     progressDone += paths.count
                 }
-                if !Task.isCancelled { status = reference ? "参考图已就绪" : "照片已导入 · \(included.count) 张" }
+                if !Task.isCancelled {
+                    status = Self.importSummary(added: reference ? addedReferences : addedIDs.count,
+                                                duplicates: duplicates, failures: failures.count, reference: reference)
+                }
                 if !failures.isEmpty { error = failures.joined(separator: "\n") }
                 if let origin = referenceOrigin { recordReferenceChange("添加参考图", before: origin) }
                 if !reference, !canReviewDuringImport {
@@ -104,6 +113,24 @@ extension WorkspaceStore {
                 }
             } catch { self.error = error.localizedDescription }
         }
+    }
+
+    static func importSummary(added: Int, duplicates: Int, failures: Int, reference: Bool = false) -> String {
+        let name = reference ? "参考图" : "照片"
+        let result: String
+        if added > 0 {
+            result = "\(name)已导入 · \(added) 张"
+        } else if failures > 0 {
+            result = "未能导入\(name)"
+        } else if duplicates > 0 {
+            result = reference ? "没有新增参考图" : "没有新增照片"
+        } else {
+            result = "没有找到可导入的\(name)"
+        }
+        var details = [result]
+        if duplicates > 0 { details.append("\(duplicates) 张已在\(reference ? "参考图中" : "图集中")") }
+        if failures > 0 { details.append("\(failures) 项未能读取") }
+        return details.joined(separator: " · ")
     }
 
     func stopBatch() {

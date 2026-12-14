@@ -103,6 +103,8 @@ extension WorkspaceStore {
 
     func setPhotoFilter(_ filter: PhotoFilter) {
         photoFilter = filter
+        // 批量操作不得带上切换筛选前勾过、现在看不见的照片。
+        selectedIDs.formIntersection(visiblePhotos.map(\.id))
         keepCurrentVisible(near: photos.firstIndex { $0.id == currentID } ?? 0)
     }
 
@@ -125,9 +127,10 @@ extension WorkspaceStore {
 
     /// 筛选把当前照片筛掉时，跳到它后面最近的一张，快速筛片时不用再按方向键。
     private func keepCurrentVisible(near index: Int) {
-        guard let current, !photoFilter.matches(current) else { return }
+        if let current, photoFilter.matches(current) { return }
         let next = photos[min(index, photos.count)...].first(where: photoFilter.matches) ?? photos.last(where: photoFilter.matches)
         if let next { selectPhoto(next.id, modifiers: []) }
+        else if currentID != nil { activate(nil) }
     }
 
     func synchronize(_ groups: Set<SyncGroup>) {
