@@ -38,14 +38,13 @@ struct PhotoEditApp: App {
                 }
         }
         .defaultSize(width: 1360, height: 880)
-        .windowStyle(.titleBar)
-        .windowToolbarStyle(.unifiedCompact)
+        .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .appInfo) {
                 AboutMenu(updates: updates)
             }
             CommandGroup(replacing: .appSettings) {
-                Button("设置…") { store.settingsTab = "chat" }.keyboardShortcut(",")
+                Button("设置…") { store.settingsTab = "general" }.keyboardShortcut(",")
             }
             CommandGroup(replacing: .newItem) {
                 Button("新建图集…") { store.startFreshWorkspace() }.keyboardShortcut("n")

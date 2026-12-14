@@ -45,7 +45,7 @@ struct InspectorView: View {
                         .background(ToolAccent.blue.border.opacity(0.14))
                 }
             }
-            Divider()
+            Rectangle().fill(Color.black.opacity(0.68)).frame(height: 1)
             ZStack {
                 // 三大主工作区常驻保活：切页不销毁视图树，彻底保留对话滚动位置、调整子分区与改图草稿。
                 AssistantPanel(store: store)
@@ -76,10 +76,10 @@ struct InspectorView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(white: 0.15))
+                    .background(Color(white: 0.135))
                 }
             }
-        }.background(Color(white: 0.15))
+        }.background(Color(white: 0.135))
             .onChange(of: store.inspectorTab) { old, tab in
                 if tab != "adjust" {
                     store.styleTileTask?.cancel()
@@ -259,24 +259,23 @@ struct ValueSlider: View {
     var onEnd: () -> Void
     @State private var hovering = false
     var body: some View {
-        HStack(spacing: 9) {
-            Text(title).font(.system(size: 12)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(hovering ? Color.white : Color(white: 0.78))
-                .frame(minWidth: 54, alignment: .leading)
+        HStack(spacing: 8) {
+            Text(title).font(.system(size: 11.5)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(hovering ? Color.white : Color(white: 0.74))
+                .frame(width: 50, alignment: .leading)
                 .onTapGesture(count: 2) { if let reset { value = reset; onEnd() } }
                 .help(reset == nil ? "" : "双击复位「\(title)」")
             ProSliderTrack(value: $value, range: range, title: title, reset: reset, onEnd: onEnd)
                 .accessibilityLabel(title)
-            Text(display(value)).font(.system(size: 11.5)).monospacedDigit()
-                .foregroundStyle(hovering ? Color.white : Color(white: 0.56))
-                .frame(width: 40, alignment: .trailing)
+            Text(display(value)).font(.system(size: 11)).monospacedDigit()
+                .foregroundStyle(hovering ? Color.white : Color(white: 0.54))
+                .frame(width: 36, alignment: .trailing)
         }
         .onHover { hovering = $0 }
     }
 }
 
-/// Photoshop / Lightroom 风格 256 级真实 RGB 加色混合直方图：
-/// 使用 plusLighter 光学叠加（红+绿=黄、绿+蓝=青、红+蓝=品红、三色重叠=纯净白），无杂字干扰。
+/// Photoshop / Lightroom 风格全宽嵌入式 256 级柔和加色直方图：无厚重外框、低饱和三原色光学叠加。
 struct ProHistogramCard: View {
     let path: String?
     @Binding var expanded: Bool
@@ -286,28 +285,28 @@ struct ProHistogramCard: View {
         VStack(spacing: 0) {
             HStack {
                 Text("直方图")
-                    .font(.system(size: 11, weight: .medium)).foregroundStyle(Color(white: 0.62))
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(Color(white: 0.56))
                 Spacer()
                 Button {
                     withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
                 } label: {
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Color(white: 0.50))
+                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(Color(white: 0.46))
                 }.buttonStyle(.plain)
             }
-            .padding(.horizontal, 10).frame(height: 24)
+            .padding(.horizontal, 12).frame(height: 24)
+            .background(Color(white: 0.12))
 
             if expanded {
                 ZStack {
                     Color(white: 0.068)
                     Canvas { ctx, size in
-                        // 四等分极细参考线
                         for i in 1..<4 {
                             let x = size.width * CGFloat(i) / 4
                             var grid = Path()
                             grid.move(to: CGPoint(x: x, y: 0))
                             grid.addLine(to: CGPoint(x: x, y: size.height))
-                            ctx.stroke(grid, with: .color(.white.opacity(0.045)), lineWidth: 0.5)
+                            ctx.stroke(grid, with: .color(.white.opacity(0.04)), lineWidth: 0.5)
                         }
                         guard let h = histogram else { return }
                         func curvePath(_ bins: [Double]) -> Path {
@@ -315,7 +314,7 @@ struct ProHistogramCard: View {
                             let step = size.width / CGFloat(max(1, bins.count - 1))
                             p.move(to: CGPoint(x: 0, y: size.height))
                             for (i, v) in bins.enumerated() {
-                                let y = size.height - CGFloat(v) * (size.height - 4)
+                                let y = size.height - CGFloat(v) * (size.height - 5)
                                 p.addLine(to: CGPoint(x: CGFloat(i) * step, y: y))
                             }
                             p.addLine(to: CGPoint(x: size.width, y: size.height))
@@ -327,22 +326,18 @@ struct ProHistogramCard: View {
                         let rPath = curvePath(h.red)
                         let gPath = curvePath(h.green)
                         let bPath = curvePath(h.blue)
-                        additive.fill(rPath, with: .color(Color(red: 0.72, green: 0.11, blue: 0.12)))
-                        additive.fill(gPath, with: .color(Color(red: 0.11, green: 0.68, blue: 0.22)))
-                        additive.fill(bPath, with: .color(Color(red: 0.14, green: 0.36, blue: 0.82)))
-                        additive.stroke(rPath, with: .color(Color(red: 0.92, green: 0.28, blue: 0.28).opacity(0.55)), lineWidth: 0.7)
-                        additive.stroke(gPath, with: .color(Color(red: 0.28, green: 0.88, blue: 0.40).opacity(0.55)), lineWidth: 0.7)
-                        additive.stroke(bPath, with: .color(Color(red: 0.32, green: 0.58, blue: 0.96).opacity(0.55)), lineWidth: 0.7)
+                        additive.fill(rPath, with: .color(Color(red: 0.58, green: 0.18, blue: 0.18).opacity(0.82)))
+                        additive.fill(gPath, with: .color(Color(red: 0.16, green: 0.56, blue: 0.28).opacity(0.82)))
+                        additive.fill(bPath, with: .color(Color(red: 0.18, green: 0.36, blue: 0.68).opacity(0.85)))
+                        additive.stroke(rPath, with: .color(Color(red: 0.85, green: 0.36, blue: 0.36).opacity(0.45)), lineWidth: 0.6)
+                        additive.stroke(gPath, with: .color(Color(red: 0.36, green: 0.80, blue: 0.46).opacity(0.45)), lineWidth: 0.6)
+                        additive.stroke(bPath, with: .color(Color(red: 0.40, green: 0.60, blue: 0.90).opacity(0.45)), lineWidth: 0.6)
                     }
                 }
-                .frame(height: 62)
-                .clipShape(RoundedRectangle(cornerRadius: 5))
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(.black.opacity(0.55), lineWidth: 1))
-                .padding(.horizontal, 8).padding(.bottom, 8)
+                .frame(height: 60)
             }
+            Rectangle().fill(Color.black.opacity(0.68)).frame(height: 1)
         }
-        .background(Color(white: 0.16), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.055), lineWidth: 1))
         .task(id: path) {
             guard let path else { histogram = nil; return }
             let loaded = await Task.detached(priority: .utility) { ToneHistogram.loadSmooth256(path) }.value

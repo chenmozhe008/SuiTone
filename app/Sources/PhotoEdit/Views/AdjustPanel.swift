@@ -54,7 +54,11 @@ struct AdjustPanel: View {
         VStack(spacing: 0) {
             if store.current != nil {
                 adjustSubTabBar
-                Divider()
+                Rectangle().fill(Color.black.opacity(0.68)).frame(height: 1)
+                if subTab == .basic || subTab == .pro {
+                    ProHistogramCard(path: store.current?.previewPath ?? store.current?.imported.original,
+                                     expanded: $store.showHistogram)
+                }
             }
             ScrollViewReader { proxy in
                 adjustmentScroll.onChange(of: store.toneControlFocus, initial: true) { _, focus in
@@ -142,30 +146,31 @@ struct AdjustPanel: View {
                 }.buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(Color(white: 0.14))
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(Color(white: 0.125))
     }
 
     private var adjustmentScroll: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 0) {
                 if store.current == nil {
-                    Text("导入照片后可在这里调整。").font(.callout).foregroundStyle(.secondary)
+                    Text("导入照片后可在这里调整。").font(.callout).foregroundStyle(.secondary).padding(14)
                 } else {
                     if store.targets.count > 1, let photo = store.current {
                         Text("已选 \(store.targets.count) 张。风格应用到所选照片，滑块和 LUT 只调整当前的「\(photo.imported.name)」。")
-                            .font(.callout).fixedSize(horizontal: false, vertical: true)
-                            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.blue.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
+                            .font(.caption).fixedSize(horizontal: false, vertical: true)
+                            .padding(9).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color(white: 0.19), in: RoundedRectangle(cornerRadius: 6))
+                            .padding(.horizontal, 12).padding(.top, 10)
                     }
                     switch subTab {
                     case .style:
-                        styleSection
-                        Divider()
-                        ReferencePanel(store: store).disabled(store.importing)
+                        VStack(alignment: .leading, spacing: 14) {
+                            styleSection
+                            Rectangle().fill(Color.black.opacity(0.55)).frame(height: 1)
+                            ReferencePanel(store: store).disabled(store.importing)
+                        }.padding(12)
                     case .basic:
-                        ProHistogramCard(path: store.current?.previewPath ?? store.current?.imported.original,
-                                         expanded: $store.showHistogram)
                         group("light", "光线", master: \.light, auto: true) {
                             slider("曝光", \.exposure, -3...3, reset: 0) { String(format: "%+.1f", $0) }
                             slider("对比", \.contrast, 0...2, reset: 0) { String(format: "%.0f", $0 * 100) }
@@ -189,54 +194,56 @@ struct AdjustPanel: View {
                             slider("清晰度", \.clarity, -1...1, reset: 0)
                         }.id(ToneControlDestination.texture)
                     case .pro:
-                        ProHistogramCard(path: store.current?.previewPath ?? store.current?.imported.original,
-                                         expanded: $store.showHistogram)
-                        ToneCurveControl(store: store, expanded: $curvesExpanded).id(ToneControlDestination.curves)
-                        Divider()
-                        LookupTableControl(store: store)
-                        Divider()
-                        ColorAdjustmentTools(store: store, mixExpanded: $mixExpanded, wheelsExpanded: $wheelsExpanded)
-                        Divider()
-                        DisclosureGroup("锐化", isExpanded: $sharpExpanded) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Button(store.sharpDetailPoint == nil ? "100% 预览" : "返回整图", systemImage: "magnifyingglass") {
-                                    if store.sharpDetailPoint == nil { store.startSharpDetail() }
-                                    else { store.stopSharpDetail() }
-                                }.controlSize(.small).disabled(store.current?.ready != true)
-                                slider("数量", \.sharpenAmount, 0...1.5, reset: 0, inspectDetail: true) { String(format: "%.0f", $0 * 100) }
-                                slider("半径", \.sharpenRadius, 0.5...3, reset: 1, inspectDetail: true) { String(format: "%.1f", $0) }
-                                slider("细节", \.sharpenDetail, 0...1, reset: 0.25, inspectDetail: true) { String(format: "%.0f", $0 * 100) }
-                                slider("边缘", \.sharpenMask, 0...1, reset: 0, inspectDetail: true) { String(format: "%.0f", $0 * 100) }
-                            }.padding(.top, 8)
-                        }.onChange(of: sharpExpanded) { _, open in if !open { store.stopSharpDetail() } }
-                            .id(ToneControlDestination.sharpen)
+                        VStack(alignment: .leading, spacing: 14) {
+                            ToneCurveControl(store: store, expanded: $curvesExpanded).id(ToneControlDestination.curves)
+                            Rectangle().fill(Color.black.opacity(0.55)).frame(height: 1)
+                            LookupTableControl(store: store)
+                            Rectangle().fill(Color.black.opacity(0.55)).frame(height: 1)
+                            ColorAdjustmentTools(store: store, mixExpanded: $mixExpanded, wheelsExpanded: $wheelsExpanded)
+                            Rectangle().fill(Color.black.opacity(0.55)).frame(height: 1)
+                            DisclosureGroup("锐化", isExpanded: $sharpExpanded) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Button(store.sharpDetailPoint == nil ? "100% 预览" : "返回整图", systemImage: "magnifyingglass") {
+                                        if store.sharpDetailPoint == nil { store.startSharpDetail() }
+                                        else { store.stopSharpDetail() }
+                                    }.controlSize(.small).disabled(store.current?.ready != true)
+                                    slider("数量", \.sharpenAmount, 0...1.5, reset: 0, inspectDetail: true) { String(format: "%.0f", $0 * 100) }
+                                    slider("半径", \.sharpenRadius, 0.5...3, reset: 1, inspectDetail: true) { String(format: "%.1f", $0) }
+                                    slider("细节", \.sharpenDetail, 0...1, reset: 0.25, inspectDetail: true) { String(format: "%.0f", $0 * 100) }
+                                    slider("边缘", \.sharpenMask, 0...1, reset: 0, inspectDetail: true) { String(format: "%.0f", $0 * 100) }
+                                }.padding(.top, 8)
+                            }.onChange(of: sharpExpanded) { _, open in if !open { store.stopSharpDetail() } }
+                                .id(ToneControlDestination.sharpen)
+                        }.padding(12)
                     case .portrait:
-                        portraitSection
+                        portraitSection.padding(12)
                     case .local:
-                        if let region = store.localRegion {
-                            localSection(region)
-                        } else {
-                            regionSection
-                            if !showPortraitTab {
-                                Divider()
-                                Button {
-                                    forceShowPortrait = true
-                                    subTab = .portrait
-                                } label: {
-                                    HStack {
-                                        Label("手动打开人像精修", systemImage: "face.smiling")
-                                        Spacer()
-                                        Image(systemName: "chevron.right").font(.caption2)
-                                    }
-                                    .font(.caption).foregroundStyle(.secondary)
-                                    .padding(.vertical, 4)
-                                }.buttonStyle(.plain)
-                                    .help("当前照片未自动检测到人脸；如画面中有人像可手动打开人像工具")
+                        VStack(alignment: .leading, spacing: 12) {
+                            if let region = store.localRegion {
+                                localSection(region)
+                            } else {
+                                regionSection
+                                if !showPortraitTab {
+                                    Rectangle().fill(Color.black.opacity(0.55)).frame(height: 1)
+                                    Button {
+                                        forceShowPortrait = true
+                                        subTab = .portrait
+                                    } label: {
+                                        HStack {
+                                            Label("手动打开人像精修", systemImage: "face.smiling")
+                                            Spacer()
+                                            Image(systemName: "chevron.right").font(.caption2)
+                                        }
+                                        .font(.caption).foregroundStyle(.secondary)
+                                        .padding(.vertical, 4)
+                                    }.buttonStyle(.plain)
+                                        .help("当前照片未自动检测到人脸；如画面中有人像可手动打开人像工具")
+                                }
                             }
-                        }
+                        }.padding(12)
                     }
                 }
-            }.padding(16).disabled(store.toneControlsBlocked)
+            }.disabled(store.toneControlsBlocked)
         }
     }
 
@@ -431,44 +438,49 @@ struct AdjustPanel: View {
 
     // MARK: 光线／颜色／质感
 
+    /// Lightroom / Final Cut Pro 风格全宽无卡片折叠分区：统一对齐左轴 + 1px 深黑刻线分隔。
     private func group<Content: View>(_ key: String, _ title: String, master: WritableKeyPath<AdjustmentParameters, Double>,
                                       auto: Bool, detail: String? = nil, @ViewBuilder content: () -> Content) -> some View {
         let open = expanded.contains(key)
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
                 Button {
-                    withAnimation(.easeOut(duration: 0.15)) {
+                    withAnimation(.easeOut(duration: 0.14)) {
                         if open {
                             expanded.remove(key)
                             if key == "texture" { store.stopSharpDetail() }
                         } else { expanded.insert(key) }
                     }
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                    HStack(spacing: 5) {
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Color(white: 0.52))
                             .rotationEffect(.degrees(open ? 90 : 0))
-                        Text(title).font(.system(size: 12.5, weight: .semibold))
+                        Text(title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color(white: 0.88))
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 Spacer()
-                if let detail { Text(detail).font(.caption2).foregroundStyle(.secondary) }
+                if let detail { Text(detail).font(.system(size: 10)).foregroundStyle(Color(white: 0.48)) }
                 if auto {
                     Button("自动") { store.autoAdjust(key) }
                         .buttonStyle(.plain)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(Color(white: 0.78))
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(Color(white: 0.24), in: RoundedRectangle(cornerRadius: 5))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Color(white: 0.70))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 4))
                 }
             }
-            slider("整体", master, key == "texture" ? 0...1 : -1...1, reset: 0) {
-                key == "texture" ? String(format: "%.0f", $0 * 100) : String(format: "%+.0f", $0 * 100)
-            }.accessibilityLabel(title + "整体")
-            if open { VStack(spacing: 8) { content() }.padding(.leading, 8) }
+            .padding(.horizontal, 12).frame(height: 30)
+            .background(Color(white: 0.155))
+
+            VStack(spacing: 7) {
+                slider("整体", master, key == "texture" ? 0...1 : -1...1, reset: 0) {
+                    key == "texture" ? String(format: "%.0f", $0 * 100) : String(format: "%+.0f", $0 * 100)
+                }.accessibilityLabel(title + "整体")
+                if open { content() }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            Rectangle().fill(Color.black.opacity(0.68)).frame(height: 1)
         }
-        .padding(11)
-        .background(Color(white: 0.175), in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.06), lineWidth: 1))
     }
 
     private func slider(_ title: String, _ key: WritableKeyPath<AdjustmentParameters, Double>, _ range: ClosedRange<Double>,

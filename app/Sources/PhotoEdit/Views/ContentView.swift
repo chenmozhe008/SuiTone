@@ -7,42 +7,45 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             WorkspaceHeader(store: store)
-            Divider()
+            engravedLine
             HStack(spacing: 0) {
                 if store.showLibrary {
-                    LibrarySidebar(store: store).frame(width: 216)
-                    Divider()
+                    LibrarySidebar(store: store).frame(width: 204)
+                    engravedVLine
                 }
                 if store.showPhotoLiveReview {
                     PhotoLiveReviewPanel(store: store)
                 } else if store.photos.isEmpty {
                     WelcomeView(store: store)
                 } else {
-                    HSplitView {
+                    HStack(spacing: 0) {
                         VStack(spacing: 0) {
-                            CanvasHeader(store: store)
                             if store.grid { ComparisonGrid(store: store) }
                             else if let photo = store.current, photo.isMissing { MissingPhotoView(name: photo.imported.name) }
                             else {
                                 PhotoCanvas(store: store)
                                     .background(store.canvasBackgroundColor)
                             }
-                            Divider()
+                            engravedLine
                             FilmstripView(store: store)
-                                .frame(minHeight: store.filmstripCollapsed ? 34 : 136,
-                                       idealHeight: store.filmstripCollapsed ? 34 : 144,
-                                       maxHeight: store.filmstripCollapsed ? 34 : 162)
-                        }.frame(minWidth: 560)
-                        InspectorView(store: store).frame(minWidth: 300, idealWidth: 320, maxWidth: 500)
+                                .frame(minHeight: store.filmstripCollapsed ? 32 : 126,
+                                       idealHeight: store.filmstripCollapsed ? 32 : 132,
+                                       maxHeight: store.filmstripCollapsed ? 32 : 146)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        InspectorSplitter(width: $store.inspectorWidth)
+                        InspectorView(store: store)
+                            .frame(width: store.inspectorWidth)
                             .disabled(store.current?.isMissing == true)
                     }
                 }
             }
-            Divider()
+            engravedLine
             WorkspaceStatus(store: store)
         }
-        .frame(minWidth: 1180, minHeight: 720)
-        .background(Color(white: 0.13))
+        .ignoresSafeArea(.container, edges: .top)
+        .frame(minWidth: 1120, minHeight: 700)
+        .background(Color(white: 0.11))
         .tint(Color(white: 0.8))
         // 裁切页按回车＝点「确定」：SwiftUI 的 default action 在有 ScrollView 的右栏里
         // 经常抢不到，直接接键盘事件最稳。
@@ -88,8 +91,48 @@ struct ContentView: View {
         }
         .onChange(of: store.overlay) { _, value in if !value.isEmpty && store.analysis == nil { store.loadAnalysis() } }
     }
+    private var engravedLine: some View {
+        Rectangle().fill(Color.black.opacity(0.68)).frame(height: 1)
+    }
+
+    private var engravedVLine: some View {
+        Rectangle().fill(Color.black.opacity(0.68)).frame(width: 1)
+    }
 }
 
+/// 精确控制右栏宽度的可拖拽分隔条（280~460pt，默认 304pt，彻底解决 HSplitView 乱撑宽问题）。
+private struct InspectorSplitter: View {
+    @Binding var width: CGFloat
+    @State private var hovering = false
+    @State private var dragStart: CGFloat?
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(Color.black.opacity(0.68)).frame(width: 1)
+            if hovering || dragStart != nil {
+                Rectangle().fill(Color(red: 0.36, green: 0.68, blue: 0.90).opacity(0.65)).frame(width: 2)
+            }
+        }
+        .frame(width: 5)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            hovering = inside
+            if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+        }
+        .gesture(
+            DragGesture(coordinateSpace: .global)
+                .onChanged { value in
+                    if dragStart == nil { dragStart = width }
+                    let proposed = (dragStart ?? width) - value.translation.width
+                    width = min(460, max(280, proposed))
+                }
+                .onEnded { _ in dragStart = nil }
+        )
+        .help("左右拖动调整右栏宽度")
+    }
+}
+
+/// 单层融框专业顶栏（42px）：红黄绿灯融于左侧，消除双层重复标题栏，左控图集/直播、中控画布工具、右控撤销/导出。
 private struct WorkspaceHeader: View {
     @Bindable var store: WorkspaceStore
     @Environment(\.openWindow) private var openWindow
@@ -98,68 +141,152 @@ private struct WorkspaceHeader: View {
     private var resetTitle: String {
         store.targets.count > 1 ? "把所选的 \(store.targets.count) 张照片复原成原图？" : "把这张照片复原成原图？"
     }
+
+    private func pickTool(_ name: String) {
+        if store.floatingEditOpen { store.closeFloatingEdit() }
+        store.inspectorTab = store.inspectorTab == name ? store.lastMainTab : name
+    }
+
+    private func toolChip(_ title: String, _ icon: String, _ isOn: Bool, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 10.5, weight: .medium))
+                Text(title).font(.system(size: 11.5, weight: isOn ? .semibold : .regular))
+            }
+            .foregroundStyle(isOn ? Color.white : Color(white: 0.72))
+            .padding(.horizontal, 8).frame(height: 24)
+            .background(isOn ? Color(white: 0.25) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(isOn ? Color.white.opacity(0.11) : Color.clear, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
     var body: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 8) {
-                Image(nsImage: NSApplication.shared.applicationIconImage)
-                    .resizable().interpolation(.high)
-                    .frame(width: 26, height: 26)
-                Text(AppIdentity.name).font(.system(size: 14.5, weight: .semibold))
-                    .fixedSize()
-            }
-            .frame(width: 158, alignment: .leading)
-            Divider().frame(height: 18)
-            HStack(spacing: 12) {
-                Button { store.showLibrary.toggle() } label: { Label("图集", systemImage: "sidebar.left") }
-                    .help("显示或隐藏图集栏")
-                Button { store.chooseImport() } label: { Label("添加照片", systemImage: "plus") }
-                    .disabled(store.controlsBlocked)
-                Divider().frame(height: 16)
+        HStack(spacing: 8) {
+            // 左侧预留红黄绿交通灯空间
+            Color.clear.frame(width: 68, height: 1)
+            HStack(spacing: 6) {
+                Button { store.showLibrary.toggle() } label: {
+                    Image(systemName: "sidebar.left").font(.system(size: 12.5))
+                        .foregroundStyle(store.showLibrary ? Color.white : Color(white: 0.68))
+                        .frame(width: 26, height: 24)
+                        .background(store.showLibrary ? Color(white: 0.23) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                }.help("显示或隐藏图集栏")
+                Button { store.chooseImport() } label: {
+                    Label("导入", systemImage: "plus").font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color(white: 0.80))
+                        .padding(.horizontal, 7).frame(height: 24)
+                        .background(Color(white: 0.18), in: RoundedRectangle(cornerRadius: 5))
+                }.disabled(store.controlsBlocked).help("添加照片或文件夹")
                 Button { store.showPhotoLive = true } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         if store.photoLiveState.running {
-                            Circle().fill(Color.green).frame(width: 6, height: 6)
+                            Circle().fill(Color.green).frame(width: 5.5, height: 5.5)
                         }
-                        Label(store.photoLiveState.running ? "照片直播中" : "照片直播", systemImage: "dot.radiowaves.left.and.right")
+                        Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: 11))
+                        Text(store.photoLiveState.running ? "直播中" : "照片直播").font(.system(size: 11.5))
                     }
-                }
-                .foregroundStyle(store.photoLiveState.running ? Color.white : Color.secondary)
-                .help("打开照片直播批量快修与热文件夹")
+                    .foregroundStyle(store.photoLiveState.running ? Color.white : Color(white: 0.68))
+                    .padding(.horizontal, 7).frame(height: 24)
+                    .background(store.photoLiveState.running ? Color(white: 0.22) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                }.help("打开照片直播批量快修与热文件夹")
             }
-            Spacer(minLength: 12)
+
+            Spacer(minLength: 8)
+
+            // 中央：画布核心工具组（直接融入唯一顶栏，省去整条 40px 二级栏）
+            if !store.photos.isEmpty && !store.showPhotoLiveReview {
+                HStack(spacing: 3) {
+                    toolChip("原图", "circle.lefthalf.filled", store.showOriginal, help: "按 \\ 切换整张原图") { store.toggleOriginal() }
+                    toolChip("对比", "rectangle.split.2x1", store.splitCompare && !store.grid,
+                             help: store.compareAvailable ? "拖动画面上的分隔线比较原图和调整后" : "请先完成当前工具") { store.toggleCompare() }
+                        .disabled(!store.compareAvailable)
+                    Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1, height: 14).padding(.horizontal, 3)
+                    toolChip("裁切", "crop.rotate", store.inspectorTab == "crop", help: "裁切、旋转与拉直") { pickTool("crop") }
+                        .disabled(store.controlsBlocked)
+                    toolChip("移除", "bandage", store.inspectorTab == "repair", help: "移除杂物") { pickTool("repair") }
+                        .disabled(store.controlsBlocked && store.inspectorTab != "repair")
+                    toolChip("抠图", "scissors", store.inspectorTab == "cutout", help: "主体抠图另存 PNG") { pickTool("cutout") }
+                        .disabled(store.controlsBlocked)
+                    toolChip("画质", "wand.and.stars", store.inspectorTab == "quality", help: "降噪与超分放大") { pickTool("quality") }
+                        .disabled(store.controlsBlocked)
+                    Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1, height: 14).padding(.horizontal, 3)
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) { store.cycleCanvasZoom() }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "magnifyingglass").font(.system(size: 10))
+                            Text(store.canvasZoom <= 1.05 ? "适应" : "\(Int(round(store.canvasZoom * 100)))%")
+                                .font(.system(size: 11)).monospacedDigit()
+                        }
+                        .foregroundStyle(store.canvasZoom > 1.05 ? Color.white : Color(white: 0.68))
+                        .padding(.horizontal, 7).frame(height: 24)
+                        .background(store.canvasZoom > 1.05 ? Color(white: 0.25) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                    }.disabled(store.grid || store.current == nil).help("点击或双击照片缩放查看细节")
+                    HStack(spacing: 1) {
+                        Button { store.grid = false } label: {
+                            Image(systemName: "rectangle").font(.system(size: 10.5))
+                                .foregroundStyle(!store.grid ? Color.white : Color(white: 0.56))
+                                .frame(width: 24, height: 22)
+                                .background(!store.grid ? Color(white: 0.25) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
+                        }
+                        Button { store.closeFloatingEdit(); store.grid = true; store.refreshGrid() } label: {
+                            Image(systemName: "square.grid.2x2").font(.system(size: 10.5))
+                                .foregroundStyle(store.grid ? Color.white : Color(white: 0.56))
+                                .frame(width: 24, height: 22)
+                                .background(store.grid ? Color(white: 0.25) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
+                        }
+                    }
+                    .padding(2)
+                    .background(Color(white: 0.13), in: RoundedRectangle(cornerRadius: 6))
+                    .disabled(store.inspectorTab == "repair")
+                    .help("单张／网格预览")
+                }
+                .disabled(store.current?.isMissing == true)
+            }
+
+            Spacer(minLength: 8)
+
+            // 右侧：撤销重做历史 + 导出
             if !store.photos.isEmpty {
-                HStack(spacing: 6) {
-                    Button { store.undo() } label: { Label("撤销", systemImage: "arrow.uturn.backward") }
-                        .help("撤销上一步（⌘Z）").disabled(!store.canUndo || store.undoBlocked)
-                    Button { store.redo() } label: { Label("重做", systemImage: "arrow.uturn.forward") }
+                HStack(spacing: 2) {
+                    Button { store.undo() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 24, height: 24) }
+                        .help("撤销（⌘Z）").disabled(!store.canUndo || store.undoBlocked)
+                    Button { store.redo() } label: { Image(systemName: "arrow.uturn.forward").frame(width: 24, height: 24) }
                         .help("重做（⇧⌘Z）").disabled(!store.canRedo || store.redoBlocked)
-                    Button { showingHistory.toggle() } label: { Label("历史", systemImage: "clock.arrow.circlepath") }
-                        .help("查看调整历史")
+                    Button { showingHistory.toggle() } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 24, height: 24) }
+                        .help("调整历史")
                         .popover(isPresented: $showingHistory, arrowEdge: .bottom) {
                             HistoryPanel(store: store).frame(width: 260, height: 350)
                         }
-                    Button { showingReset = true } label: { Label("复原", systemImage: "arrow.counterclockwise") }
-                        .help("把照片恢复成导入时的原图").disabled(store.targets.isEmpty || store.controlsBlocked)
-                }.labelStyle(.titleAndIcon)
-                    .alert(resetTitle, isPresented: $showingReset) {
-                        Button("复原原图") { store.resetToOriginal() }
-                        Button("取消", role: .cancel) {}
-                    } message: {
-                        Text("会去掉调色、移除杂物、AI 生成的版本和画质设置，换回导入时的原图。复原后可以用「撤销」找回。")
-                    }
-                Divider().frame(height: 18)
+                    Button { showingReset = true } label: { Image(systemName: "arrow.counterclockwise").frame(width: 24, height: 24) }
+                        .help("复原成原图").disabled(store.targets.isEmpty || store.controlsBlocked)
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Color(white: 0.74))
+                .alert(resetTitle, isPresented: $showingReset) {
+                    Button("复原原图") { store.resetToOriginal() }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text("会去掉调色、移除杂物、AI 生成的版本和画质设置，换回导入时的原图。复原后可以用「撤销」找回。")
+                }
+                Button { store.showExportOptions = true } label: {
+                    Text("导出 \(store.targets.count) 张")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 11).frame(height: 25)
+                        .background(Color(red: 0.19, green: 0.43, blue: 0.60), in: RoundedRectangle(cornerRadius: 6))
+                }
+                .disabled(store.targets.isEmpty || store.controlsBlocked)
+                .help("导出所选照片（⇧⌘E）")
             }
-            Button { store.settingsTab = "general" } label: {
-                Image(systemName: "gearshape").font(.system(size: 13.5))
-            }
-            .foregroundStyle(.secondary)
-            .help("打开设置（配置对话模型、即梦与 Gemini 密钥）")
-            if !store.photos.isEmpty {
-                Button("导出 \(store.targets.count) 张…") { store.showExportOptions = true }
-                    .buttonStyle(.borderedProminent).controlSize(.small).disabled(store.targets.isEmpty || store.controlsBlocked)
-            }
-        }.padding(.leading, 14).padding(.trailing, 16).frame(height: 48).background(Color(white: 0.13))
-        .buttonStyle(.borderless)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 42)
+        .background(Color(white: 0.115))
+        .buttonStyle(.plain)
     }
 }
 

@@ -368,24 +368,30 @@ struct AIEditPanel: View {
 
     private var compactBody: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // 1. 编辑范围（找回原有整张／参考标记双卡与标注明细提示）
+            // 1. 编辑范围（克制中性分段条 + 即梦 6 工具常驻一眼可见）
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
-                    Text("编辑范围").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text("编辑范围").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color(white: 0.62))
                     Spacer()
                     if hasSelection {
                         let strokes = store.selectionParts.filter { !$0.subtract && !$0.isNumberedAIMarker }.count
                         Text("标记 \(marks) · 选区 \(strokes) · 批注 \(store.aiAnnotations.count)")
-                            .font(.caption2.monospacedDigit()).foregroundStyle(Color(red: 0.56, green: 0.86, blue: 1))
+                            .font(.system(size: 10.5).monospacedDigit()).foregroundStyle(Color(red: 0.56, green: 0.86, blue: 1))
                     }
                 }
-                SegmentedChoice(options: [
-                    .init(value: false, title: "整张照片", icon: "photo", detail: "按整张重绘"),
-                    .init(value: true, title: "参考标记", icon: "viewfinder", detail: "按标记与批注")
-                ], selection: $onlySelection, height: 46, disabled: store.controlsBlocked)
-                if onlySelection {
+                HStack(spacing: 2) {
+                    scopeButton("整张照片", icon: "photo", active: !onlySelection) { onlySelection = false }
+                    scopeButton("参考标记", icon: "viewfinder", active: onlySelection) { onlySelection = true }
+                }
+                .padding(2)
+                .background(Color(white: 0.10), in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.06), lineWidth: 1))
+                .disabled(store.controlsBlocked)
+
+                if store.supportsJimengSelection || onlySelection {
                     inlineMarkingTools
-                } else if hasSelection {
+                }
+                if !onlySelection && hasSelection {
                     HStack(spacing: 6) {
                         Text("当前改整张，已有标记不参与生成。").font(.caption2).foregroundStyle(.secondary)
                         Button("清除标记") { store.clearRepairSelection(); store.clearAnnotations() }
@@ -606,6 +612,20 @@ struct AIEditPanel: View {
         }
     }
 
+    private func scopeButton(_ title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 10.5))
+                Text(title).font(.system(size: 11.5, weight: active ? .semibold : .regular))
+            }
+            .frame(maxWidth: .infinity).frame(height: 25)
+            .foregroundStyle(active ? Color.white : Color(white: 0.64))
+            .background(active ? Color(white: 0.24) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(active ? Color.white.opacity(0.10) : Color.clear, lineWidth: 1))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
     /// 右栏内嵌的即梦／选区标注工具箱：紧贴「参考标记」与输入框，不再和照片底部分家。
     private var inlineMarkingTools: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -613,6 +633,7 @@ struct AIEditPanel: View {
                 ForEach(compactQuickTools) { tool in
                     let active = store.repairEnabled && store.selectionForAI && store.repairTool == tool.id
                     Button {
+                        onlySelection = true
                         store.openAISelection()
                         store.repairTool = tool.id
                     } label: {
@@ -621,9 +642,9 @@ struct AIEditPanel: View {
                             Text(tool.title).font(.system(size: 11, weight: active ? .semibold : .regular))
                         }
                         .frame(maxWidth: .infinity).frame(height: 26)
-                        .foregroundStyle(active ? Color.white : Color(white: 0.78))
-                        .background(active ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color(white: 0.21), in: RoundedRectangle(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(active ? ToolAccent.blue.border.opacity(0.6) : .white.opacity(0.06), lineWidth: 1))
+                        .foregroundStyle(active ? Color.white : Color(white: 0.74))
+                        .background(active ? Color(white: 0.27) : Color(white: 0.18), in: RoundedRectangle(cornerRadius: 5))
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(active ? Color(red: 0.42, green: 0.74, blue: 0.94).opacity(0.65) : .white.opacity(0.05), lineWidth: 1))
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain).help(tool.tip)
                 }
