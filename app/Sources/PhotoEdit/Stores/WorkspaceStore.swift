@@ -74,6 +74,7 @@ final class WorkspaceStore {
     var canvasZoom: CGFloat = 1.0
     var canvasPan: CGSize = .zero
     var requestedAdjustSubTab: String? = nil
+    var preferredImageServiceInSettings: String? = nil
     var filmstripCollapsed = UserDefaults.standard.bool(forKey: "suitone.filmstripCollapsed") {
         didSet { UserDefaults.standard.set(filmstripCollapsed, forKey: "suitone.filmstripCollapsed") }
     }

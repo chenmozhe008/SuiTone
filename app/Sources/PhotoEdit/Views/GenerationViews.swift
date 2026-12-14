@@ -144,6 +144,9 @@ struct ImageServiceSheet: View {
     @State private var confirmingDelete = false
     @State private var discoveredModels: [String] = []
     @State private var notice: String?
+    @State private var testing = false
+    @State private var testOK: Bool?
+    @State private var testDetail: String?
     private var modelChoice: Binding<String> {
         Binding(get: { manualModel ? "\u{0}manual" : (model.isEmpty ? service?.defaultModel ?? "" : model) },
                 set: { if $0 == "\u{0}manual" { manualModel = true } else { model = $0; manualModel = false } })
@@ -205,14 +208,26 @@ struct ImageServiceSheet: View {
                         .buttonStyle(.link).font(.callout)
                 }.padding(.horizontal, 24)
             }
-            Text(notice ?? "密钥保存在本机钥匙串。出图按服务商标准计费。保存时不会调用服务，出图能力要等第一次真正生成后才算验证过。")
+            Text(notice ?? "密钥保存在本机钥匙串。出图按服务商标准计费。可点击下方「测试连接」验证密钥与网络是否连通（不扣生图费用）。")
                 .font(.callout)
                 .foregroundStyle(notice == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.orange))
                 .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 24)
+            if let detail = testDetail {
+                HStack(spacing: 8) {
+                    Image(systemName: testOK == true ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(testOK == true ? Color.green : Color.orange)
+                    Text(detail).font(.callout)
+                        .foregroundStyle(testOK == true ? Color.green : Color.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background((testOK == true ? Color.green : Color.orange).opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                .padding(.horizontal, 24).padding(.top, 10)
+            }
             HStack(spacing: 12) {
                 if selected != "mock" && savedKey {
                     Button(role: .destructive) { confirmingDelete = true } label: {
-                        // 暗红底 + 白字：暗色界面里红色文字会糊在灰底上，白字红底才看得清，破坏性也一眼分明。
                         HStack(spacing: 6) {
                             Image(systemName: "trash").font(.callout)
                             Text("删除密钥").font(.callout.weight(.medium))
@@ -225,6 +240,21 @@ struct ImageServiceSheet: View {
                     }.buttonStyle(.plain)
                         .help("删掉这台电脑上保存的密钥（存在钥匙串里），模型选择保留")
                 }
+                Button {
+                    runConnectionTest()
+                } label: {
+                    HStack(spacing: 6) {
+                        if testing { ProgressView().controlSize(.small) }
+                        else { Image(systemName: "network") }
+                        Text(testing ? "正在测试…" : "测试连接")
+                    }
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(Color.white.opacity(0.90))
+                    .padding(.horizontal, 12).padding(.vertical, 5.5)
+                    .background(Color(white: 0.24), in: RoundedRectangle(cornerRadius: 6.5))
+                    .overlay(RoundedRectangle(cornerRadius: 6.5).stroke(Color.white.opacity(0.12), lineWidth: 1))
+                }.buttonStyle(.plain)
+                    .disabled(testing || selected.isEmpty || (selected != "mock" && key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !savedKey))
                 Spacer()
                 Button("取消", action: done).keyboardShortcut(.cancelAction)
                 Button("保存") {
@@ -237,7 +267,13 @@ struct ImageServiceSheet: View {
             }.padding(24)
         }
         .onAppear {
-            selected = store.imageServices.contains { $0.id == store.imageService } ? store.imageService : (store.imageServices.first?.id ?? "")
+            if let preferred = store.preferredImageServiceInSettings,
+               store.imageServices.contains(where: { $0.id == preferred }) {
+                selected = preferred
+                store.preferredImageServiceInSettings = nil
+            } else {
+                selected = store.imageServices.contains { $0.id == store.imageService } ? store.imageService : (store.imageServices.first?.id ?? "")
+            }
             model = store.imageModels[selected] ?? ""
             storedKey = UserDefaults.standard.bool(forKey: "imageKeySaved." + selected)
             refreshImageModels()
@@ -245,7 +281,7 @@ struct ImageServiceSheet: View {
         .onChange(of: selected) { _, id in
             key = ""; manualModel = false; model = store.imageModels[id] ?? ""
             storedKey = UserDefaults.standard.bool(forKey: "imageKeySaved." + id)
-            notice = nil; confirmingDelete = false; discoveredModels = []
+            notice = nil; testOK = nil; testDetail = nil; confirmingDelete = false; discoveredModels = []
             refreshImageModels()
         }
         .alert("删除这台的 \(service?.title ?? "服务") 密钥？", isPresented: $confirmingDelete) {
@@ -257,6 +293,35 @@ struct ImageServiceSheet: View {
             Button("取消", role: .cancel) { }
         } message: {
             Text("删除后这台电脑上不再保存这个密钥，需要重新粘贴才能出图。已经生成的图片不受影响，模型选择也会保留。")
+        }
+    }
+
+    private func runConnectionTest() {
+        guard !testing else { return }
+        testing = true
+        testOK = nil
+        testDetail = nil
+        let targetService = selected
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let secret = trimmed.isEmpty ? (Keychain.read("image." + targetService) ?? "") : trimmed
+        let chosenModel = model.trimmingCharacters(in: .whitespaces).isEmpty ? (service?.defaultModel ?? "") : model
+        Task {
+            defer { testing = false }
+            struct TestResult: Decodable { var ok: Bool; var detail: String }
+            do {
+                let res: TestResult = try await store.engine.request("image-test", body: [
+                    "service": targetService, "api_key": secret, "model": chosenModel
+                ])
+                if selected == targetService {
+                    testOK = res.ok
+                    testDetail = res.detail
+                }
+            } catch {
+                if selected == targetService {
+                    testOK = false
+                    testDetail = error.localizedDescription
+                }
+            }
         }
     }
 }

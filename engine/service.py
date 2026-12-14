@@ -1440,6 +1440,9 @@ def serve(root, token, watch_stdin=True):
                 if self.path=='/image-models':
                     from jimeng_edit import list_image_models
                     return self.response(200,list_image_models(data.get('api_key', '')))
+                if self.path=='/image-test':
+                    from image_edit import test_image_connection
+                    return self.response(200,test_image_connection(data.get('service',''),data.get('api_key',''),data.get('model','')))
                 if self.path=='/assistant-models':
                     from api_providers import list_models
                     return self.response(200,list_models(data))

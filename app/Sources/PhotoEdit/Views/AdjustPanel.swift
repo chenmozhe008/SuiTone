@@ -18,7 +18,7 @@ struct AdjustPanel: View {
     @State private var expanded: Set<String> = ["light", "color"]
     @State private var curvesExpanded = true
     @State private var mixExpanded = false
-    @State private var wheelsExpanded = false
+    @State private var wheelsExpanded = true
     @State private var sharpExpanded = false
 
     init(store: WorkspaceStore) {
@@ -232,17 +232,66 @@ struct AdjustPanel: View {
                             Rectangle().fill(Color.black.opacity(0.55)).frame(height: 1)
                             ColorAdjustmentTools(store: store, mixExpanded: $mixExpanded, wheelsExpanded: $wheelsExpanded)
                             Rectangle().fill(Color.black.opacity(0.55)).frame(height: 1)
-                            DisclosureGroup("锐化", isExpanded: $sharpExpanded) {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    Button(store.sharpDetailPoint == nil ? "100% 预览" : "返回整图", systemImage: "magnifyingglass") {
-                                        if store.sharpDetailPoint == nil { store.startSharpDetail() }
-                                        else { store.stopSharpDetail() }
-                                    }.controlSize(.small).disabled(store.current?.ready != true)
-                                    slider("数量", \.sharpenAmount, 0...1.5, reset: 0, inspectDetail: true) { String(format: "%.0f", $0 * 100) }
-                                    slider("半径", \.sharpenRadius, 0.5...3, reset: 1, inspectDetail: true) { String(format: "%.1f", $0) }
-                                    slider("细节", \.sharpenDetail, 0...1, reset: 0.25, inspectDetail: true) { String(format: "%.0f", $0 * 100) }
-                                    slider("边缘", \.sharpenMask, 0...1, reset: 0, inspectDetail: true) { String(format: "%.0f", $0 * 100) }
-                                }.padding(.top, 8)
+                            VStack(alignment: .leading, spacing: 0) {
+                                let sharpEdited = (store.current?.parameters.sharpenAmount ?? 0) > 0.01
+                                HStack(spacing: 6) {
+                                    Button {
+                                        withAnimation(.easeOut(duration: 0.16)) { sharpExpanded.toggle() }
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(Color(white: 0.56))
+                                                .rotationEffect(.degrees(sharpExpanded ? 90 : 0))
+                                                .frame(width: 12)
+                                            Text("锐化")
+                                                .font(.system(size: 13, weight: .semibold))
+                                                .foregroundStyle(Color.white.opacity(0.90))
+                                            if sharpEdited {
+                                                Circle().fill(ToolAccent.blue.border).frame(width: 5, height: 5)
+                                            }
+                                            Spacer(minLength: 0)
+                                        }
+                                        .frame(height: 36)
+                                        .contentShape(Rectangle())
+                                    }.buttonStyle(.plain)
+                                    if sharpEdited {
+                                        Button {
+                                            store.change("重置锐化") {
+                                                $0.sharpenAmount = 0; $0.sharpenRadius = 1; $0.sharpenDetail = 0.25; $0.sharpenMask = 0
+                                            }
+                                        } label: {
+                                            Image(systemName: "arrow.counterclockwise")
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundStyle(Color(white: 0.68))
+                                                .frame(width: 24, height: 24)
+                                                .contentShape(Rectangle())
+                                        }.buttonStyle(.plain).help("重置锐化")
+                                    }
+                                }
+                                if sharpExpanded {
+                                    VStack(alignment: .leading, spacing: 9) {
+                                        let inspecting = store.sharpDetailPoint != nil
+                                        Button {
+                                            if inspecting { store.stopSharpDetail() }
+                                            else { store.startSharpDetail() }
+                                        } label: {
+                                            HStack(spacing: 5) {
+                                                Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .semibold))
+                                                Text(inspecting ? "返回整图" : "100% 细节预览").font(.system(size: 12, weight: .medium))
+                                            }
+                                            .foregroundStyle(Color.white.opacity(inspecting ? 1 : 0.90))
+                                            .padding(.horizontal, 10).frame(height: 27)
+                                            .background(inspecting ? AnyShapeStyle(ToolAccent.blue.fill) : AnyShapeStyle(Color(white: 0.22)),
+                                                        in: RoundedRectangle(cornerRadius: 6.5))
+                                            .overlay(RoundedRectangle(cornerRadius: 6.5).stroke(inspecting ? ToolAccent.blue.border.opacity(0.8) : Color.white.opacity(0.11), lineWidth: 1))
+                                        }.buttonStyle(.plain).disabled(store.current?.ready != true)
+                                        slider("数量", \.sharpenAmount, 0...1.5, reset: 0, inspectDetail: true) { String(format: "%.0f", $0 * 100) }
+                                        slider("半径", \.sharpenRadius, 0.5...3, reset: 1, inspectDetail: true) { String(format: "%.1f", $0) }
+                                        slider("细节", \.sharpenDetail, 0...1, reset: 0.25, inspectDetail: true) { String(format: "%.0f", $0 * 100) }
+                                        slider("边缘", \.sharpenMask, 0...1, reset: 0, inspectDetail: true) { String(format: "%.0f", $0 * 100) }
+                                    }.padding(.top, 4).padding(.bottom, 10)
+                                }
                             }.onChange(of: sharpExpanded) { _, open in if !open { store.stopSharpDetail() } }
                                 .id(ToneControlDestination.sharpen)
                         }.padding(12)

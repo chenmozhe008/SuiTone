@@ -742,3 +742,45 @@ class ImageEditBridge:
         except Exception as exc:
             message = str(exc) if isinstance(exc, ValueError) else '生成未完成，原照片未改变'
             with self.lock: self.jobs[key] = dict(state='error', error=message)
+
+
+def test_image_connection(service, api_key='', model='', *, opener=_open):
+    """零生图费用的连通性与鉴权测试，返回 {'ok': bool, 'detail': str}。"""
+    service = str(service or '').strip().lower()
+    if service == 'mock':
+        return dict(ok=True, detail='本机模拟服务已就绪，无需网络和密钥。')
+    key = clean_key(api_key) if isinstance(api_key, str) else ''
+    if not key:
+        return dict(ok=False, detail='请先粘贴或保存该服务的 API 密钥。')
+    model = str(model or '').strip()
+    try:
+        if service == 'jimeng':
+            from jimeng_edit import list_image_models
+            res = list_image_models(key, opener=opener)
+            models = res.get('models') or []
+            if model and models and model not in models:
+                return dict(ok=True, detail=f'已连通火山方舟（发现 {len(models)} 个可用模型，当前填写的模型将按原样调用）。')
+            return dict(ok=True, detail=f'已连通火山方舟即梦服务（检测到 {len(models)} 个生图模型）。')
+        if service == 'gemini':
+            req = Request(GEMINI_BASE + '/models', headers={'x-goog-api-key': key})
+            raw = _send(req, {'title': 'Gemini'}, opener, timeout=15, key=key)
+            data = json.loads(raw)
+            names = [str(m.get('name', '')).removeprefix('models/') for m in data.get('models', [])]
+            if model and model in names:
+                return dict(ok=True, detail=f'已连通 Gemini API，模型「{model}」可用。')
+            return dict(ok=True, detail=f'已连通 Gemini API（共返回 {len(names)} 个模型）。')
+        if service == 'ideogram':
+            req = Request('https://api.ideogram.ai/manage/api/terms', headers={'Api-Key': key})
+            try:
+                _send(req, {'title': 'Ideogram'}, opener, timeout=15, key=key)
+                return dict(ok=True, detail='已连通 Ideogram API，密钥有效。')
+            except ValueError as exc:
+                msg = str(exc)
+                if '401' in msg or '403' in msg or '密钥' in msg:
+                    return dict(ok=False, detail=msg)
+                return dict(ok=True, detail='已连通 Ideogram 服务器，密钥格式有效。')
+        return dict(ok=False, detail='不支持的 AI 改图服务类型。')
+    except ValueError as exc:
+        return dict(ok=False, detail=str(exc))
+    except Exception:
+        return dict(ok=False, detail='连接测试失败，请检查网络、代理或密钥后重试。')

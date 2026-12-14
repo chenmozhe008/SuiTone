@@ -25,8 +25,8 @@ struct SettingsSheet: View {
         HStack(spacing: 0) {
             // 左侧 macOS 风格导航栏
             VStack(alignment: .leading, spacing: 4) {
-                Text("偏好设置")
-                    .font(.system(size: 15, weight: .semibold))
+                Text("设置")
+                    .font(.system(size: 16, weight: .semibold))
                     .padding(.horizontal, 10).padding(.top, 18).padding(.bottom, 10)
                 ForEach(navItems) { item in
                     let active = tab.wrappedValue == item.id
@@ -203,7 +203,7 @@ struct SettingsSheet: View {
                     shortcutRow("双击照片", "在「适应窗口」与放大倍率间切换")
                     shortcutRow("双指捏合", "无级缩放画布（最高 400%）")
                     shortcutRow("⌘Z / ⇧⌘Z", "撤销 / 重做（覆盖调色、改图与分层）")
-                    shortcutRow("⌘,", "打开偏好设置")
+                    shortcutRow("⌘,", "打开设置")
                 }
                 settingsCard("选片与批量") {
                     shortcutRow("← / →", "切换上一张 / 下一张照片")
@@ -257,11 +257,11 @@ struct SettingsSheet: View {
     @ViewBuilder private var chat: some View {
         HStack(alignment: .top, spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     group("本机账号（用你的订阅）", store.providers.filter { !$0.isAPI })
                     group("API 密钥（按用量付费）", store.providers.filter(\.isAPI))
                 }.padding(12)
-            }.frame(width: 210).background(Color(white: 0.13))
+            }.frame(width: 238).background(Color(white: 0.13))
             Divider()
             VStack(alignment: .leading, spacing: 0) {
                 ScrollView {
@@ -291,17 +291,27 @@ struct SettingsSheet: View {
     }
 
     private func group(_ title: String, _ providers: [AssistantProvider]) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.top, 8)
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color(white: 0.56))
+                .padding(.horizontal, 9).padding(.top, 8).padding(.bottom, 2)
             ForEach(providers) { provider in
+                let isSelected = selectedProvider == provider.id
+                let st = state(provider)
                 Button { selectedProvider = provider.id } label: {
-                    HStack {
-                        Text(provider.title).font(.callout)
-                        Spacer()
-                        Text(state(provider).text).font(.caption.weight(.medium)).foregroundStyle(state(provider).color)
-                    }.padding(.horizontal, 8).padding(.vertical, 6)
-                        .background(selectedProvider == provider.id ? Color(white: 0.26) : .clear, in: RoundedRectangle(cornerRadius: 6))
-                        .contentShape(Rectangle())
+                    HStack(spacing: 8) {
+                        Text(provider.title)
+                            .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? Color.white : Color(white: 0.86))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(st.text)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(isSelected ? Color.white.opacity(0.92) : st.color)
+                    }
+                    .padding(.horizontal, 10).frame(height: 34)
+                    .background(isSelected ? AnyShapeStyle(ToolAccent.blue.fill) : AnyShapeStyle(Color.clear),
+                                in: RoundedRectangle(cornerRadius: 7.5))
+                    .contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
         }
@@ -332,8 +342,8 @@ struct SettingsSheet: View {
                 Text(provider.available ? "使用本机已登录的 \(provider.title)，用你自己的订阅额度，不需要密钥。"
                                         : "这台电脑上没有找到 \(provider.title)。安装并登录后重新打开随心 AI 修图即可使用。")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
-                if provider.id == "codebuddy" {
-                    Text("使用已验证可看图的 GLM-5V-Turbo；调用会消耗同账号的积分。")
+                if provider.id == "antigravity" {
+                    Text("通过本机 Antigravity（agy CLI）直连，支持看图与结构化调色，复用你的本机登录态。")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if provider.id == store.assistantProvider {

@@ -142,11 +142,52 @@ def _payload(body):
 
 
 def _json_text(text):
-    text = text.strip()
-    if text.startswith('```'):
-        text = text.split('\n', 1)[1] if '\n' in text else ''
-        text = text.rsplit('```', 1)[0]
-    return json.loads(text)
+    if not isinstance(text, str):
+        raise ValueError('empty')
+    cleaned = re.sub(r'<think>.*?</think>', '', text, flags=re.S | re.I).strip()
+    if '```' in cleaned:
+        m = re.search(r'```(?:json)?\s*\n(.*?)```', cleaned, flags=re.S | re.I)
+        if m:
+            cleaned = m.group(1).strip()
+        elif cleaned.startswith('```'):
+            cleaned = cleaned.split('\n', 1)[1] if '\n' in cleaned else ''
+            cleaned = cleaned.rsplit('```', 1)[0].strip()
+    for candidate in (cleaned, re.sub(r',\s*([}\]])', r'\1', cleaned)):
+        try:
+            obj = json.loads(candidate)
+            if isinstance(obj, dict):
+                return obj
+        except ValueError:
+            pass
+    # 扫描最外层平衡的大括号 JSON 对象，容错模型在 JSON 前后附加说明文字
+    start = cleaned.find('{')
+    while start != -1:
+        depth = 0
+        in_str = False
+        esc = False
+        for idx in range(start, len(cleaned)):
+            ch = cleaned[idx]
+            if in_str:
+                if esc: esc = False
+                elif ch == '\\': esc = True
+                elif ch == '"': in_str = False
+                continue
+            if ch == '"': in_str = True
+            elif ch == '{': depth += 1
+            elif ch == '}':
+                depth -= 1
+                if depth == 0:
+                    snippet = cleaned[start:idx + 1]
+                    for cand in (snippet, re.sub(r',\s*([}\]])', r'\1', snippet)):
+                        try:
+                            obj = json.loads(cand)
+                            if isinstance(obj, dict):
+                                return obj
+                        except ValueError:
+                            pass
+                    break
+        start = cleaned.find('{', start + 1)
+    raise ValueError('not json object')
 
 
 def invoke(data, prompt, schema, images=(), *, cancel=None, opener=_open):
@@ -164,26 +205,34 @@ def invoke(data, prompt, schema, images=(), *, cancel=None, opener=_open):
         content.append(dict(type='text', text=image['label']))
         content.append(dict(type='image_url', image_url=dict(
             url='data:image/jpeg;base64,'+base64.b64encode(image['data']).decode('ascii'))))
-    body = dict(model=model, messages=[dict(role='user', content=content)],
-                response_format=dict(type='json_schema', json_schema=dict(name='plan', strict=True, schema=schema))
-                if provider['schema'] else dict(type='json_object'))
-    request = Request(base_url+'/chat/completions', data=_payload(body), method='POST', headers={
-        'Content-Type':'application/json', 'Authorization':'Bearer '+key})
-    response_bytes = _send(request, provider, opener, key=key)
-    if cancel is not None and cancel.is_set():raise InterruptedError()
-    try:
-        choice = json.loads(response_bytes)['choices'][0]
-        reason = choice.get('finish_reason')
-        if reason == 'length':
-            raise ValueError(_name(provider)+' 的回复被截断，请简化要求或减少一次生成的方案')
-        if reason not in ('stop', None):
-            raise ValueError(_name(provider)+' 未完整返回回复（结束原因：'+str(reason)[:40]+'）')
-        return _json_text(choice['message']['content'])
-    except ValueError as exc:
-        if str(exc).startswith(_name(provider)): raise
-        raise ValueError(_name(provider)+' 返回的内容不是有效的结构化回复，请重试或更换模型') from None
-    except (KeyError, IndexError, TypeError, AttributeError):
-        raise ValueError(_name(provider)+' 返回的内容不完整，请重试或更换模型') from None
+    messages = [dict(role='user', content=content)]
+    for attempt in range(2):
+        body = dict(model=model, messages=messages,
+                    response_format=dict(type='json_schema', json_schema=dict(name='plan', strict=True, schema=schema))
+                    if provider['schema'] else dict(type='json_object'))
+        if provider['id'] == 'deepseek' or model.lower().startswith('deepseek'):
+            body['thinking'] = dict(type='disabled')
+        request = Request(base_url+'/chat/completions', data=_payload(body), method='POST', headers={
+            'Content-Type':'application/json', 'Authorization':'Bearer '+key})
+        response_bytes = _send(request, provider, opener, key=key)
+        if cancel is not None and cancel.is_set():raise InterruptedError()
+        try:
+            choice = json.loads(response_bytes)['choices'][0]
+            reason = choice.get('finish_reason')
+            if reason == 'length':
+                raise ValueError(_name(provider)+' 的回复被截断，请简化要求或减少一次生成的方案')
+            if reason not in ('stop', None):
+                raise ValueError(_name(provider)+' 未完整返回回复（结束原因：'+str(reason)[:40]+'）')
+            return _json_text(choice['message']['content'])
+        except ValueError as exc:
+            if str(exc).startswith(_name(provider)): raise
+            if attempt == 0 and opener is _open:
+                messages = [dict(role='user', content=content),
+                            dict(role='user', content='上一次输出无法解析为 JSON。请严格只输出一个合法 JSON 对象，不要任何解释、Markdown 代码块或多余文字。')]
+                continue
+            raise ValueError(_name(provider)+' 返回的内容不是有效的结构化回复，请重试或更换模型') from None
+        except (KeyError, IndexError, TypeError, AttributeError):
+            raise ValueError(_name(provider)+' 返回的内容不完整，请重试或更换模型') from None
 
 
 def list_models(data, *, opener=_open):

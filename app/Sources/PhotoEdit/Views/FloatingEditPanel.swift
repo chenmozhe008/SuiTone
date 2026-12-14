@@ -7,16 +7,13 @@ struct AIEditWorkspacePanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                subTab("AI 改图", icon: "sparkles", layers: false)
+            HStack(spacing: 4) {
+                subTab("生成与改图", icon: "sparkles", layers: false)
                 subTab("分层画布", icon: "square.3.layers.3d", layers: true)
-                Spacer(minLength: 4)
-                Text(store.floatingEditLayers ? "拖动照片移动主体" : "直接点照片即可标记")
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
-            .padding(.horizontal, 12).frame(height: 38)
-            .background(Color(white: 0.14))
-            Divider()
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color(white: 0.125))
+            Rectangle().fill(Color.black.opacity(0.68)).frame(height: 1)
             ScrollView {
                 Group {
                     if store.floatingEditLayers {
@@ -45,12 +42,24 @@ struct AIEditWorkspacePanel: View {
                 store.openAISelection()
             }
         } label: {
-            Label(title, systemImage: icon)
-                .font(.caption.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Color.white : Color(white: 0.72))
-                .padding(.horizontal, 9).frame(height: 25)
-                .background(selected ? Color(white: 0.25) : .clear, in: RoundedRectangle(cornerRadius: 6))
-                .contentShape(Rectangle())
+            VStack(spacing: 0) {
+                HStack(spacing: 5.5) {
+                    Image(systemName: icon)
+                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? (layers ? ToolAccent.blue.text : ToolAccent.ai.text) : Color(white: 0.58))
+                    Text(title)
+                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Color.white : Color(white: 0.70))
+                }
+                .frame(maxWidth: .infinity).frame(height: 32)
+                Rectangle()
+                    .fill(selected ? (layers ? ToolAccent.blue.border : ToolAccent.ai.border) : Color.clear)
+                    .frame(height: 2)
+                    .padding(.horizontal, 14)
+            }
+            .background(selected ? Color(white: 0.22) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(selected ? Color.white.opacity(0.08) : Color.clear, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 7))
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -77,7 +86,7 @@ struct CanvasContextualBar: View {
                 BarTool(id: "lasso", title: "圈选", icon: "lasso", tip: "沿边缘圈一圈，松手闭合"),
                 BarTool(id: "ink", title: "涂画", icon: "pencil.tip", tip: "在画面上画线说明修改方向"),
                 BarTool(id: "arrow", title: "箭头", icon: "arrow.up.right", tip: "拖出箭头指出修改位置"),
-                BarTool(id: "text", title: "文字", icon: "textformat", tip: "双击空白写批注文字"),
+                BarTool(id: "text", title: "文字", icon: "character.textbox", tip: "双击空白写批注文字"),
             ]
         }
         return [

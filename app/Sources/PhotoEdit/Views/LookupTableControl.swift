@@ -66,7 +66,10 @@ struct LookupTableControl: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+            Text("三维 LUT (.cube)")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.90))
+            HStack(spacing: 8) {
                 Menu {
                     if !active.isEmpty {
                         Button("移除当前 LUT") {
@@ -89,11 +92,28 @@ struct LookupTableControl: View {
                         }
                     }
                 } label: {
-                    Text(saved.first { $0.id == active }?.name ?? (active.isEmpty ? "不使用 LUT" : "未找到原 LUT"))
-                        .lineLimit(1).truncationMode(.middle)
-                }.disabled(saved.isEmpty && active.isEmpty).frame(maxWidth: .infinity)
+                    HStack(spacing: 6) {
+                        Text(saved.first { $0.id == active }?.name ?? (active.isEmpty ? "不使用 LUT" : "未找到原 LUT"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle((saved.isEmpty && active.isEmpty) ? Color(white: 0.48) : Color.white.opacity(0.88))
+                            .lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color(white: 0.56))
+                    }
+                    .padding(.horizontal, 10).frame(height: 28).frame(maxWidth: .infinity)
+                    .background(Color(white: 0.19), in: RoundedRectangle(cornerRadius: 6.5))
+                    .overlay(RoundedRectangle(cornerRadius: 6.5).stroke(Color.white.opacity(0.09), lineWidth: 1))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .disabled(saved.isEmpty && active.isEmpty)
+                .frame(maxWidth: .infinity)
+
                 if loading { ProgressView().controlSize(.small) }
-                Button("导入 LUT…") {
+
+                Button {
                     guard let target = store.current else { return }
                     let panel = NSOpenPanel()
                     panel.title = "为当前照片导入三维 LUT"
@@ -102,7 +122,19 @@ struct LookupTableControl: View {
                     panel.canChooseDirectories = false
                     guard panel.runModal() == .OK, let url = panel.url else { return }
                     run { _ = try await store.importLookupTable(url, expected: target) }
-                }.controlSize(.small).fixedSize().accessibilityIdentifier("import-cube")
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "square.and.arrow.down").font(.system(size: 11, weight: .medium))
+                        Text("导入 LUT…").font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundStyle(Color.white.opacity(0.90))
+                    .padding(.horizontal, 10).frame(height: 28)
+                    .background(Color(white: 0.22), in: RoundedRectangle(cornerRadius: 6.5))
+                    .overlay(RoundedRectangle(cornerRadius: 6.5).stroke(Color.white.opacity(0.11), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .accessibilityIdentifier("import-cube")
             }.disabled(loading).help("从 .cube 文件导入。仅应用于当前照片，之后可在其他照片上复用。")
             if let failure { Text(failure).foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true) }
             if !active.isEmpty {
