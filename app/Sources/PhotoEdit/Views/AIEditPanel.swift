@@ -368,25 +368,21 @@ struct AIEditPanel: View {
 
     private var compactBody: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // 1. 编辑范围（克制中性分段条 + 即梦 6 工具常驻一眼可见）
-            VStack(alignment: .leading, spacing: 7) {
+            // 1. 编辑范围（双行高质感卡片 + 即梦 6 工具常驻一眼可见）
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("编辑范围").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color(white: 0.62))
+                    Text("编辑范围").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color(white: 0.72))
                     Spacer()
                     if hasSelection {
                         let strokes = store.selectionParts.filter { !$0.subtract && !$0.isNumberedAIMarker }.count
                         Text("标记 \(marks) · 选区 \(strokes) · 批注 \(store.aiAnnotations.count)")
-                            .font(.system(size: 10.5).monospacedDigit()).foregroundStyle(Color(red: 0.56, green: 0.86, blue: 1))
+                            .font(.system(size: 11).monospacedDigit()).foregroundStyle(Color(red: 0.56, green: 0.86, blue: 1))
                     }
                 }
-                HStack(spacing: 2) {
-                    scopeButton("整张照片", icon: "photo", active: !onlySelection) { onlySelection = false }
-                    scopeButton("参考标记", icon: "viewfinder", active: onlySelection) { onlySelection = true }
-                }
-                .padding(2)
-                .background(Color(white: 0.10), in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.06), lineWidth: 1))
-                .disabled(store.controlsBlocked)
+                SegmentedChoice(options: [
+                    .init(value: false, title: "整张照片", icon: "photo", detail: "按整张重新画"),
+                    .init(value: true, title: "参考标记", icon: "viewfinder", detail: "按标记与批注生成")
+                ], selection: $onlySelection, height: 54, disabled: store.controlsBlocked)
 
                 if store.supportsJimengSelection || onlySelection {
                     inlineMarkingTools
@@ -637,15 +633,21 @@ struct AIEditPanel: View {
                         store.openAISelection()
                         store.repairTool = tool.id
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: tool.icon).font(.system(size: 10.5, weight: .medium))
-                            Text(tool.title).font(.system(size: 11, weight: active ? .semibold : .regular))
+                        HStack(spacing: 5) {
+                            Image(systemName: tool.icon).font(.system(size: 11.5, weight: .medium))
+                            Text(tool.title).font(.system(size: 12, weight: active ? .semibold : .medium))
                         }
-                        .frame(maxWidth: .infinity).frame(height: 29)
-                        .foregroundStyle(active ? Color.white : Color(white: 0.74))
-                        .background(active ? Color(white: 0.27) : Color(white: 0.18), in: RoundedRectangle(cornerRadius: 5))
-                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(active ? Color(red: 0.42, green: 0.74, blue: 0.94).opacity(0.65) : .white.opacity(0.05), lineWidth: 1))
-                        .contentShape(Rectangle())
+                        .frame(maxWidth: .infinity).frame(height: 33)
+                        .foregroundStyle(active ? Color.white : Color(white: 0.78))
+                        .background {
+                            if active {
+                                RoundedRectangle(cornerRadius: 7).fill(ToolAccent.blue.fill)
+                            } else {
+                                RoundedRectangle(cornerRadius: 7).fill(Color(white: 0.19))
+                            }
+                        }
+                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(active ? ToolAccent.blue.border.opacity(0.75) : .white.opacity(0.06), lineWidth: 1))
+                        .contentShape(RoundedRectangle(cornerRadius: 7))
                     }.buttonStyle(.plain).help(tool.tip)
                 }
             }
@@ -734,7 +736,7 @@ struct AIEditPanel: View {
                 QuickTool(id: "lasso", title: "圈选", icon: "lasso", tip: "沿边缘圈一圈，松手闭合"),
                 QuickTool(id: "ink", title: "涂画", icon: "pencil.tip", tip: "画线示意修改方向"),
                 QuickTool(id: "arrow", title: "箭头", icon: "arrow.up.right", tip: "拖出箭头指出修改位置"),
-                QuickTool(id: "text", title: "文字", icon: "textformat", tip: "双击画面写批注文字"),
+                QuickTool(id: "text", title: "文字", icon: "character.textbox", tip: "双击画面写批注文字"),
             ]
         }
         return [
@@ -759,11 +761,11 @@ struct AIEditPanel: View {
                             if hasSelection { onlySelection = true }
                         }
                     } label: {
-                        VStack(spacing: 2) {
-                            Image(systemName: tool.icon).font(.system(size: 11, weight: .medium))
-                            Text(tool.title).font(.system(size: 9.5))
+                        VStack(spacing: 2.5) {
+                            Image(systemName: tool.icon).font(.system(size: 11.5, weight: .medium))
+                            Text(tool.title).font(.system(size: 11, weight: active ? .semibold : .medium))
                         }
-                        .frame(maxWidth: .infinity).frame(height: 32)
+                        .frame(maxWidth: .infinity).frame(height: 36)
                         .foregroundStyle(active ? Color.white : Color(white: 0.78))
                         .background(active ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color(white: 0.20), in: RoundedRectangle(cornerRadius: 6))
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(active ? ToolAccent.blue.border.opacity(0.6) : Color.white.opacity(0.06)))
@@ -832,9 +834,9 @@ struct AIEditPanel: View {
             }
         } else if store.repairTool == "brush" {
             HStack(spacing: 8) {
-                Text("笔刷").font(.caption2).foregroundStyle(.secondary)
-                Slider(value: $store.brushSize, in: 0.005...0.08).controlSize(.small)
-                Text("\(Int(store.brushSize * 1000))").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                Text("笔刷").font(.caption2).foregroundStyle(.secondary).frame(width: 28, alignment: .leading)
+                ProSliderTrack(value: $store.brushSize, range: 0.005...0.08, title: "笔刷", reset: 0.025, onEnd: {})
+                Text("\(Int(store.brushSize * 1000))").font(.caption2.monospacedDigit()).foregroundStyle(.secondary).frame(width: 24, alignment: .trailing)
             }
         }
     }

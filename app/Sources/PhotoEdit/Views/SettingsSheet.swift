@@ -48,11 +48,6 @@ struct SettingsSheet: View {
                     }.buttonStyle(.plain)
                 }
                 Spacer()
-                Button("完成", action: close)
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.cancelAction)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 6).padding(.bottom, 14)
             }
             .padding(.horizontal, 10)
             .frame(width: 176)
@@ -62,15 +57,18 @@ struct SettingsSheet: View {
 
             // 右侧内容区
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
+                HStack(spacing: 10) {
                     Text(navItems.first(where: { $0.id == tab.wrappedValue })?.title ?? "设置")
                         .font(.title3.weight(.semibold))
-                    Spacer()
                     if tab.wrappedValue == "chat" || tab.wrappedValue == "image" {
                         badge
                     }
+                    Spacer()
+                    Button("完成", action: close)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.cancelAction)
                 }
-                .padding(.horizontal, 22).padding(.top, 18).padding(.bottom, 12)
+                .padding(.horizontal, 22).padding(.top, 16).padding(.bottom, 12)
                 Divider()
 
                 switch tab.wrappedValue {
@@ -99,17 +97,16 @@ struct SettingsSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 settingsCard("画布外观与衬底") {
-                    HStack {
+                    VStack(alignment: .leading, spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("画布背景明暗").font(.callout.weight(.medium))
                             Text("深炭黑衬底能更好地判断照片暗部层次与色彩准确度。").font(.caption).foregroundStyle(.secondary)
                         }
-                        Spacer()
-                        Picker("", selection: $store.canvasBackdrop) {
-                            Text("深炭黑").tag("charcoal")
-                            Text("中性深灰").tag("neutral")
-                            Text("柔和灰").tag("soft")
-                        }.pickerStyle(.segmented).labelsHidden().frame(width: 210)
+                        SegmentedChoice(options: [
+                            .init(value: "charcoal", title: "深炭黑"),
+                            .init(value: "neutral", title: "中性深灰"),
+                            .init(value: "soft", title: "柔和灰")
+                        ], selection: $store.canvasBackdrop, height: 34)
                     }
                     Divider().opacity(0.4)
                     Toggle("在调整页顶部显示实时 RGB 直方图", isOn: $store.showHistogram)
@@ -117,31 +114,29 @@ struct SettingsSheet: View {
                 }
 
                 settingsCard("清晰度与缩放") {
-                    HStack {
+                    VStack(alignment: .leading, spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("工作预览清晰度").font(.callout.weight(.medium))
                             Text("拖动滑块时采用 1080px 流畅代理，松手后自动切换为下方高清预览（新导入或重启后生效）。")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
-                        Spacer()
-                        Picker("", selection: $store.previewEdge) {
-                            Text("极速 1200px").tag(1200)
-                            Text("高清 1800px").tag(1800)
-                            Text("超清 2400px").tag(2400)
-                        }.pickerStyle(.segmented).labelsHidden().frame(width: 250)
+                        SegmentedChoice(options: [
+                            .init(value: 1200, title: "极速 1200px"),
+                            .init(value: 1800, title: "高清 1800px"),
+                            .init(value: 2400, title: "超清 2400px")
+                        ], selection: $store.previewEdge, height: 34)
                     }
                     Divider().opacity(0.4)
-                    HStack {
+                    VStack(alignment: .leading, spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("双击照片缩放倍率").font(.callout.weight(.medium))
                             Text("在画布上双击照片时，快速在「适应窗口」与此倍率间切换。").font(.caption).foregroundStyle(.secondary)
                         }
-                        Spacer()
-                        Picker("", selection: $store.doubleClickZoom) {
-                            Text("150%").tag(1.5)
-                            Text("200%").tag(2.0)
-                            Text("300%").tag(3.0)
-                        }.pickerStyle(.segmented).labelsHidden().frame(width: 190)
+                        SegmentedChoice(options: [
+                            .init(value: 1.5, title: "150%"),
+                            .init(value: 2.0, title: "200%"),
+                            .init(value: 3.0, title: "300%")
+                        ], selection: $store.doubleClickZoom, height: 34)
                     }
                 }
             }.padding(22)
@@ -154,17 +149,16 @@ struct SettingsSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 settingsCard("默认导出参数") {
-                    HStack {
-                        Text("输出格式").font(.callout)
-                        Spacer()
-                        Picker("", selection: Binding(
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("输出格式").font(.callout.weight(.medium))
+                        SegmentedChoice(options: [
+                            .init(value: "jpeg", title: "JPEG"),
+                            .init(value: "png", title: "PNG"),
+                            .init(value: "psd", title: "PSD 分层")
+                        ], selection: Binding(
                             get: { store.exportOptions.format ?? "jpeg" },
                             set: { store.exportOptions.format = $0 }
-                        )) {
-                            Text("JPEG").tag("jpeg")
-                            Text("PNG").tag("png")
-                            Text("TIFF").tag("tiff")
-                        }.pickerStyle(.segmented).labelsHidden().frame(width: 200)
+                        ), height: 34)
                     }
                     Divider().opacity(0.4)
                     HStack {

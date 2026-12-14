@@ -75,27 +75,27 @@ struct PhotoLiveSheet: View {
                     }
                     HStack {
                         Text("保纹理匀肤").frame(width: 72, alignment: .leading)
-                        Slider(value: Binding(
+                        ProSliderTrack(value: Binding(
                             get: { settings.recipes[selectedScene.rawValue]?["portrait_smooth"] ?? 0 },
                             set: { v in
                                 var r = settings.recipes[selectedScene.rawValue] ?? [:]
-                                r["portrait_smooth"] = v
+                                r["portrait_smooth"] = (v * 20).rounded() / 20
                                 settings.recipes[selectedScene.rawValue] = r
                             }
-                        ), in: 0...0.6, step: 0.05).controlSize(.small)
+                        ), range: 0...0.6, title: "保纹理匀肤", reset: 0, onEnd: {})
                         Text("\(Int(((settings.recipes[selectedScene.rawValue]?["portrait_smooth"] ?? 0) * 100).rounded()))%")
                             .font(.caption.monospacedDigit()).frame(width: 34, alignment: .trailing)
                     }
                     HStack {
                         Text("淡化瑕疵").frame(width: 72, alignment: .leading)
-                        Slider(value: Binding(
+                        ProSliderTrack(value: Binding(
                             get: { settings.recipes[selectedScene.rawValue]?["portrait_spots"] ?? 0 },
                             set: { v in
                                 var r = settings.recipes[selectedScene.rawValue] ?? [:]
-                                r["portrait_spots"] = v
+                                r["portrait_spots"] = (v * 20).rounded() / 20
                                 settings.recipes[selectedScene.rawValue] = r
                             }
-                        ), in: 0...0.6, step: 0.05).controlSize(.small)
+                        ), range: 0...0.6, title: "淡化瑕疵", reset: 0, onEnd: {})
                         Text("\(Int(((settings.recipes[selectedScene.rawValue]?["portrait_spots"] ?? 0) * 100).rounded()))%")
                             .font(.caption.monospacedDigit()).frame(width: 34, alignment: .trailing)
                     }
@@ -234,8 +234,10 @@ struct PhotoLiveReviewPanel: View {
                                     .foregroundStyle(.secondary)
                                     .onTapGesture(count: 2) { exposure = 0 }
                                     .help("双击归零")
-                                Slider(value: $exposure, in: -0.5...0.5, step: 0.05)
-                                    .controlSize(.small)
+                                ProSliderTrack(value: Binding(
+                                    get: { exposure },
+                                    set: { exposure = ($0 * 20).rounded() / 20 }
+                                ), range: -0.5...0.5, title: "曝光微调", reset: 0, onEnd: {})
                                     .frame(width: 130)
                                     .accessibilityLabel("交付前微调曝光")
                                 Text(String(format: "%+.2f", exposure))

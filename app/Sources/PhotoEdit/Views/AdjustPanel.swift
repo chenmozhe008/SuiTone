@@ -44,6 +44,18 @@ struct AdjustPanel: View {
             + (store.current?.parameters.manualMasks.keys.sorted() ?? [])
     }
 
+    private func regionIcon(_ key: String) -> String {
+        switch key {
+        case "subject": return "viewfinder"
+        case "sky": return "cloud.sun"
+        case "water": return "water.waves"
+        case "land": return "mountain.2"
+        case "person": return "person"
+        case "background": return "rectangle.on.rectangle"
+        default: return "lasso"
+        }
+    }
+
     private func regionTitle(_ key: String) -> String {
         guard key.hasPrefix("selection-"), let keys = store.current?.parameters.manualMasks.keys.sorted(),
               let index = keys.firstIndex(of: key) else { return RegionNames.title(key) }
@@ -82,6 +94,18 @@ struct AdjustPanel: View {
                 }
                 .onChange(of: store.localRegion) { _, region in
                     if region != nil { subTab = .local }
+                }
+                .onChange(of: store.requestedAdjustSubTab, initial: true) { _, req in
+                    guard let req else { return }
+                    switch req {
+                    case "style": subTab = .style
+                    case "basic": subTab = .basic
+                    case "pro": subTab = .pro
+                    case "portrait": if showPortraitTab { subTab = .portrait }
+                    case "local": subTab = .local
+                    default: break
+                    }
+                    store.requestedAdjustSubTab = nil
                 }
                 .onChange(of: store.currentID) { _, _ in
                     forceShowPortrait = false
@@ -132,21 +156,28 @@ struct AdjustPanel: View {
                     if tab != .local { store.localRegion = nil }
                     subTab = tab
                 } label: {
-                    HStack(spacing: 3) {
-                        Text(tab.rawValue)
-                        if tabHasEdits(tab) {
-                            Circle().fill(ToolAccent.blue.border).frame(width: 4, height: 4)
+                    VStack(spacing: 0) {
+                        HStack(spacing: 4) {
+                            Text(tab.rawValue)
+                            if tabHasEdits(tab) {
+                                Circle().fill(ToolAccent.blue.border).frame(width: 5, height: 5)
+                            }
                         }
+                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Color.white : Color(white: 0.70))
+                        .frame(maxWidth: .infinity).frame(height: 32)
+                        Rectangle()
+                            .fill(selected ? ToolAccent.blue.border : Color.clear)
+                            .frame(height: 2)
+                            .padding(.horizontal, 10)
                     }
-                    .font(.caption.weight(selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Color.white : Color(white: 0.72))
-                    .frame(maxWidth: .infinity).frame(height: 26)
-                    .background(selected ? Color(white: 0.25) : .clear, in: RoundedRectangle(cornerRadius: 6))
-                    .contentShape(Rectangle())
+                    .background(selected ? Color(white: 0.22) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(selected ? Color.white.opacity(0.08) : Color.clear, lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: 7))
                 }.buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 5)
+        .padding(.horizontal, 10).padding(.vertical, 6)
         .background(Color(white: 0.125))
     }
 
@@ -542,18 +573,44 @@ struct AdjustPanel: View {
     private func regionChips(selected: String?) -> some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
             ForEach(availableRegions, id: \.self) { region in
+                let isSelected = selected == region
+                let edited = store.current?.parameters.local[region].map({ !$0.isNeutral }) == true
+                let tint = Self.regionColor[region] ?? ToolAccent.blue.text
                 Button { store.selectLocalRegion(region) } label: {
-                    HStack(spacing: 6) {
-                        Circle().fill(Self.regionColor[region] ?? .gray).frame(width: 8, height: 8)
-                        Text(regionTitle(region)).font(.callout)
-                        if store.current?.parameters.local[region].map({ !$0.isNeutral }) == true {
-                            Image(systemName: "circle.fill").font(.system(size: 4)).foregroundStyle(.secondary)
-                        }
+                    HStack(spacing: 8) {
+                        Image(systemName: regionIcon(region))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(isSelected ? Color.white : tint)
+                            .frame(width: 26, height: 26)
+                            .background(
+                                isSelected ? Color.white.opacity(0.18) : tint.opacity(0.15),
+                                in: RoundedRectangle(cornerRadius: 6.5)
+                            )
+                        Text(regionTitle(region))
+                            .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? Color.white : Color(white: 0.90))
+                            .lineLimit(1)
                         Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                    }.padding(.horizontal, 11).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(selected == region ? Color(red: 0.24, green: 0.31, blue: 0.48) : Color(white: 0.22), in: RoundedRectangle(cornerRadius: 7))
-                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(selected == region ? Color(red: 0.36, green: 0.55, blue: 1) : .clear, lineWidth: 1.5))
+                        if edited {
+                            Circle().fill(ToolAccent.blue.border).frame(width: 5.5, height: 5.5)
+                        }
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(isSelected ? Color.white.opacity(0.75) : Color(white: 0.48))
+                    }
+                    .padding(.horizontal, 10).frame(height: 42).frame(maxWidth: .infinity, alignment: .leading)
+                    .background {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: 9).fill(ToolAccent.blue.fill)
+                        } else {
+                            RoundedRectangle(cornerRadius: 9).fill(Color(white: 0.195))
+                        }
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9)
+                            .stroke(isSelected ? ToolAccent.blue.border.opacity(0.85) : Color.white.opacity(0.07), lineWidth: 1)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 9))
                 }.buttonStyle(.plain)
                     .onHover { inside in
                         if inside {

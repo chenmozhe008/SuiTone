@@ -191,7 +191,9 @@ struct CullSheet: View {
             Text(detail).font(.callout).foregroundStyle(.secondary).padding(.leading, 22)
             HStack(spacing: 8) {
                 Text("宽松").font(.callout).foregroundStyle(.secondary)
-                Slider(value: value, in: 0...1).disabled(!isOn.wrappedValue)
+                ProSliderTrack(value: value, range: 0...1, title: title, reset: 0.5, onEnd: {})
+                    .disabled(!isOn.wrappedValue)
+                    .opacity(isOn.wrappedValue ? 1 : 0.45)
                 Text("严格").font(.callout).foregroundStyle(.secondary)
             }.padding(.leading, 22)
         }
@@ -213,7 +215,7 @@ struct CullSheet: View {
                 Picker("排列方式", selection: $groupByScene) {
                     Text("按场景分组").tag(true)
                     Text("按原顺序").tag(false)
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 210)
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
                 if let filter = activeSceneFilter {
                     Text("当前仅显示：\(CullMetrics.sceneTitle(filter))（\(analyzed.count) 张）")

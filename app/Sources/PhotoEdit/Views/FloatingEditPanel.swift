@@ -165,7 +165,8 @@ struct CanvasContextualBar: View {
             }.padding(.horizontal, 2)
         } else if store.repairEnabled && store.repairTool == "brush" {
             Divider().frame(height: 16).padding(.horizontal, 2)
-            Slider(value: $store.brushSize, in: 0.005...0.08).controlSize(.mini).frame(width: 68)
+            ProSliderTrack(value: $store.brushSize, range: 0.005...0.08, title: "笔刷", reset: 0.025, onEnd: {})
+                .frame(width: 68)
                 .help("笔刷大小")
         }
 

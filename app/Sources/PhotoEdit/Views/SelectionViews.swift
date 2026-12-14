@@ -97,7 +97,7 @@ struct SelectionToolsCard: View {
             if store.repairTool == "brush" {
                 HStack(spacing: 10) {
                     Text("笔刷").font(.callout).foregroundStyle(.secondary)
-                    Slider(value: $store.brushSize, in: 0.005...0.08).controlSize(.small)
+                    ProSliderTrack(value: $store.brushSize, range: 0.005...0.08, title: "笔刷", reset: 0.025, onEnd: {})
                     Text("\(Int(store.brushSize * 1000))").font(.callout).monospacedDigit()
                         .foregroundStyle(.secondary).frame(width: 30, alignment: .trailing)
                 }

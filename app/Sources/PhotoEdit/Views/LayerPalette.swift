@@ -123,12 +123,12 @@ struct LayerPalette: View {
         HStack {
             if let layer = store.activeLayer {
                 Text("\(Int(((scale ?? layer.scale)*100).rounded()))%").monospacedDigit().frame(minWidth: 35)
-                Slider(value: Binding(get: { scale ?? layer.scale }, set: { scale = $0 }), in: 0.25...2, onEditingChanged: { editing in
-                    if !editing, let value = scale {
+                ProSliderTrack(value: Binding(get: { scale ?? layer.scale }, set: { scale = $0 }), range: 0.25...2, title: "缩放图层", reset: 1.0) {
+                    if let value = scale {
                         store.editLayer(layer.id, title: "缩放图层") { $0.scale = value; $0.move(dx: 0, dy: 0) }
                         scale = nil
                     }
-                }).accessibilityLabel("缩放图层").frame(minWidth: 55).controlSize(.small)
+                }.accessibilityLabel("缩放图层").frame(minWidth: 55)
                     .onChange(of: layer.id) { _, _ in scale = nil }
             }
             Menu {

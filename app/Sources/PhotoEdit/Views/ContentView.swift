@@ -15,16 +15,16 @@ struct ContentView: View {
     }
     private func tbChip(_ title: String, _ icon: String, _ isOn: Bool, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4.5) {
                 Image(systemName: icon).font(.system(size: 11.5, weight: .medium))
                 Text(title).font(.system(size: 12, weight: isOn ? .semibold : .regular)).fixedSize()
             }
             .fixedSize()
-            .foregroundStyle(isOn ? Color.white : Color(white: 0.78))
-            .padding(.horizontal, 8).frame(height: 28)
-            .background(isOn ? Color(white: 0.28) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(isOn ? Color.white.opacity(0.14) : Color.clear, lineWidth: 1))
-            .contentShape(Rectangle())
+            .foregroundStyle(isOn ? Color.white : Color(white: 0.80))
+            .padding(.horizontal, 9).frame(height: 26)
+            .background(isOn ? Color(red: 0.20, green: 0.49, blue: 0.75).opacity(0.85) : Color.clear, in: Capsule())
+            .overlay(Capsule().stroke(isOn ? Color.white.opacity(0.22) : Color.clear, lineWidth: 1))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .help(help)
@@ -89,12 +89,12 @@ struct ContentView: View {
             }
             ToolbarItem(placement: .principal) {
                 if !store.photos.isEmpty && !store.showPhotoLiveReview {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3) {
                         tbChip("原图", "circle.lefthalf.filled", store.showOriginal, help: "按 \\ 切换原图") { store.toggleOriginal() }
                         tbChip("对比", "rectangle.split.2x1", store.splitCompare && !store.grid,
                                help: store.compareAvailable ? "拖动分隔线对比原图与调整后" : "请先完成当前工具") { store.toggleCompare() }
                             .disabled(!store.compareAvailable)
-                        Divider().frame(height: 16).padding(.horizontal, 2)
+                        Divider().frame(height: 14).padding(.horizontal, 3)
                         tbChip("裁切", "crop.rotate", store.inspectorTab == "crop", help: "裁切、旋转与拉直") { pickTool("crop") }
                             .disabled(store.controlsBlocked)
                         tbChip("移除", "bandage", store.inspectorTab == "repair", help: "移除杂物") { pickTool("repair") }
@@ -103,39 +103,49 @@ struct ContentView: View {
                             .disabled(store.controlsBlocked)
                         tbChip("画质", "wand.and.stars", store.inspectorTab == "quality", help: "降噪与超分放大") { pickTool("quality") }
                             .disabled(store.controlsBlocked)
-                        Divider().frame(height: 16).padding(.horizontal, 2)
+                    }
+                    .padding(.horizontal, 4)
+                    .fixedSize()
+                    .disabled(store.current?.isMissing == true)
+                }
+            }
+            ToolbarItem(placement: .automatic) {
+                if !store.photos.isEmpty && !store.showPhotoLiveReview {
+                    HStack(spacing: 6) {
                         Button {
                             withAnimation(.easeOut(duration: 0.16)) { store.cycleCanvasZoom() }
                         } label: {
                             HStack(spacing: 4) {
-                                Image(systemName: "magnifyingglass").font(.system(size: 11))
+                                Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium))
                                 Text(store.canvasZoom <= 1.05 ? "适应" : "\(Int(round(store.canvasZoom * 100)))%")
-                                    .font(.system(size: 11.5)).monospacedDigit()
+                                    .font(.system(size: 11.5, weight: .medium)).monospacedDigit()
                             }
-                            .foregroundStyle(store.canvasZoom > 1.05 ? Color.white : Color(white: 0.78))
-                            .padding(.horizontal, 8).frame(height: 28)
-                            .background(store.canvasZoom > 1.05 ? Color(white: 0.28) : Color(white: 0.18), in: RoundedRectangle(cornerRadius: 6))
+                            .foregroundStyle(store.canvasZoom > 1.05 ? Color.white : Color(white: 0.84))
+                            .padding(.horizontal, 9).frame(height: 26)
+                            .background(store.canvasZoom > 1.05 ? Color(red: 0.20, green: 0.49, blue: 0.75) : Color(white: 0.22), in: Capsule())
                         }.buttonStyle(.plain).disabled(store.grid || store.current == nil)
                             .help("点击或双击照片缩放查看细节（⌘0 适应 / ⌘1 200%）")
                         HStack(spacing: 2) {
                             Button { store.grid = false } label: {
-                                Image(systemName: "rectangle").font(.system(size: 11.5))
+                                Image(systemName: "rectangle").font(.system(size: 11.5, weight: .medium))
                                     .foregroundStyle(!store.grid ? Color.white : Color(white: 0.58))
-                                    .frame(width: 28, height: 24)
-                                    .background(!store.grid ? Color(white: 0.28) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                                    .frame(width: 28, height: 22)
+                                    .background(!store.grid ? Color(white: 0.30) : Color.clear, in: Capsule())
                             }.buttonStyle(.plain)
                             Button { store.closeFloatingEdit(); store.grid = true; store.refreshGrid() } label: {
-                                Image(systemName: "square.grid.2x2").font(.system(size: 11.5))
+                                Image(systemName: "square.grid.2x2").font(.system(size: 11.5, weight: .medium))
                                     .foregroundStyle(store.grid ? Color.white : Color(white: 0.58))
-                                    .frame(width: 28, height: 24)
-                                    .background(store.grid ? Color(white: 0.28) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                                    .frame(width: 28, height: 22)
+                                    .background(store.grid ? Color(white: 0.30) : Color.clear, in: Capsule())
                             }.buttonStyle(.plain)
                         }
                         .padding(2)
-                        .background(Color(white: 0.15), in: RoundedRectangle(cornerRadius: 7))
+                        .background(Color(white: 0.16), in: Capsule())
                         .disabled(store.inspectorTab == "repair")
                         .help("单张／网格预览")
                     }
+                    .padding(.horizontal, 4)
+                    .fixedSize()
                     .disabled(store.current?.isMissing == true)
                 }
             }
@@ -165,7 +175,7 @@ struct ContentView: View {
         } message: {
             Text("会去掉调色、移除杂物、AI 生成的版本和画质设置，换回导入时的原图。复原后可以用「撤销」找回。")
         }
-        .tint(Color(white: 0.8))
+        .tint(Color(red: 0.20, green: 0.49, blue: 0.75))
         // 裁切页按回车＝点「确定」：SwiftUI 的 default action 在有 ScrollView 的右栏里
         // 经常抢不到，直接接键盘事件最稳。
         .background(ReturnKeyCatcher { event in
@@ -248,257 +258,6 @@ private struct InspectorSplitter: View {
                 .onEnded { _ in dragStart = nil }
         )
         .help("左右拖动调整右栏宽度")
-    }
-}
-
-/// 单层融框专业顶栏（42px）：红黄绿灯融于左侧，消除双层重复标题栏，左控图集/直播、中控画布工具、右控撤销/导出。
-private struct WorkspaceHeader: View {
-    @Bindable var store: WorkspaceStore
-    @Environment(\.openWindow) private var openWindow
-    @State private var showingReset = false
-    @State private var showingHistory = false
-    private var resetTitle: String {
-        store.targets.count > 1 ? "把所选的 \(store.targets.count) 张照片复原成原图？" : "把这张照片复原成原图？"
-    }
-
-    private func pickTool(_ name: String) {
-        if store.floatingEditOpen { store.closeFloatingEdit() }
-        store.inspectorTab = store.inspectorTab == name ? store.lastMainTab : name
-    }
-
-    private func toolChip(_ title: String, _ icon: String, _ isOn: Bool, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 10.5, weight: .medium))
-                Text(title).font(.system(size: 11.5, weight: isOn ? .semibold : .regular))
-            }
-            .foregroundStyle(isOn ? Color.white : Color(white: 0.72))
-            .padding(.horizontal, 8).frame(height: 24)
-            .background(isOn ? Color(white: 0.25) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(isOn ? Color.white.opacity(0.11) : Color.clear, lineWidth: 1))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            // 左侧预留红黄绿交通灯空间
-            Color.clear.frame(width: 68, height: 1)
-            HStack(spacing: 6) {
-                Button { store.showLibrary.toggle() } label: {
-                    Image(systemName: "sidebar.left").font(.system(size: 12.5))
-                        .foregroundStyle(store.showLibrary ? Color.white : Color(white: 0.68))
-                        .frame(width: 26, height: 24)
-                        .background(store.showLibrary ? Color(white: 0.23) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                }.help("显示或隐藏图集栏")
-                Button { store.chooseImport() } label: {
-                    Label("导入", systemImage: "plus").font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color(white: 0.80))
-                        .padding(.horizontal, 7).frame(height: 24)
-                        .background(Color(white: 0.18), in: RoundedRectangle(cornerRadius: 5))
-                }.disabled(store.controlsBlocked).help("添加照片或文件夹")
-                Button { store.showPhotoLive = true } label: {
-                    HStack(spacing: 4) {
-                        if store.photoLiveState.running {
-                            Circle().fill(Color.green).frame(width: 5.5, height: 5.5)
-                        }
-                        Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: 11))
-                        Text(store.photoLiveState.running ? "直播中" : "照片直播").font(.system(size: 11.5))
-                    }
-                    .foregroundStyle(store.photoLiveState.running ? Color.white : Color(white: 0.68))
-                    .padding(.horizontal, 7).frame(height: 24)
-                    .background(store.photoLiveState.running ? Color(white: 0.22) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                }.help("打开照片直播批量快修与热文件夹")
-            }
-
-            Spacer(minLength: 8)
-
-            // 中央：画布核心工具组（直接融入唯一顶栏，省去整条 40px 二级栏）
-            if !store.photos.isEmpty && !store.showPhotoLiveReview {
-                HStack(spacing: 3) {
-                    toolChip("原图", "circle.lefthalf.filled", store.showOriginal, help: "按 \\ 切换整张原图") { store.toggleOriginal() }
-                    toolChip("对比", "rectangle.split.2x1", store.splitCompare && !store.grid,
-                             help: store.compareAvailable ? "拖动画面上的分隔线比较原图和调整后" : "请先完成当前工具") { store.toggleCompare() }
-                        .disabled(!store.compareAvailable)
-                    Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1, height: 14).padding(.horizontal, 3)
-                    toolChip("裁切", "crop.rotate", store.inspectorTab == "crop", help: "裁切、旋转与拉直") { pickTool("crop") }
-                        .disabled(store.controlsBlocked)
-                    toolChip("移除", "bandage", store.inspectorTab == "repair", help: "移除杂物") { pickTool("repair") }
-                        .disabled(store.controlsBlocked && store.inspectorTab != "repair")
-                    toolChip("抠图", "scissors", store.inspectorTab == "cutout", help: "主体抠图另存 PNG") { pickTool("cutout") }
-                        .disabled(store.controlsBlocked)
-                    toolChip("画质", "wand.and.stars", store.inspectorTab == "quality", help: "降噪与超分放大") { pickTool("quality") }
-                        .disabled(store.controlsBlocked)
-                    Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1, height: 14).padding(.horizontal, 3)
-                    Button {
-                        withAnimation(.easeOut(duration: 0.16)) { store.cycleCanvasZoom() }
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "magnifyingglass").font(.system(size: 10))
-                            Text(store.canvasZoom <= 1.05 ? "适应" : "\(Int(round(store.canvasZoom * 100)))%")
-                                .font(.system(size: 11)).monospacedDigit()
-                        }
-                        .foregroundStyle(store.canvasZoom > 1.05 ? Color.white : Color(white: 0.68))
-                        .padding(.horizontal, 7).frame(height: 24)
-                        .background(store.canvasZoom > 1.05 ? Color(white: 0.25) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                    }.disabled(store.grid || store.current == nil).help("点击或双击照片缩放查看细节")
-                    HStack(spacing: 1) {
-                        Button { store.grid = false } label: {
-                            Image(systemName: "rectangle").font(.system(size: 10.5))
-                                .foregroundStyle(!store.grid ? Color.white : Color(white: 0.56))
-                                .frame(width: 24, height: 22)
-                                .background(!store.grid ? Color(white: 0.25) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
-                        }
-                        Button { store.closeFloatingEdit(); store.grid = true; store.refreshGrid() } label: {
-                            Image(systemName: "square.grid.2x2").font(.system(size: 10.5))
-                                .foregroundStyle(store.grid ? Color.white : Color(white: 0.56))
-                                .frame(width: 24, height: 22)
-                                .background(store.grid ? Color(white: 0.25) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
-                        }
-                    }
-                    .padding(2)
-                    .background(Color(white: 0.13), in: RoundedRectangle(cornerRadius: 6))
-                    .disabled(store.inspectorTab == "repair")
-                    .help("单张／网格预览")
-                }
-                .disabled(store.current?.isMissing == true)
-            }
-
-            Spacer(minLength: 8)
-
-            // 右侧：撤销重做历史 + 导出
-            if !store.photos.isEmpty {
-                HStack(spacing: 2) {
-                    Button { store.undo() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 24, height: 24) }
-                        .help("撤销（⌘Z）").disabled(!store.canUndo || store.undoBlocked)
-                    Button { store.redo() } label: { Image(systemName: "arrow.uturn.forward").frame(width: 24, height: 24) }
-                        .help("重做（⇧⌘Z）").disabled(!store.canRedo || store.redoBlocked)
-                    Button { showingHistory.toggle() } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 24, height: 24) }
-                        .help("调整历史")
-                        .popover(isPresented: $showingHistory, arrowEdge: .bottom) {
-                            HistoryPanel(store: store).frame(width: 260, height: 350)
-                        }
-                    Button { showingReset = true } label: { Image(systemName: "arrow.counterclockwise").frame(width: 24, height: 24) }
-                        .help("复原成原图").disabled(store.targets.isEmpty || store.controlsBlocked)
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(Color(white: 0.74))
-                .alert(resetTitle, isPresented: $showingReset) {
-                    Button("复原原图") { store.resetToOriginal() }
-                    Button("取消", role: .cancel) {}
-                } message: {
-                    Text("会去掉调色、移除杂物、AI 生成的版本和画质设置，换回导入时的原图。复原后可以用「撤销」找回。")
-                }
-                Button { store.showExportOptions = true } label: {
-                    Text("导出 \(store.targets.count) 张")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 11).frame(height: 25)
-                        .background(Color(red: 0.19, green: 0.43, blue: 0.60), in: RoundedRectangle(cornerRadius: 6))
-                }
-                .disabled(store.targets.isEmpty || store.controlsBlocked)
-                .help("导出所选照片（⇧⌘E）")
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 42)
-        .background(Color(white: 0.115))
-        .buttonStyle(.plain)
-    }
-}
-
-private struct CanvasHeader: View {
-    @Bindable var store: WorkspaceStore
-    @ViewBuilder private func toolButtons(spacing: CGFloat, group: Int = 0) -> some View {
-        HStack(spacing: spacing) {
-            if group != 2 {
-            chip("原图", "circle.lefthalf.filled", store.showOriginal, help: "按 \\ 切换整张原图") { store.toggleOriginal() }
-            chip("对比", "rectangle.split.2x1", store.splitCompare && !store.grid,
-                 help: store.compareAvailable ? "拖动画面上的分隔线比较原图和调整后" : "请先完成当前工具，再查看对比") { store.toggleCompare() }
-                .disabled(!store.compareAvailable)
-            Divider().frame(height: 18)
-            chip("裁切", "crop.rotate", store.inspectorTab == "crop", help: "裁切、旋转与翻转") { pick("crop") }
-                .disabled(store.controlsBlocked)
-            }
-            if group != 1 {
-            chip("移除", "bandage", store.inspectorTab == "repair", help: "移除杂物") { pick("repair") }
-                .disabled(store.controlsBlocked && store.inspectorTab != "repair")
-            chip("抠图", "scissors", store.inspectorTab == "cutout", help: "抠出照片中的主体，另存透明 PNG") { pick("cutout") }
-                .disabled(store.controlsBlocked)
-            chip("画质", "wand.and.stars", store.inspectorTab == "quality", help: "降噪与放大") { pick("quality") }
-                .disabled(store.controlsBlocked)
-            }
-        }.fixedSize().disabled(store.current?.isMissing == true)
-    }
-
-    /// 工具按钮：选中的那个整块高亮成浅色胶囊，一眼能看出现在在哪一页。
-    private func chip(_ title: String, _ icon: String, _ isOn: Bool, help: String,
-                      action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 11, weight: .semibold))
-                Text(title).font(.callout.weight(isOn ? .semibold : .regular))
-            }
-            .foregroundStyle(isOn ? Color(white: 0.12) : Color.white.opacity(0.82))
-            .padding(.horizontal, 10).frame(height: 26)
-            .background(isOn ? Color.white.opacity(0.92) : Color.clear, in: Capsule())
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-    }
-
-    private func pick(_ name: String) {
-        if store.floatingEditOpen { store.closeFloatingEdit() }
-        store.inspectorTab = store.inspectorTab == name ? store.lastMainTab : name
-    }
-
-    var body: some View {
-        // 工具按钮始终带文字；窗口窄时先藏照片名，再把按钮间距收紧，不退化成看不懂的纯图标。
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { title; Spacer(minLength: 10); toolButtons(spacing: 6); Divider().frame(height: 16); zoomControl; gridPicker }.frame(height: 40)
-            HStack(spacing: 8) { Spacer(minLength: 0); toolButtons(spacing: 5); Divider().frame(height: 16); zoomControl; gridPicker }.frame(height: 40)
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 4) { toolButtons(spacing: 4, group: 1); Spacer(minLength: 0); zoomControl; gridPicker }
-                HStack(spacing: 4) { toolButtons(spacing: 4, group: 2); Spacer(minLength: 0) }
-            }.padding(.vertical, 6)
-        }.padding(.horizontal, 14)
-    }
-
-    private var zoomControl: some View {
-        Button {
-            withAnimation(.easeOut(duration: 0.16)) { store.cycleCanvasZoom() }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "magnifyingglass").font(.system(size: 10.5, weight: .medium))
-                Text(store.canvasZoom <= 1.05 ? "适应" : "\(Int(round(store.canvasZoom * 100)))%")
-                    .font(.caption.monospacedDigit())
-            }
-            .foregroundStyle(store.canvasZoom > 1.05 ? Color.white : Color.secondary)
-            .padding(.horizontal, 8).frame(height: 24)
-            .background(store.canvasZoom > 1.05 ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color(white: 0.22), in: RoundedRectangle(cornerRadius: 6))
-        }
-        .buttonStyle(.plain)
-        .disabled(store.grid || store.current == nil)
-        .help("点击或双击照片切换 适应 / 200% / 300% 缩放，放大后可拖动查看细节")
-    }
-
-    @ViewBuilder private var title: some View {
-        HStack(spacing: 8) {
-            Text(store.grid ? "整批预览" : store.current?.imported.name ?? "").font(.callout.weight(.medium)).lineLimit(1)
-            if !store.grid, let photo = store.current { Text(photo.lookName).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-        }.fixedSize()
-    }
-
-    private var gridPicker: some View {
-        Picker("预览方式", selection: $store.grid) {
-            Image(systemName: "rectangle").tag(false)
-            Image(systemName: "square.grid.2x2").tag(true)
-        }.pickerStyle(.segmented).labelsHidden().frame(width: 72).disabled(store.inspectorTab == "repair")
-            .onChange(of: store.grid) { _, value in if value { store.closeFloatingEdit(); store.refreshGrid() } }
-            .help("单张／整批预览")
     }
 }
 
