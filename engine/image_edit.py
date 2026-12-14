@@ -239,8 +239,7 @@ def prompt_for_selection(prompt, hard):
     x0, x1 = round(100 * xs[0] / w), round(100 * (xs[-1] + 1) / w)
     y0, y1 = round(100 * ys[0] / h), round(100 * (ys[-1] + 1) / h)
     hint = (f"\n用户选定的位置约在画面左起 {x0}%–{x1}%、上起 {y0}%–{y1}%。"
-            "请结合整张照片理解并完成编辑，生成的物体及其阴影、倒影可以自然延伸到选区外，"
-            "保持物体完整；其余画面尽量不变，并与原有光线、色彩、透视和纹理协调。")
+            "请结合整张照片理解要求，只在选区内修改，并与周围光线、色彩、透视和纹理协调。")
     return prompt + hint if len(prompt) + len(hint) <= 4000 else prompt
 
 
@@ -334,6 +333,8 @@ def jimeng_interactive_prompt(prompt, hard, selection, model, guidance='coordina
                 '如果要求里分别说明了每处改什么，按编号对应处理；没有点名的地方也要处理到位。'
                 if listed else '\n图1 中标出的各处位置见上文坐标，按对应要求分别处理。')
         hint += ('保持其余画面和原有光线、色彩、透视协调，物体和必要的阴影、倒影保持完整。')
+    if hard is not None:
+        hint = hint.replace('，物体和必要的阴影、倒影保持完整。', '。只在画出的区域内修改。')
     if len(prompt) + len(hint) > 4000:
         raise ValueError('编辑要求过长，请缩短后再使用选区改图')
     return prompt + hint
@@ -478,63 +479,6 @@ def composite_selection(original, generated, selection, *, hard=None):
     return Image.fromarray(result, 'RGB')
 
 
-def composite_guided_selection(original, generated, hard):
-    """选区及附近保留生成内容，远处保留当前画面；边缘渐变过渡。"""
-    import cv2
-    import numpy as np
-    original = original.convert('RGB')
-    generated = generated.convert('RGB').resize(original.size, Image.Resampling.LANCZOS)
-    h, w = hard.shape
-    ys, xs = np.nonzero(hard)
-    if not len(xs): raise ValueError('选区是空的，请重新画选区')
-    # 留出适度的构图和羽化余量；距离远的区域严格保留原像素。
-    radius = max(8., min(.18 * min(w, h), float(max(xs.max()-xs.min()+1, ys.max()-ys.min()+1))))
-    outside = cv2.distanceTransform((~hard).astype(np.uint8), cv2.DIST_L2, 5)
-    feather = max(3., radius * .25)
-    alpha = np.clip((radius - outside) / feather, 0, 1)
-    alpha = alpha * alpha * (3 - 2 * alpha)
-    result = np.asarray(original).copy()
-    source = np.asarray(generated)
-    # 找与选区相连、明显超出选区的变化，避免帆、杆等被固定羽化范围截断。
-    # 仅采用面积受限的高对比连通块；无法可靠识别语义，远处依旧以原图为准。
-    sw = min(800, w); sh = max(1, round(h * sw / w))
-    before = cv2.resize(result, (sw, sh), interpolation=cv2.INTER_AREA)
-    after = cv2.resize(source, (sw, sh), interpolation=cv2.INTER_AREA)
-    selected = cv2.resize(hard.astype(np.uint8), (sw, sh), interpolation=cv2.INTER_NEAREST)
-    changes = (np.max(np.abs(before.astype(np.int16) - after.astype(np.int16)), axis=2) > 60).astype(np.uint8)
-    changes = cv2.morphologyEx(changes, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(changes)
-    extensions = np.zeros_like(selected)
-    for label in np.unique(labels[(selected > 0) & (labels > 0)]):
-        area = int(stats[label, cv2.CC_STAT_AREA])
-        if area < 100 or area > .12 * sw * sh: continue
-        component = labels == label
-        outside_area = np.count_nonzero(component & (selected == 0))
-        if outside_area and outside_area <= .08 * sw * sh:
-            extensions[component] = 1
-    if extensions.any():
-        extension = cv2.resize(extensions, (w, h), interpolation=cv2.INTER_NEAREST)
-        distance = cv2.distanceTransform(1 - extension, cv2.DIST_L2, 5)
-        margin = max(3., min(32., min(w, h) * .012))
-        extra = np.clip((margin - distance) / max(2., margin * .6), 0, 1)
-        alpha = np.maximum(alpha, extra * extra * (3 - 2 * extra))
-    # 以选区外的周边作为参照，估计生成图整体色偏；中位数降低新物体和纹理的干扰。
-    # 只作小幅修正，避免把生成主体的固有颜色强行变成背景色。
-    ring = (outside >= radius * .45) & (outside <= radius * .95)
-    rows, cols = np.nonzero(ring)
-    correction = np.zeros(3, dtype=np.float32)
-    if len(rows) >= 64:
-        step = max(1, len(rows) // 50000)
-        delta = result[rows[::step], cols[::step]].astype(np.float32) - source[rows[::step], cols[::step]].astype(np.float32)
-        correction = np.clip(np.median(delta, axis=0), -18, 18)
-    for top in range(0, h, 512):
-        bottom = min(h, top + 512)
-        blend = alpha[top:bottom, :, None]
-        adjusted = np.clip(source[top:bottom].astype(np.float32) + correction, 0, 255)
-        result[top:bottom] = np.uint8(np.clip(result[top:bottom] * (1-blend) + adjusted * blend + .5, 0, 255))
-    return Image.fromarray(result, 'RGB')
-
-
 class ImageEditBridge:
     """后台出图任务：渲染当前成品（长边 2048）→ 发给所选服务 → 结果存会话目录，交给 App 采用为新版本。"""
 
@@ -642,7 +586,15 @@ class ImageEditBridge:
             coordinate_points = bool(selection and data['service'] == 'jimeng'
                                      and jimeng_supports_interactive(data.get('model'))
                                      and any(p.get('point') is not None for p in selection_markers(selection)))
-            hard = selection_mask(full, selection) if selection and not coordinate_points else None
+            area_selection = selection
+            if coordinate_points:
+                # 单独的点只是位置提示；混用点和明确画出的圈、框时，仍由明确区域设定边界。
+                p = selection.get('parts') or []
+                if any(not part.get('subtract') and any(part.get(kind) for kind in ('box', 'polygon', 'strokes')) for part in p):
+                    area_selection = {'parts': [part for part in p if part.get('point') is None or part.get('subtract')]}
+                else:
+                    area_selection = None
+            hard = selection_mask(full, area_selection) if area_selection else None
             sent = full.copy(); sent.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
             if selection and data.get('selection_guidance') == 'marked':
                 sent = marked_selection_image(sent, hard, selection.get('parts') or [selection])
@@ -728,10 +680,8 @@ class ImageEditBridge:
                     generated.save(raw_path, 'PNG')
                     raw_paths.append(str(raw_path))
                 if selection and hard is not None:
-                    if data['service'] in ('jimeng', 'gemini') and not is_nb3:
-                        generated = composite_guided_selection(full, generated, hard)
-                    else:
-                        generated = composite_selection(full, generated, selection, hard=hard)
+                    # 画出的选区是提交范围，不是建议。模型可参考整张图，但只采用选区内的像素。
+                    generated = composite_selection(full, generated, selection, hard=hard)
                 path = self.engine.folder / (uuid4().hex + '-generated.png')
                 generated.save(path, 'PNG')
                 paths.append(str(path))

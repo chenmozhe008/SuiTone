@@ -1233,9 +1233,11 @@ final class WorkspaceStore {
         NSApp?.keyWindow?.makeFirstResponder(nil)
         // 裁切还没应用：先问，别把选中态也一起改掉，取消时要能原样退回来。
         if requestCropSwitch(to: id) { return }
-        if modifiers.contains(.shift), let start = photos.firstIndex(where: { $0.id == currentID }), let end = photos.firstIndex(where: { $0.id == id }) {
-            let range = Set(photos[min(start,end)...max(start,end)].map(\.id))
-            selectedIDs = modifiers.contains(.command) ? selectedIDs.union(range) : range
+        let visible = modifiers.contains(.shift) ? visiblePhotos : []
+        if modifiers.contains(.shift), let start = visible.firstIndex(where: { $0.id == currentID }),
+           let end = visible.firstIndex(where: { $0.id == id }) {
+            let range = Set(visible[min(start, end)...max(start, end)].map(\.id))
+            selectedIDs = modifiers.contains(.command) ? selectedIDs.intersection(visible.map(\.id)).union(range) : range
         } else if modifiers.contains(.command) {
             if selectedIDs.contains(id) { selectedIDs.remove(id) } else { selectedIDs.insert(id) }
         } else { selectedIDs = [id] }
