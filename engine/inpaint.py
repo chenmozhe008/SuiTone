@@ -55,8 +55,11 @@ def shape_mask(img, strokes=None, radius=None, polygon=None, point=None, parts=N
     if point is not None:
         selected = None
         if foreground_point:
-            from masks_v2 import vision_instance_at
-            selected = vision_instance_at(img, point)
+            try:
+                from masks_v2 import vision_instance_at
+                selected = vision_instance_at(img, point)
+            except Exception:
+                selected = None
             if selected is not None and not allow_large and selected.mean() > .25:
                 raise ValueError('点选范围超过画面的四分之一。请用画笔圈出要修补的部分')
         if selected is None:
@@ -64,7 +67,7 @@ def shape_mask(img, strokes=None, radius=None, polygon=None, point=None, parts=N
         m=np.maximum(m,selected)
     return m
 def object_mask(img, point, allow_large=False):
-    """点一下：取该点所属类别中与点相连的那一块。大片背景（天空、地面、墙）不当作杂物。"""
+    """点一下：取该点所属类别中与点相连的那一块，并用原图亮度引导滤波贴合真实边缘。"""
     import cv2
     from segmentation import probabilities
     p,labels=probabilities(img); label=p.argmax(0)
@@ -74,7 +77,15 @@ def object_mask(img, point, allow_large=False):
     piece=(components==components[min(int(y*h),h-1),min(int(x*w),w-1)]).astype(np.float32)
     if piece.mean()>.25 and not allow_large:raise ValueError('点到的是大片背景（'+labels[int(target)].split(', ')[0]+'），不像杂物。请改用画笔涂抹')
     W,H=img.size
-    return (np.asarray(Image.fromarray(piece).resize((W,H),Image.BILINEAR))>.5)*1.0
+    coarse=np.asarray(Image.fromarray(piece).resize((W,H),Image.BILINEAR),np.float32)
+    try:
+        from grade import rgb2lab
+        from masks_v2 import refine_edge_mask
+        lab=rgb2lab(np.asarray(img.convert('RGB'),np.float32)/255.0)
+        refined=refine_edge_mask(coarse,lab,eps=3e-4)
+        return (refined>.45)*1.0
+    except Exception:
+        return (coarse>.5)*1.0
 def build_mask(img, classes=None, box=None, mask=None, thr=0.35, grow=None, keep=None,
                strokes=None, radius=None, polygon=None, point=None, parts=None, repair_view=None):
     """keep=['sky'] + box：框里除了 keep 类之外的东西都算要去掉（模型叫不出名字的物体，如信号塔被认成 building/streetlight）"""

@@ -27,7 +27,7 @@ struct WorkspaceKeyCatcher: NSViewRepresentable {
 
         func install() {
             guard token == nil else { return }
-            token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            token = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
                 MainActor.assumeIsolated { self?.handle(event) ?? false } ? nil : event
             }
         }
@@ -61,16 +61,26 @@ struct WorkspaceKeyCatcher: NSViewRepresentable {
                 }
                 return true
             case 49:                                                                            // 空格
-                guard store.sharpDetailPoint != nil else { return nil }
-                store.stopSharpDetail()
-                return true
+                if store.sharpDetailPoint != nil {
+                    store.stopSharpDetail()
+                    return true
+                }
+                return nil
             default: return nil
             }
         }
 
         /// 返回 true 表示这一下已经处理掉，不再传给系统。
         private func handle(_ event: NSEvent) -> Bool {
-            guard let store, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
+            guard let store else { return false }
+            if event.type == .keyUp {
+                if event.keyCode == 49 && store.spacePanning {
+                    store.spacePanning = false
+                    return true
+                }
+                return false
+            }
+            guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
             // 光标在输入框／对话框里：有文字时归文字处理；输入框为空且按 ←/→ 时仍允许切换照片。
             if let responder = event.window?.firstResponder ?? NSApp.keyWindow?.firstResponder {
                 let isEmptyArrow: Bool = {
@@ -81,6 +91,22 @@ struct WorkspaceKeyCatcher: NSViewRepresentable {
                     return false
                 }()
                 if !isEmptyArrow && (responder is NSTextView || responder is NSTextField) { return false }
+            }
+            // 放大画布后按住空格：临时切换抓手拖动画布（PS / Lightroom 手感）。
+            if event.keyCode == 49, NSApp.keyWindow?.attachedSheet == nil, store.canvasZoom > 1.05, store.sharpDetailPoint == nil {
+                store.spacePanning = true
+                return true
+            }
+            // [ / ] 随时调节画笔粗细（PS / Lightroom 肌肉记忆）。
+            if store.repairEnabled && store.repairTool == "brush", NSApp.keyWindow?.attachedSheet == nil {
+                if event.keyCode == 33 { // [
+                    store.brushSize = max(0.005, store.brushSize - 0.005)
+                    return true
+                }
+                if event.keyCode == 30 { // ]
+                    store.brushSize = min(0.08, store.brushSize + 0.005)
+                    return true
+                }
             }
             if NSApp.keyWindow?.attachedSheet == nil, (!store.controlsBlocked || (store.importing && store.canReviewDuringImport)),
                !store.photos.isEmpty, let handled = lightroomKey(event, store) { return handled }
@@ -94,10 +120,8 @@ struct WorkspaceKeyCatcher: NSViewRepresentable {
                     store.deleteActiveAnnotationText()
                     return true
                 }
-                if store.deleteLastSelectionPart() { return true }
-                guard let id = store.currentID else { return false }
-                store.removePhotoFromAlbum(id)
-                return true
+                // 退格键仅撤销选区/删文字批注，绝不静默删照片（移出图集改用 ⌘⌫ 或右键）。
+                return store.deleteLastSelectionPart()
             case 53:
                 // Esc：确认卡片挂着时归卡片自己处理，别在这里抢。
                 guard !store.cropSwitchPrompt, NSApp.keyWindow?.attachedSheet == nil else { return false }

@@ -34,11 +34,14 @@ class Analysis:
             try:
                 import masks_v2
                 self.sky = masks_v2.refine_sky_mask(self.sky, self.lab)
+                self.water = masks_v2.refine_edge_mask(self.water, self.lab, eps=5e-4)
                 v_person, v_subject, face_boxes = masks_v2.vision_masks_and_faces(image)
-                if v_person is not None and v_person.max() > 0.2:
-                    # Vision 人像精度远高于 128×128 SegFormer；只在 Vision 或 SegFormer 有明确人物时采用
-                    if v_person.mean() > 0.004 or self.person.mean() > 0.004:
+                if v_person is not None:
+                    if v_person.max() > 0.2 and (v_person.mean() > 0.004 or self.person.mean() > 0.004):
                         self.person = v_person.astype(np.float64)
+                    elif v_person.mean() < 0.004 and not face_boxes:
+                        # Vision 人像与人脸均未检测到真人：拦截语义模型把猫/狗/玩偶误报为 person。
+                        self.person = np.zeros_like(self.person)
                 if v_subject is not None and v_subject.max() > 0.2:
                     self.subject = v_subject.astype(np.float64)
                 elif self.person.max() > 0.2:
@@ -55,6 +58,12 @@ class Analysis:
         ground = segmentation.mask(image, ['earth', 'mountain', 'hill', 'field', 'grass', 'tree',
                                           'plant', 'sand', 'rock', 'land', 'palm'], p)
         self.land = np.clip(ground * (1 - self.water) * (1 - self.sky) * (1 - self.person), 0, 1)
+        if max(image.size) >= 128 and self.land.max() > 0.05:
+            try:
+                import masks_v2
+                self.land = masks_v2.refine_edge_mask(self.land, self.lab, eps=5e-4)
+            except Exception:
+                pass
         r, g, b = (self.rgb[..., i] * 255 for i in range(3))
         y = .299*r + .587*g + .114*b
         cr, cb = (r-y)*.713+128, (b-y)*.564+128

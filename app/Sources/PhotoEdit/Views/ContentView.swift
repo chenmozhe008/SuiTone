@@ -4,13 +4,37 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var store: WorkspaceStore
     @Environment(\.openWindow) private var openWindow
+    @State private var showingReset = false
+    @State private var showingHistory = false
+    private var resetTitle: String {
+        store.targets.count > 1 ? "把所选的 \(store.targets.count) 张照片复原成原图？" : "把这张照片复原成原图？"
+    }
+    private func pickTool(_ name: String) {
+        if store.floatingEditOpen { store.closeFloatingEdit() }
+        store.inspectorTab = store.inspectorTab == name ? store.lastMainTab : name
+    }
+    private func tbChip(_ title: String, _ icon: String, _ isOn: Bool, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 11.5, weight: .medium))
+                Text(title).font(.system(size: 12, weight: isOn ? .semibold : .regular)).fixedSize()
+            }
+            .fixedSize()
+            .foregroundStyle(isOn ? Color.white : Color(white: 0.78))
+            .padding(.horizontal, 8).frame(height: 28)
+            .background(isOn ? Color(white: 0.28) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(isOn ? Color.white.opacity(0.14) : Color.clear, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
     var body: some View {
         VStack(spacing: 0) {
-            WorkspaceHeader(store: store)
             engravedLine
             HStack(spacing: 0) {
                 if store.showLibrary {
-                    LibrarySidebar(store: store).frame(width: 204)
+                    LibrarySidebar(store: store).frame(width: 208)
                     engravedVLine
                 }
                 if store.showPhotoLiveReview {
@@ -28,9 +52,9 @@ struct ContentView: View {
                             }
                             engravedLine
                             FilmstripView(store: store)
-                                .frame(minHeight: store.filmstripCollapsed ? 32 : 126,
-                                       idealHeight: store.filmstripCollapsed ? 32 : 132,
-                                       maxHeight: store.filmstripCollapsed ? 32 : 146)
+                                .frame(minHeight: store.filmstripCollapsed ? 34 : 132,
+                                       idealHeight: store.filmstripCollapsed ? 34 : 138,
+                                       maxHeight: store.filmstripCollapsed ? 34 : 152)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         InspectorSplitter(width: $store.inspectorWidth)
@@ -43,9 +67,104 @@ struct ContentView: View {
             engravedLine
             WorkspaceStatus(store: store)
         }
-        .ignoresSafeArea(.container, edges: .top)
-        .frame(minWidth: 1120, minHeight: 700)
-        .background(Color(white: 0.11))
+        .frame(minWidth: 1140, minHeight: 720)
+        .background(Color(white: 0.115))
+        .toolbar {
+            ToolbarItemGroup(placement: .navigation) {
+                Button { store.showLibrary.toggle() } label: {
+                    Label("图集", systemImage: "sidebar.left")
+                }.help("显示或隐藏图集栏")
+                Button { store.chooseImport() } label: {
+                    Label("导入", systemImage: "plus")
+                }.disabled(store.controlsBlocked).help("添加照片或文件夹")
+                Button { store.showPhotoLive = true } label: {
+                    HStack(spacing: 4) {
+                        if store.photoLiveState.running {
+                            Circle().fill(Color.green).frame(width: 6, height: 6)
+                        }
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                        Text(store.photoLiveState.running ? "直播中" : "照片直播")
+                    }
+                }.help("打开照片直播批量快修与热文件夹")
+            }
+            ToolbarItem(placement: .principal) {
+                if !store.photos.isEmpty && !store.showPhotoLiveReview {
+                    HStack(spacing: 4) {
+                        tbChip("原图", "circle.lefthalf.filled", store.showOriginal, help: "按 \\ 切换原图") { store.toggleOriginal() }
+                        tbChip("对比", "rectangle.split.2x1", store.splitCompare && !store.grid,
+                               help: store.compareAvailable ? "拖动分隔线对比原图与调整后" : "请先完成当前工具") { store.toggleCompare() }
+                            .disabled(!store.compareAvailable)
+                        Divider().frame(height: 16).padding(.horizontal, 2)
+                        tbChip("裁切", "crop.rotate", store.inspectorTab == "crop", help: "裁切、旋转与拉直") { pickTool("crop") }
+                            .disabled(store.controlsBlocked)
+                        tbChip("移除", "bandage", store.inspectorTab == "repair", help: "移除杂物") { pickTool("repair") }
+                            .disabled(store.controlsBlocked && store.inspectorTab != "repair")
+                        tbChip("抠图", "scissors", store.inspectorTab == "cutout", help: "主体抠图另存 PNG") { pickTool("cutout") }
+                            .disabled(store.controlsBlocked)
+                        tbChip("画质", "wand.and.stars", store.inspectorTab == "quality", help: "降噪与超分放大") { pickTool("quality") }
+                            .disabled(store.controlsBlocked)
+                        Divider().frame(height: 16).padding(.horizontal, 2)
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) { store.cycleCanvasZoom() }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "magnifyingglass").font(.system(size: 11))
+                                Text(store.canvasZoom <= 1.05 ? "适应" : "\(Int(round(store.canvasZoom * 100)))%")
+                                    .font(.system(size: 11.5)).monospacedDigit()
+                            }
+                            .foregroundStyle(store.canvasZoom > 1.05 ? Color.white : Color(white: 0.78))
+                            .padding(.horizontal, 8).frame(height: 28)
+                            .background(store.canvasZoom > 1.05 ? Color(white: 0.28) : Color(white: 0.18), in: RoundedRectangle(cornerRadius: 6))
+                        }.buttonStyle(.plain).disabled(store.grid || store.current == nil)
+                            .help("点击或双击照片缩放查看细节（⌘0 适应 / ⌘1 200%）")
+                        HStack(spacing: 2) {
+                            Button { store.grid = false } label: {
+                                Image(systemName: "rectangle").font(.system(size: 11.5))
+                                    .foregroundStyle(!store.grid ? Color.white : Color(white: 0.58))
+                                    .frame(width: 28, height: 24)
+                                    .background(!store.grid ? Color(white: 0.28) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                            }.buttonStyle(.plain)
+                            Button { store.closeFloatingEdit(); store.grid = true; store.refreshGrid() } label: {
+                                Image(systemName: "square.grid.2x2").font(.system(size: 11.5))
+                                    .foregroundStyle(store.grid ? Color.white : Color(white: 0.58))
+                                    .frame(width: 28, height: 24)
+                                    .background(store.grid ? Color(white: 0.28) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                            }.buttonStyle(.plain)
+                        }
+                        .padding(2)
+                        .background(Color(white: 0.15), in: RoundedRectangle(cornerRadius: 7))
+                        .disabled(store.inspectorTab == "repair")
+                        .help("单张／网格预览")
+                    }
+                    .disabled(store.current?.isMissing == true)
+                }
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                if !store.photos.isEmpty {
+                    Button { store.undo() } label: { Image(systemName: "arrow.uturn.backward") }
+                        .help("撤销（⌘Z）").disabled(!store.canUndo || store.undoBlocked)
+                    Button { store.redo() } label: { Image(systemName: "arrow.uturn.forward") }
+                        .help("重做（⇧⌘Z）").disabled(!store.canRedo || store.redoBlocked)
+                    Button { showingHistory.toggle() } label: { Image(systemName: "clock.arrow.circlepath") }
+                        .help("调整历史")
+                        .popover(isPresented: $showingHistory, arrowEdge: .bottom) {
+                            HistoryPanel(store: store).frame(width: 260, height: 350)
+                        }
+                    Button { showingReset = true } label: { Image(systemName: "arrow.counterclockwise") }
+                        .help("复原成原图").disabled(store.targets.isEmpty || store.controlsBlocked)
+                    Button("导出 \(store.targets.count) 张") { store.showExportOptions = true }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(store.targets.isEmpty || store.controlsBlocked)
+                        .help("导出所选照片（⇧⌘E）")
+                }
+            }
+        }
+        .alert(resetTitle, isPresented: $showingReset) {
+            Button("复原原图") { store.resetToOriginal() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会去掉调色、移除杂物、AI 生成的版本和画质设置，换回导入时的原图。复原后可以用「撤销」找回。")
+        }
         .tint(Color(white: 0.8))
         // 裁切页按回车＝点「确定」：SwiftUI 的 default action 在有 ScrollView 的右栏里
         // 经常抢不到，直接接键盘事件最稳。
@@ -124,7 +243,7 @@ private struct InspectorSplitter: View {
                 .onChanged { value in
                     if dragStart == nil { dragStart = width }
                     let proposed = (dragStart ?? width) - value.translation.width
-                    width = min(460, max(280, proposed))
+                    width = min(480, max(300, proposed))
                 }
                 .onEnded { _ in dragStart = nil }
         )

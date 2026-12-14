@@ -38,7 +38,8 @@ struct PhotoEditApp: App {
                 }
         }
         .defaultSize(width: 1360, height: 880)
-        .windowStyle(.hiddenTitleBar)
+        .windowStyle(.titleBar)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
             CommandGroup(replacing: .appInfo) {
                 AboutMenu(updates: updates)
@@ -56,6 +57,33 @@ struct PhotoEditApp: App {
                 Button("保存调整记录…") { store.saveProject() }.keyboardShortcut("s").disabled(store.photos.isEmpty)
                 Button("在 Photoshop 中编辑") { store.editInPhotoshop() }.keyboardShortcut("e").disabled(store.current == nil || store.controlsBlocked)
                 Button("导出照片…") { store.showExportOptions = true }.keyboardShortcut("e",modifiers:[.command,.shift]).disabled(store.targets.isEmpty || store.controlsBlocked)
+                Divider()
+                Button("从图集移除当前照片") {
+                    if let id = store.currentID { store.removePhotoFromAlbum(id) }
+                }.keyboardShortcut(.delete, modifiers: .command).disabled(store.currentID == nil || store.controlsBlocked)
+            }
+            CommandGroup(after: .pasteboard) {
+                Divider()
+                Button("复制调色参数") { store.copyAdjustments() }
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                    .disabled(store.current == nil)
+                Button("粘贴调色参数") { store.pasteAdjustments() }
+                    .keyboardShortcut("v", modifiers: [.command, .shift])
+                    .disabled(store.copiedLook == nil || store.targets.isEmpty || store.controlsBlocked)
+            }
+            CommandMenu("视图") {
+                Button("放大画布") { withAnimation(.easeOut(duration: 0.14)) { store.zoomIn() } }
+                    .keyboardShortcut("=", modifiers: .command)
+                    .disabled(store.current == nil || store.grid)
+                Button("缩小画布") { withAnimation(.easeOut(duration: 0.14)) { store.zoomOut() } }
+                    .keyboardShortcut("-", modifiers: .command)
+                    .disabled(store.current == nil || store.grid)
+                Button("适应窗口") { withAnimation(.easeOut(duration: 0.14)) { store.resetCanvasZoom() } }
+                    .keyboardShortcut("0", modifiers: .command)
+                    .disabled(store.current == nil || store.grid)
+                Button("200% 细节") { withAnimation(.easeOut(duration: 0.14)) { store.zoomToDetail() } }
+                    .keyboardShortcut("1", modifiers: .command)
+                    .disabled(store.current == nil || store.grid)
             }
             CommandGroup(replacing: .undoRedo) {
                 Button("撤销") { store.undoCommand() }.keyboardShortcut("z").disabled(!store.canUndo || store.undoBlocked)

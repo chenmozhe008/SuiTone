@@ -528,8 +528,8 @@ struct AdjustPanel: View {
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             } else {
-                Text("自动识别区域和手动选区，点击后单独调整；也可以在照片上点选。")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("悬停按钮即可在照片上预览精准遮罩，点击后单独调整；也可以直接点选照片。")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 regionChips(selected: nil)
             }
             if !store.grid && store.canEditPortrait {
@@ -555,6 +555,13 @@ struct AdjustPanel: View {
                         .background(selected == region ? Color(red: 0.24, green: 0.31, blue: 0.48) : Color(white: 0.22), in: RoundedRectangle(cornerRadius: 7))
                         .overlay(RoundedRectangle(cornerRadius: 7).stroke(selected == region ? Color(red: 0.36, green: 0.55, blue: 1) : .clear, lineWidth: 1.5))
                 }.buttonStyle(.plain)
+                    .onHover { inside in
+                        if inside {
+                            store.showLocalOverlay(region)
+                        } else if store.overlay == region {
+                            store.showLocalOverlay(nil)
+                        }
+                    }
             }
         }
     }

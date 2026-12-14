@@ -2322,5 +2322,28 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(np.all((y>=0)&(y<=100)));self.assertTrue((np.diff(y)>0).all())
         parameters(result['params'])
 
+    def test_non_human_subject_is_not_mislabeled_as_person_and_edges_refine(self):
+        import masks_v2
+        from analysis import Analysis
+        img_arr = np.full((160, 160, 3), 25, dtype=np.uint8)
+        img_arr[40:120, 40:120] = 215
+        img = Image.fromarray(img_arr)
+        v_person = np.zeros((160, 160), np.float32)
+        v_subject = np.zeros((160, 160), np.float32)
+        v_subject[40:120, 40:120] = 1.0
+        fake_probs = np.zeros((2, 16, 16), np.float32)
+        fake_probs[0, 4:12, 4:12] = 0.95  # 模拟语义模型把猫误判成 person
+        fake_probs[1] = 1.0 - fake_probs[0]
+        fake_labels = {0: 'person', 1: 'wall'}
+        with patch('masks_v2.vision_masks_and_faces', return_value=(v_person, v_subject, [])):
+            a = Analysis(img, probability_result=(fake_probs, fake_labels))
+        self.assertEqual(float(a.person.max()), 0.0)
+        self.assertGreater(float(a.subject[80, 80]), 0.9)
+        coarse = np.zeros((160, 160), np.float32)
+        coarse[32:128, 32:128] = 1.0
+        refined = masks_v2.refine_edge_mask(coarse, a.lab)
+        self.assertLess(float(refined[34, 34]), float(coarse[34, 34]))
+        self.assertGreater(float(refined[80, 80]), 0.9)
+
 
 if __name__=='__main__':unittest.main()

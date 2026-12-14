@@ -138,7 +138,7 @@ struct InspectorView: View {
                     .foregroundStyle(selected ? (isAI ? ToolAccent.ai.text : Color(red: 0.45, green: 0.76, blue: 0.96)) : Color(white: 0.56))
                 Text(title).font(.system(size: 12, weight: selected ? .semibold : .regular))
             }
-            .frame(maxWidth: .infinity).frame(height: 27)
+            .frame(maxWidth: .infinity).frame(height: 31)
             .foregroundStyle(selected ? Color.white : Color(white: 0.68))
             .background(selected ? Color(white: 0.23) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? Color.white.opacity(0.11) : Color.clear, lineWidth: 1))
@@ -245,7 +245,7 @@ struct ProSliderTrack: View {
                 }
             )
         }
-        .frame(height: 18)
+        .frame(height: 22)
     }
 }
 
@@ -334,7 +334,10 @@ struct ProHistogramCard: View {
                         additive.stroke(bPath, with: .color(Color(red: 0.40, green: 0.60, blue: 0.90).opacity(0.45)), lineWidth: 0.6)
                     }
                 }
-                .frame(height: 60)
+                .frame(height: 62)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.05), lineWidth: 1))
+                .padding(.horizontal, 10).padding(.bottom, 8)
             }
             Rectangle().fill(Color.black.opacity(0.68)).frame(height: 1)
         }
