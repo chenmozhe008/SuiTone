@@ -123,6 +123,13 @@ struct PhotoEditApp: App {
             WebImportSheet(controller: store.webImport).preferredColorScheme(.dark)
         }
         .defaultSize(width: 1560, height: 980)
+        // 筛片建议：独立可拖动、可缩放窗口，自带原生关闭按钮，绝不卡死主界面。
+        Window("筛片建议", id: "cull") {
+            CullSheet(store: store)
+                .preferredColorScheme(.dark)
+                .tint(Color(red: 0.20, green: 0.49, blue: 0.75))
+        }
+        .defaultSize(width: 1180, height: 780)
         Window("关于随心 AI 修图", id: "about") {
             AboutView().environmentObject(updates).preferredColorScheme(.dark)
         }

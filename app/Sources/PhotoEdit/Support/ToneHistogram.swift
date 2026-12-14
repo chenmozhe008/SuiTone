@@ -48,6 +48,7 @@ struct ToneHistogram: Sendable {
 
     /// 256 级平滑直方图（Lightroom/PS 质感）：3 点平滑 + 99 分位归一化，避免纯黑/纯白单柱把整条曲线压扁。
     struct Smooth256: Sendable {
+        let luma: [Double]
         let red: [Double]
         let green: [Double]
         let blue: [Double]
@@ -71,12 +72,15 @@ struct ToneHistogram: Sendable {
             return true
         }
         guard drawn else { return nil }
-        var r = [Double](repeating: 0, count: 256)
-        var g = r, b = r
+        var l = [Double](repeating: 0, count: 256)
+        var r = l, g = l, b = l
         for i in stride(from: 0, to: pixels.count, by: 4) {
-            r[Int(pixels[i])] += 1
-            g[Int(pixels[i + 1])] += 1
-            b[Int(pixels[i + 2])] += 1
+            let rv = Int(pixels[i]), gv = Int(pixels[i + 1]), bv = Int(pixels[i + 2])
+            r[rv] += 1
+            g[gv] += 1
+            b[bv] += 1
+            let lum = min(255, max(0, Int((0.2126 * Double(rv) + 0.7152 * Double(gv) + 0.0722 * Double(bv)).rounded())))
+            l[lum] += 1
         }
         func smooth(_ arr: [Double]) -> [Double] {
             var out = [Double](repeating: 0, count: 256)
@@ -88,19 +92,22 @@ struct ToneHistogram: Sendable {
             }
             return out
         }
-        let sr = smooth(smooth(r)), sg = smooth(smooth(g)), sb = smooth(smooth(b))
+        let sl = smooth(smooth(l)), sr = smooth(smooth(r)), sg = smooth(smooth(g)), sb = smooth(smooth(b))
         // 用内部区间（3...252）的 98 分位作为基准高度，防止纯黑/纯白尖峰把中间调压成一条线。
         let interior = (Array(sr[3..<253]) + Array(sg[3..<253]) + Array(sb[3..<253])).sorted()
         let refPeak = max(1.0, interior.isEmpty ? 1.0 : interior[min(interior.count - 1, Int(Double(interior.count) * 0.985))] * 1.18)
-        func norm(_ v: Double) -> Double {
-            let ratio = min(1.0, max(0.0, v / refPeak))
+        let lumaInterior = Array(sl[3..<253]).sorted()
+        let lumaPeak = max(1.0, lumaInterior.isEmpty ? 1.0 : lumaInterior[min(lumaInterior.count - 1, Int(Double(lumaInterior.count) * 0.985))] * 1.18)
+        func norm(_ v: Double, peak: Double) -> Double {
+            let ratio = min(1.0, max(0.0, v / peak))
             // 轻度伽马动态压缩：避免暗调照片一侧顶穿、另一侧死平，呈 Lightroom 舒展曲线。
             return pow(ratio, 0.56)
         }
         return Smooth256(
-            red: sr.map(norm),
-            green: sg.map(norm),
-            blue: sb.map(norm)
+            luma: sl.map { norm($0, peak: lumaPeak) },
+            red: sr.map { norm($0, peak: refPeak) },
+            green: sg.map { norm($0, peak: refPeak) },
+            blue: sb.map { norm($0, peak: refPeak) }
         )
     }
 }

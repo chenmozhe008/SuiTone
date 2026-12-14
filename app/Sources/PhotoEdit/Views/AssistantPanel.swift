@@ -7,6 +7,7 @@ struct AssistantPanel: View {
     @State private var showingSaveStyle = false
     @State private var showingSuggestionsPopover = false
     @State private var expandedHistoryVariants: Set<UUID> = []
+    @State private var showInlineParams = false
     @State private var hoveringClear = false
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -20,27 +21,45 @@ struct AssistantPanel: View {
                             }
                         }
                     } label: {
-                        Text(store.currentProvider?.title ?? "选择对话服务")
-                            .lineLimit(1)
-                    }.fixedSize().help(engineSummary).disabled(store.chatting)
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(store.assistantReady ? Color.green : Color.orange)
+                                .frame(width: 6.5, height: 6.5)
+                            Text(store.currentProvider?.title ?? "选择对话服务")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.92))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(Color(white: 0.62))
+                        }
+                        .padding(.horizontal, 10).frame(height: 28)
+                        .background(Color(white: 0.195), in: RoundedRectangle(cornerRadius: 7.5))
+                        .overlay(RoundedRectangle(cornerRadius: 7.5).stroke(Color.white.opacity(0.09), lineWidth: 1))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help(engineSummary)
+                    .disabled(store.chatting)
                     Spacer(minLength: 8)
                     if !store.chatMessages.isEmpty {
                         Button { store.clearCurrentChat() } label: {
                             HStack(spacing: 4) {
-                                Image(systemName: "eraser").font(.system(size: 11, weight: .medium))
-                                Text("清空对话").font(.system(size: 11.5, weight: .medium))
+                                Image(systemName: "eraser").font(.system(size: 11.5, weight: .medium))
+                                Text("清空对话").font(.system(size: 12, weight: .medium))
                             }
-                            .foregroundStyle(hoveringClear ? Color.white : Color(white: 0.62))
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(hoveringClear ? Color.white.opacity(0.09) : Color.clear, in: Capsule())
-                            .contentShape(Capsule())
+                            .foregroundStyle(hoveringClear ? Color.white : Color(white: 0.66))
+                            .padding(.horizontal, 9).frame(height: 28)
+                            .background(hoveringClear ? Color.white.opacity(0.09) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                            .contentShape(RoundedRectangle(cornerRadius: 7))
                         }
                         .buttonStyle(.plain)
                         .onHover { hoveringClear = $0 }
                         .disabled(store.chatting)
                         .help("清空当前图集的对话记录，不撤销已应用的调色")
                     }
-                }.controlSize(.small).padding(.horizontal, 16).padding(.vertical, 8)
+                }.padding(.horizontal, 14).padding(.vertical, 8)
             }
             Divider()
             ScrollViewReader { proxy in
@@ -405,8 +424,26 @@ struct AssistantPanel: View {
                     Text("\(Int(round(displayedStrength * 100)))%")
                         .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
                 }
-                ForEach(activeParams, id: \.title) { spec in
-                    inlineParamSlider(spec)
+                if !activeParams.isEmpty {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) { showInlineParams.toggle() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: showInlineParams ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(showInlineParams ? "收起细分滑块" : "微调细分参数（\(activeParams.count) 项）")
+                                .font(.system(size: 11, weight: .medium))
+                            Spacer()
+                        }
+                        .foregroundStyle(Color(white: 0.58))
+                        .padding(.top, 2)
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    if showInlineParams {
+                        ForEach(activeParams, id: \.title) { spec in
+                            inlineParamSlider(spec)
+                        }
+                    }
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
@@ -497,7 +534,7 @@ struct AssistantPanel: View {
         switch store.assistantProvider {
         case "codex": return "Codex / OpenAI"
         case "claude": return "Claude Code / Anthropic"
-        case "codebuddy": return "WorkBuddy / CodeBuddy"
+        case "antigravity": return "Antigravity（反重力）"
         default: return (store.currentProvider?.title ?? "AI") + " API"
         }
     }

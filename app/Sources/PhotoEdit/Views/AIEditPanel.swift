@@ -368,32 +368,46 @@ struct AIEditPanel: View {
 
     private var compactBody: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // 1. 编辑范围（双行高质感卡片 + 即梦 6 工具常驻一眼可见）
+            // 1. 自然单流画布标记：不标即改整张，只要在照片上点/画即自动进入局部标记引导
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("编辑范围").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color(white: 0.72))
-                    Spacer()
+                HStack(spacing: 6) {
+                    Text("画布标记")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.86))
                     if hasSelection {
                         let strokes = store.selectionParts.filter { !$0.subtract && !$0.isNumberedAIMarker }.count
-                        Text("标记 \(marks) · 选区 \(strokes) · 批注 \(store.aiAnnotations.count)")
-                            .font(.system(size: 11).monospacedDigit()).foregroundStyle(Color(red: 0.56, green: 0.86, blue: 1))
+                        let summary = marks > 0 ? "标记 \(marks)" : (strokes > 0 ? "选区 \(strokes)" : "批注 \(store.aiAnnotations.count)")
+                        Button {
+                            onlySelection.toggle()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Circle().fill(onlySelection ? ToolAccent.blue.border : Color(white: 0.55)).frame(width: 5, height: 5)
+                                Text(onlySelection ? "\(summary) · 局部改" : "\(summary) · 改整张")
+                                    .font(.system(size: 11, weight: .medium)).monospacedDigit()
+                            }
+                            .foregroundStyle(onlySelection ? Color.white : Color(white: 0.72))
+                            .padding(.horizontal, 8).frame(height: 22)
+                            .background(onlySelection ? Color(red: 0.20, green: 0.49, blue: 0.75).opacity(0.45) : Color(white: 0.22), in: Capsule())
+                        }.buttonStyle(.plain).help("点击切换「按标记局部改」或「忽略标记改整张」")
+                    } else {
+                        Text("可选 · 不标则改整张")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color(white: 0.52))
+                    }
+                    Spacer(minLength: 0)
+                    if hasSelection {
+                        Button("清空") {
+                            store.clearRepairSelection()
+                            store.clearAnnotations()
+                            onlySelection = false
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color(white: 0.65))
                     }
                 }
-                SegmentedChoice(options: [
-                    .init(value: false, title: "整张照片", icon: "photo", detail: "按整张重新画"),
-                    .init(value: true, title: "参考标记", icon: "viewfinder", detail: "按标记与批注生成")
-                ], selection: $onlySelection, height: 54, disabled: store.controlsBlocked)
 
-                if store.supportsJimengSelection || onlySelection {
-                    inlineMarkingTools
-                }
-                if !onlySelection && hasSelection {
-                    HStack(spacing: 6) {
-                        Text("当前改整张，已有标记不参与生成。").font(.caption2).foregroundStyle(.secondary)
-                        Button("清除标记") { store.clearRepairSelection(); store.clearAnnotations() }
-                            .buttonStyle(.link).font(.caption2)
-                    }
-                }
+                inlineMarkingTools
             }
 
             // 2. 参考图画廊
