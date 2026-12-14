@@ -165,8 +165,9 @@ struct PhotoFilterBar: View {
                 Button { store.setPhotoFilter(filter) } label: {
                     Text("\(filter.title) \(store.photoCount(filter))").monospacedDigit()
                         .padding(.horizontal, 9).frame(height: 24)
-                        .foregroundStyle(on ? Color.white : Color.secondary)
-                        .background(on ? AnyShapeStyle(ToolAccent.blue.fill) : AnyShapeStyle(Color.clear), in: RoundedRectangle(cornerRadius: 6))
+                        .foregroundStyle(on ? Color.white : Color(white: 0.58))
+                        .background(on ? Color(white: 0.25) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(on ? Color.white.opacity(0.10) : Color.clear, lineWidth: 1))
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
             }

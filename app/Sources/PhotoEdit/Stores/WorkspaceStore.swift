@@ -97,11 +97,18 @@ final class WorkspaceStore {
     var showHistogram: Bool = UserDefaults.standard.object(forKey: "suitone.showHistogram") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showHistogram, forKey: "suitone.showHistogram") }
     }
+    /// 右栏精确宽度（默认 304pt，可自由拖拽 280~460pt；替代会乱撑宽的 HSplitView）
+    var inspectorWidth: CGFloat = {
+        let v = UserDefaults.standard.double(forKey: "suitone.inspectorWidth")
+        return v >= 280 && v <= 460 ? CGFloat(v) : 304
+    }() {
+        didSet { UserDefaults.standard.set(Double(inspectorWidth), forKey: "suitone.inspectorWidth") }
+    }
     var canvasBackgroundColor: Color {
         switch canvasBackdrop {
-        case "neutral": return Color(white: 0.13)
-        case "soft": return Color(white: 0.175)
-        default: return Color(white: 0.09)
+        case "neutral": return Color(white: 0.12)
+        case "soft": return Color(white: 0.165)
+        default: return Color(white: 0.075)
         }
     }
     func resetCanvasZoom() { canvasZoom = 1.0; canvasPan = .zero }

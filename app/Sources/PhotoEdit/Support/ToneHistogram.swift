@@ -91,11 +91,16 @@ struct ToneHistogram: Sendable {
         let sr = smooth(smooth(r)), sg = smooth(smooth(g)), sb = smooth(smooth(b))
         // 用内部区间（3...252）的 98 分位作为基准高度，防止纯黑/纯白尖峰把中间调压成一条线。
         let interior = (Array(sr[3..<253]) + Array(sg[3..<253]) + Array(sb[3..<253])).sorted()
-        let refPeak = max(1.0, interior.isEmpty ? 1.0 : interior[min(interior.count - 1, Int(Double(interior.count) * 0.985))] * 1.15)
+        let refPeak = max(1.0, interior.isEmpty ? 1.0 : interior[min(interior.count - 1, Int(Double(interior.count) * 0.985))] * 1.18)
+        func norm(_ v: Double) -> Double {
+            let ratio = min(1.0, max(0.0, v / refPeak))
+            // 轻度伽马动态压缩：避免暗调照片一侧顶穿、另一侧死平，呈 Lightroom 舒展曲线。
+            return pow(ratio, 0.56)
+        }
         return Smooth256(
-            red: sr.map { min(1.0, $0 / refPeak) },
-            green: sg.map { min(1.0, $0 / refPeak) },
-            blue: sb.map { min(1.0, $0 / refPeak) }
+            red: sr.map(norm),
+            green: sg.map(norm),
+            blue: sb.map(norm)
         )
     }
 }
