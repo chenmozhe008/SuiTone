@@ -641,7 +641,7 @@ struct AIEditPanel: View {
                             Image(systemName: tool.icon).font(.system(size: 10.5, weight: .medium))
                             Text(tool.title).font(.system(size: 11, weight: active ? .semibold : .regular))
                         }
-                        .frame(maxWidth: .infinity).frame(height: 26)
+                        .frame(maxWidth: .infinity).frame(height: 29)
                         .foregroundStyle(active ? Color.white : Color(white: 0.74))
                         .background(active ? Color(white: 0.27) : Color(white: 0.18), in: RoundedRectangle(cornerRadius: 5))
                         .overlay(RoundedRectangle(cornerRadius: 5).stroke(active ? Color(red: 0.42, green: 0.74, blue: 0.94).opacity(0.65) : .white.opacity(0.05), lineWidth: 1))

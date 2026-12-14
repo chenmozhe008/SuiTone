@@ -97,12 +97,58 @@ final class WorkspaceStore {
     var showHistogram: Bool = UserDefaults.standard.object(forKey: "suitone.showHistogram") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showHistogram, forKey: "suitone.showHistogram") }
     }
-    /// 右栏精确宽度（默认 304pt，可自由拖拽 280~460pt；替代会乱撑宽的 HSplitView）
+    /// 右栏精确宽度（默认 336pt 舒适呼吸感，可自由拖拽 300~480pt）
     var inspectorWidth: CGFloat = {
         let v = UserDefaults.standard.double(forKey: "suitone.inspectorWidth")
-        return v >= 280 && v <= 460 ? CGFloat(v) : 304
+        return v >= 300 && v <= 480 ? CGFloat(v) : 336
     }() {
         didSet { UserDefaults.standard.set(Double(inspectorWidth), forKey: "suitone.inspectorWidth") }
+    }
+    var spacePanning = false
+    var copiedLook: AdjustmentParameters?
+    var copiedLookName: String?
+
+    func copyAdjustments() {
+        guard let photo = current else { return }
+        copiedLook = photo.parameters
+        copiedLookName = photo.lookName
+        status = "已复制「\(photo.imported.name)」的调色参数（⇧⌘V 粘贴到其他照片）"
+    }
+
+    func pasteAdjustments() {
+        guard let source = copiedLook, !targets.isEmpty, !controlsBlocked else { return }
+        finishEditing()
+        var before: [String: EditSnapshot] = [:]
+        for target in targets { before[target.id] = target.snapshot }
+        for target in targets {
+            guard let i = photos.firstIndex(where: { $0.id == target.id }) else { continue }
+            var merged = source
+            // 粘贴调色时保留每张照片自己的裁切、旋转、翻转与手动选区。
+            merged.crop = photos[i].parameters.crop
+            merged.rotation = photos[i].parameters.rotation
+            merged.angle = photos[i].parameters.angle
+            merged.flip = photos[i].parameters.flip
+            merged.manualMasks = photos[i].parameters.manualMasks
+            photos[i].parameters = merged
+            if let name = copiedLookName, !name.isEmpty { photos[i].lookName = name }
+        }
+        recordChange("粘贴调色", before: before)
+        schedulePreview()
+        status = targets.count > 1 ? "已将调色参数粘贴到 \(targets.count) 张照片" : "已粘贴调色参数"
+    }
+
+    func zoomIn() {
+        canvasZoom = min(4.0, canvasZoom < 1.05 ? 1.5 : canvasZoom * 1.35)
+    }
+
+    func zoomOut() {
+        let next = canvasZoom / 1.35
+        if next <= 1.06 { resetCanvasZoom() } else { canvasZoom = next }
+    }
+
+    func zoomToDetail() {
+        canvasZoom = 2.0
+        canvasPan = .zero
     }
     var canvasBackgroundColor: Color {
         switch canvasBackdrop {

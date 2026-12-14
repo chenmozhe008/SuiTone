@@ -309,16 +309,21 @@ def face_skin_and_stats(image, lab, face_boxes=()):
     return (mask if mask.any() else None), faces, instances
 
 
+def refine_edge_mask(mask, lab, eps=4e-4):
+    """对语义遮罩做原图亮度引导边缘精修，贴齐建筑/毛发/水面/物体真实轮廓。"""
+    if mask is None or mask.max() < 0.05:
+        return mask
+    from grade import _guided
+    H, W = mask.shape[:2]
+    r = max(W // 90, 4)
+    guide = (lab[..., 0].astype(np.float32) / 100.0)
+    refined = np.clip(_guided(guide, mask.astype(np.float32), r, eps=eps), 0.0, 1.0)
+    return refined.astype(np.float64)
+
+
 def refine_sky_mask(sky, lab):
     """对 128×128 升采样的天空遮罩做边缘引导精修，贴齐山脊/树冠/建筑轮廓。"""
-    if sky.max() < 0.05:
-        return sky
-    from grade import _guided
-    H, W = sky.shape[:2]
-    r = max(W // 80, 4)
-    guide = (lab[..., 0].astype(np.float32) / 100.0)
-    refined = np.clip(_guided(guide, sky.astype(np.float32), r, eps=3e-4), 0.0, 1.0)
-    return refined.astype(np.float64)
+    return refine_edge_mask(sky, lab, eps=3e-4)
 
 
 def portrait_landmarks(image):

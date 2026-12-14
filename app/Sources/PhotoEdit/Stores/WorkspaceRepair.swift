@@ -80,9 +80,9 @@ extension WorkspaceStore {
         case "lasso": if repairPolygon.count >= 3 { part = SelectionPart(polygon: repairPolygon) }
         case "object": if let point = repairPoint { part = SelectionPart(point: point, foregroundPoint: true) }
         case "mark":
-            // 拖出来的是框，点一下的是物件：跟即梦的标记工具一个用法。
+            // 拖出来的是框，点一下的是物件：优先走 Apple Vision 全分辨率实例分割，贴齐毛发/边缘。
             if let b = selectionDraftBox, b[2] - b[0] > 0.008, b[3] - b[1] > 0.008 { part = SelectionPart(box: b) }
-            else if let point = repairPoint { part = SelectionPart(point: point) }
+            else if let point = repairPoint { part = SelectionPart(point: point, foregroundPoint: true) }
         default:
             if let b = selectionDraftBox, b[2] - b[0] > 0.004, b[3] - b[1] > 0.004 { part = SelectionPart(box: b) }
         }

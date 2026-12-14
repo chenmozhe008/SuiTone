@@ -541,20 +541,29 @@ class Engine:
                     analysis_ms=(perf_counter()-start)*1000,inference_count=segmentation.inference_count)
 
     def region_at(self, key, x, y, raw=None):
-        """在照片上点一下：返回该点所属的可靠区域，没有把握时返回空。"""
+        """在照片上点一下：优先匹配精准人物/主体（猫、狗、物品不再误报人物），其次天空/水面/陆地/背景。"""
         if not all(_coordinate(v) for v in (x,y)):
             raise ValueError('点选位置无效')
         from geometry import project_mask
         p=parameters(raw or {})
         a,_=self.analysis(key); summary=a.summary()
         scores={}
-        for name in ('water','sky','land','person'):
-            if not summary[name]['available']:continue
+        for name in ('person','subject','water','sky','land','background'):
+            if not summary.get(name,{}).get('available'):continue
             mask=project_mask(a.region(name),p)
             height,width=mask.shape
             scores[name]=float(mask[min(int(y*height),height-1),min(int(x*width),width-1)])
-        best=max(scores,key=scores.get,default='')
-        return dict(region=best if best and scores[best]>=.5 else '')
+        if scores.get('person',0)>=.5:
+            return dict(region='person')
+        if scores.get('subject',0)>=.5:
+            return dict(region='subject')
+        env={k:scores[k] for k in ('water','sky','land') if k in scores}
+        best=max(env,key=env.get,default='')
+        if best and env[best]>=.5:
+            return dict(region=best)
+        if scores.get('background',0)>=.5:
+            return dict(region='background')
+        return dict(region='')
 
     def local_tone(self,key,command,raw,quality=None):
         """常用本机指令只增减一个已知参数，其他调整原样保留。"""

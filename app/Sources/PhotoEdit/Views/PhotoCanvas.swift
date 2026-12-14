@@ -27,6 +27,7 @@ struct PhotoCanvas: View {
     @State private var textMouseDownCaptured = false
     @State private var panStart: CGSize?
     @State private var zoomBase: CGFloat?
+    @State private var brushHoverPoint: CGPoint?
     var body: some View {
         GeometryReader {geometry in
             if let photo = store.current, let point = store.sharpDetailPoint {
@@ -121,6 +122,17 @@ struct PhotoCanvas: View {
                     if store.inspectorTab == "crop", !store.cropEditing, store.rotationEditing {
                         RotationGrid(size: CGSize(width: w, height: h))
                     }
+                    // PS / Lightroom 风格实时等比例笔刷圆圈光标（[ / ] 调大小即时可见）
+                    if store.repairEnabled && store.repairTool == "brush" && !store.spacePanning,
+                       let pt = brushHoverPoint {
+                        let diameter = max(8, CGFloat(store.brushSize) * 2 * w)
+                        Circle()
+                            .stroke(Color.black.opacity(0.65), lineWidth: 2.2)
+                            .overlay(Circle().stroke(store.selectionSubtract ? Color.orange : Color.white.opacity(0.92), lineWidth: 1.2))
+                            .frame(width: diameter, height: diameter)
+                            .position(pt)
+                            .allowsHitTesting(false)
+                    }
                 }
                 .frame(width:w,height:h)
                 .overlay {
@@ -132,14 +144,17 @@ struct PhotoCanvas: View {
                 .offset(store.cropEditing && store.cropExpanded ? cropViewOffset : .zero)
                 .contentShape(Rectangle())
                 .onContinuousHover { phase in
-                    guard store.annotationEditingEnabled, store.repairTool == "text", store.editingAnnotationIndex == nil else {
-                        hoverTextIndex = nil
-                        return
-                    }
                     switch phase {
                     case .active(let location):
-                        hoverTextIndex = AnnotationTextLayout.hitTest(location, in: CGSize(width: w, height: h), annotations: store.aiAnnotations)
-                    case .ended: hoverTextIndex = nil
+                        brushHoverPoint = (store.repairEnabled && store.repairTool == "brush") ? location : nil
+                        if store.annotationEditingEnabled, store.repairTool == "text", store.editingAnnotationIndex == nil {
+                            hoverTextIndex = AnnotationTextLayout.hitTest(location, in: CGSize(width: w, height: h), annotations: store.aiAnnotations)
+                        } else {
+                            hoverTextIndex = nil
+                        }
+                    case .ended:
+                        brushHoverPoint = nil
+                        hoverTextIndex = nil
                     }
                 }
                 .onChange(of: store.editingAnnotationIndex) { _, _ in
@@ -231,7 +246,7 @@ struct PhotoCanvas: View {
                     }
                     if store.inspectorTab == "crop" || store.layerCanvasEditable { return }
                     if splitActive {store.splitPosition=min(1,max(0,value.location.x/w));return}
-                    if store.canvasZoom > 1.05 && !store.repairEnabled && !store.annotationEditingEnabled && store.targetedMixChannel == nil {
+                    if store.canvasZoom > 1.05 && (store.spacePanning || (!store.repairEnabled && !store.annotationEditingEnabled && store.targetedMixChannel == nil)) {
                         if hypot(value.translation.width, value.translation.height) >= 4 || panStart != nil {
                             if panStart == nil { panStart = store.canvasPan }
                             let base = panStart ?? .zero
@@ -336,6 +351,26 @@ struct PhotoCanvas: View {
                 }
                 .frame(maxWidth:.infinity,maxHeight:.infinity)
                 .clipped()
+                .contextMenu {
+                    Button("复制调色参数（⇧⌘C）") { store.copyAdjustments() }
+                    Button("粘贴调色参数（⇧⌘V）") { store.pasteAdjustments() }
+                        .disabled(store.copiedLook == nil || store.controlsBlocked)
+                    Divider()
+                    Button(store.showOriginal ? "显示调整后（\\）" : "查看原图（\\）") { store.toggleOriginal() }
+                    if store.canvasZoom > 1.05 {
+                        Button("适应窗口（⌘0）") { withAnimation(.easeOut(duration: 0.14)) { store.resetCanvasZoom() } }
+                    } else {
+                        Button("放大至 200%（⌘1）") { withAnimation(.easeOut(duration: 0.14)) { store.zoomToDetail() } }
+                    }
+                    Divider()
+                    Button("在访达中显示原图") {
+                        if let path = store.current?.imported.original {
+                            NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "")
+                        }
+                    }
+                    Button("导出当前照片…") { store.showExportOptions = true }
+                        .disabled(store.controlsBlocked)
+                }
                 // 裁切页的拖动层：铺满整块画布，从照片外的灰底起手也照样能拖（PS 也是这样）。
                 // 只挂在照片矩形上的话，手一偏落在灰底上就完全没反应，看起来就是「框拖不动」。
                 .overlay {
