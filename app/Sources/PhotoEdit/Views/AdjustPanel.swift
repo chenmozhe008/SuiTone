@@ -690,7 +690,7 @@ struct AdjustPanel: View {
                 } label: {
                     Label(store.overlay == region ? "隐藏选区" : "显示选区",
                           systemImage: store.overlay == region ? "eye.slash" : "eye")
-                }.buttonStyle(.bordered).controlSize(.regular)
+                }.buttonStyle(MatteActionStyle())
                     .help("显示或隐藏照片上的选区遮罩")
             }
             VStack(alignment: .leading, spacing: 10) {
@@ -716,7 +716,7 @@ struct AdjustPanel: View {
                         store.selectLocalRegion(nil)
                     }
                 }
-            }
+            }.buttonStyle(MatteActionStyle())
         }
     }
 

@@ -43,7 +43,7 @@ final class MentionEditorModel: ObservableObject {
 
     /// 从选区页回到 AI 改图时把光标放回输入框，省得再点一下。
     func focus() {
-        guard let view else { return }
+        guard let view, !view.isHiddenOrHasHiddenAncestor else { return }
         view.window?.makeFirstResponder(view)
         let end = (view.string as NSString).length
         view.setSelectedRange(NSRange(location: end, length: 0))
@@ -116,6 +116,11 @@ final class MentionTextView: NSTextView {
                                   owner: self, userInfo: nil)
         addTrackingArea(area)
         hoverTracking = area
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        hidePreview(force: true)
     }
 
     override func viewDidMoveToWindow() {
@@ -204,7 +209,7 @@ final class MentionTextView: NSTextView {
             present(hit)
             previewPinned = true
         }
-        window?.makeFirstResponder(self)
+        if !isHiddenOrHasHiddenAncestor { window?.makeFirstResponder(self) }
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -236,7 +241,7 @@ final class MentionTextView: NSTextView {
     }
 
     private func present(_ hit: (key: String, name: String, path: String, overview: String?, zoomBox: [Double]?, rect: NSRect)) {
-        guard let window, let image = Self.previewImage(path: hit.path) else { return }
+        guard !isHiddenOrHasHiddenAncestor, let window, let image = Self.previewImage(path: hit.path) else { return }
         let overview = hit.overview.flatMap { Self.previewImage(path: $0) }
         let panel = previewPanel ?? {
             let panel = MentionPreviewPanel()
@@ -340,7 +345,7 @@ final class MentionTextView: NSTextView {
         storage.replaceCharacters(in: range, with: chip)
         didChangeText()
         setSelectedRange(NSRange(location: min(range.location + chip.length, storage.length), length: 0))
-        window?.makeFirstResponder(self)
+        if !isHiddenOrHasHiddenAncestor { window?.makeFirstResponder(self) }
     }
 
     /// 画面上的标记也以小块的形式嵌进提示词：跟图片块同一个路子——能点、能删，
@@ -370,7 +375,7 @@ final class MentionTextView: NSTextView {
         storage.replaceCharacters(in: range, with: chip)
         didChangeText()
         setSelectedRange(NSRange(location: min(range.location + chip.length, storage.length), length: 0))
-        window?.makeFirstResponder(self)
+        if !isHiddenOrHasHiddenAncestor { window?.makeFirstResponder(self) }
     }
 
     /// 标记块：一小张框内截图 + 编号，和画布上的编号是同一个数。
@@ -598,6 +603,8 @@ struct MentionEditor: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
+    @Environment(\.inspectorPanelActive) private var panelActive
+
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.drawsBackground = false
@@ -625,10 +632,12 @@ struct MentionEditor: NSViewRepresentable {
         text.string = ""
         scroll.documentView = text
         model.view = text
+        scroll.showInspectorEditor(panelActive)
         return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        scroll.showInspectorEditor(panelActive)
         guard let text = scroll.documentView as? MentionTextView else { return }
         text.onMention = onMention
         text.onTyping = onTyping

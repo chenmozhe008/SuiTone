@@ -399,6 +399,76 @@ def _match_value(small, params, key, low, high, base, error_of):
     return best
 
 
+def can_meter_globally(params):
+    """全局测光无需识别人脸和天空；真正依赖内容的编辑仍走原来的分析路径。"""
+    # 默认肤色保护只影响成片的色度，测光不把它当作需要重新分割的修饰操作。
+    if any(params['enabled'].get(k, True) for k in ('water', 'sky', 'land')):
+        return False
+    return not any(params[k] for k in (
+        'dehaze_amt', 'auto_dehaze', 'regions', 'local', 'skin_match', 'smooth',
+        'bright', 'face_light', 'skin_deyellow', 'skin_rosy', 'skin_spot_fade', 'group_face_balance'))
+
+
+def _meter_context(rgb):
+    from types import SimpleNamespace
+    from PIL import Image
+    blank = np.zeros(rgb.shape[:2], dtype=np.float32)
+    return SimpleNamespace(image=Image.fromarray(np.uint8(np.clip(rgb*255+.5, 0, 255))),
+                           rgb=rgb, lab=rgb2lab(rgb), water=blank, sky=blank, skin=blank)
+
+
+def metering_proxy(path, pixels_path=None, edge=80):
+    """80 px 估计曝光，保留 480 px 用于复查高光和暗部，不重新解码。"""
+    from PIL import Image
+
+    if pixels_path:
+        frame = np.load(pixels_path, mmap_mode='r')
+    else:
+        with Image.open(path) as image:
+            frame = np.asarray(image.convert('RGB'))
+
+    def downsample(rgb, limit):
+        h, w = rgb.shape[:2]
+        if max(h, w) <= limit:
+            return rgb
+        scale = limit / max(h, w)
+        size = max(1, round(w*scale)), max(1, round(h*scale))
+        return cv2.resize(rgb, size, interpolation=cv2.INTER_AREA)
+
+    detail = downsample(frame, PROXY_EDGE).astype(np.float32)
+    if not pixels_path:
+        detail /= 255.
+    small = _meter_context(downsample(detail, edge))
+    small.meter_detail = detail
+    return small
+
+
+def _guard_meter_result(small, params, matched):
+    """小图合并了细亮线和阴影；在普通分析的分辨率上复核曝光与白平衡叠加后的结果。"""
+    from grade import linear_balance
+    from smart import neutral
+
+    keys = ('exposure', 'temperature', 'tint')
+    delta = {k: matched[k] - params[k] for k in keys}
+    if not any(delta.values()) or not hasattr(small, 'meter_detail'):
+        return matched
+
+    detail = _meter_context(small.meter_detail)
+    # 未调色的照片只需计算线性曝光和白平衡，免去逐张跑全套调色节点。
+    plain = params == dict(neutral(), white_balance_version=params['white_balance_version'])
+    base = detail.lab if plain else render_lab(detail, params)
+    for fraction in (1., .9, .75, .5):
+        candidate = {k: params[k] + fraction * delta[k] for k in keys}
+        if plain and (params['white_balance_version'] == 2 or not (candidate['temperature'] or candidate['tint'])):
+            output = rgb2lab(linear_balance(detail.rgb, candidate['temperature'], candidate['tint'],
+                                             candidate['exposure'], 0., 0.))
+        else:
+            output = render_lab(detail, dict(params, **candidate))
+        if _guard(base, output, None) is None:
+            return candidate
+    return {k: params[k] for k in keys}
+
+
 def match_scene_exposure(reference,params,target):
     """用同场景的原片中间调估计小幅曝光补偿，限制大屏、白衣等亮部溢出。"""
     def linear_median(shot):
@@ -408,10 +478,11 @@ def match_scene_exposure(reference,params,target):
     return float(np.clip(params['exposure']+correction,*MATCH_EV))
 
 
-def match_exposure(reference, reference_params, analysis, params):
+def match_exposure(reference, reference_params, analysis, params, *, ref_lab=None):
     """让这张的明暗和白平衡接近参考照片，只动曝光、色温和色调。中性像素不够时不动颜色。"""
     from smart import apply_operations
-    ref_lab = render_lab(proxy(reference), reference_params)
+    if ref_lab is None:
+        ref_lab = render_lab(proxy(reference), reference_params)
     small = proxy(analysis)
     result = deepcopy(params)
     goal_l = float(np.median(ref_lab[..., 0]))
@@ -429,4 +500,5 @@ def match_exposure(reference, reference_params, analysis, params):
             value = _match_value(small, result, key, max(-1., start - MATCH_COLOR_LIMIT), min(1., start + MATCH_COLOR_LIMIT), base,
                                  lambda lab, position=position: (_neutral_cast(lab) or goal)[position] - goal[position])
             result = apply_operations(result, [dict(parameter=key, mode='set', value=value)], small)[0]
-    return dict(exposure=float(result['exposure']), temperature=float(result['temperature']), tint=float(result['tint']))
+    matched = dict(exposure=float(result['exposure']), temperature=float(result['temperature']), tint=float(result['tint']))
+    return _guard_meter_result(small, params, matched)

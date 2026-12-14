@@ -72,10 +72,10 @@ struct AboutView: View {
     ]
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 18) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 78, height: 78)
+            HStack(spacing: 16) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 60, height: 60)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("随心 AI 修图").font(.system(size: 27, weight: .bold))
+                    Text("随心 AI 修图").font(.system(size: 24, weight: .semibold))
                     Text("跟 AI 对话，随心修出想要的照片")
                         .font(.callout)
                     HStack(spacing: 10) {
@@ -90,11 +90,12 @@ struct AboutView: View {
                         .background(Color.white.opacity(0.16), in: Capsule())
                         .overlay(Capsule().stroke(Color.white.opacity(0.35)))
                 }.foregroundStyle(.white).buttonStyle(.plain)
-            }.padding(.horizontal, 28).padding(.top, 36).padding(.bottom, 24)
-                .background(LinearGradient(colors: [Color(red: 0.18, green: 0.44, blue: 0.60), Color(red: 0.12, green: 0.28, blue: 0.42)], startPoint: .topLeading, endPoint: .bottomTrailing))
-            Picker("", selection: $state.tab) {
-                ForEach(AboutTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().frame(width: 330).padding(.vertical, 18)
+            }.padding(.horizontal, 28).padding(.vertical, 20)
+                .background(Color(white: 0.115))
+            Divider().opacity(0.65)
+            SegmentedChoice(options: AboutTab.allCases.map { .init(value: $0, title: $0.rawValue) },
+                            selection: $state.tab, height: 38)
+                .frame(maxWidth: 330).padding(.vertical, 15)
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     switch state.tab {
@@ -105,7 +106,8 @@ struct AboutView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 28).padding(.bottom, 28)
             }
-        }.frame(width: 680, height: 720).background(Color(white: 0.14))
+        }.frame(width: 680, height: 700).background(Color(white: 0.145))
+            .preferredColorScheme(.dark)
     }
 
     private var intro: some View {

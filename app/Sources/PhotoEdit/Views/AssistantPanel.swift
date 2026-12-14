@@ -534,7 +534,7 @@ struct AssistantPanel: View {
         switch store.assistantProvider {
         case "codex": return "Codex / OpenAI"
         case "claude": return "Claude Code / Anthropic"
-        case "antigravity": return "Antigravity（反重力）"
+        case "antigravity": return "Antigravity"
         default: return (store.currentProvider?.title ?? "AI") + " API"
         }
     }

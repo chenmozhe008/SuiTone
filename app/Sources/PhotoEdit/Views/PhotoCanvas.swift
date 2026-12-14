@@ -31,7 +31,7 @@ struct PhotoCanvas: View {
     var body: some View {
         GeometryReader {geometry in
             if let photo = store.current, let point = store.sharpDetailPoint {
-                SharpDetailView(store: store, navigatorPath: displayPath(photo), ratio: displayRatio(photo), point: point)
+                SharpDetailView(store: store, photo: photo, point: point)
             } else if let photo=store.current {
                 let ratio=displayRatio(photo)
                 let w=max(1,min(geometry.size.width-48,(geometry.size.height-48)*ratio))
@@ -334,7 +334,7 @@ struct PhotoCanvas: View {
                             guard store.inspectorTab != "crop" else { return }
                             if zoomBase == nil { zoomBase = store.canvasZoom }
                             let next = min(4.0, max(1.0, (zoomBase ?? 1.0) * scale))
-                            store.canvasZoom = next
+                            store.setCanvasZoom(next)
                             if next <= 1.02 { store.canvasPan = .zero }
                         }
                         .onEnded { _ in
@@ -360,7 +360,7 @@ struct PhotoCanvas: View {
                     if store.canvasZoom > 1.05 {
                         Button("适应窗口（⌘0）") { withAnimation(.easeOut(duration: 0.14)) { store.resetCanvasZoom() } }
                     } else {
-                        Button("放大至 200%（⌘1）") { withAnimation(.easeOut(duration: 0.14)) { store.zoomToDetail() } }
+                        Button("放大至整图的 2 倍（⌘1）") { withAnimation(.easeOut(duration: 0.14)) { store.zoomToDetail() } }
                     }
                     Divider()
                     Button("在访达中显示原图") {
@@ -754,5 +754,47 @@ enum CropCursor {
         case .resizeVertical: return .resizeUpDown
         case .rotate: return Self.rotateCursor
         }
+    }
+}
+
+/// 画布倍率是「整图适合窗口」的倍数，区别于锐化时逐像素检查的 100%。
+struct CanvasZoomMenu: View {
+    let store: WorkspaceStore
+    private var detail: Bool { store.sharpDetailPoint != nil }
+    private var crop: Bool { store.inspectorTab == "crop" }
+    private var title: String {
+        if detail { return "细节" }
+        if crop || store.canvasZoom <= 1.05 { return "整图" }
+        return String(format: "%.3g×", Double(store.canvasZoom))
+    }
+
+    var body: some View {
+        Menu {
+            Button("适合窗口　⌘0") { store.resetCanvasZoom() }
+            Divider()
+            Section("相对整图放大") {
+                ForEach([1.5, 2.0, 3.0, 4.0], id: \.self) { factor in
+                    Button(String(format: "%.2g×", factor)) {
+                        withAnimation(.easeOut(duration: 0.14)) { store.setCanvasZoom(CGFloat(factor)) }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium))
+                Text(title).font(.system(size: 12, weight: .medium)).monospacedDigit()
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+            }
+            .foregroundStyle(Color.white)
+            .frame(width: 74, height: 26)
+            .background(Color(white: 0.22), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(store.grid || store.current == nil || crop)
+        .accessibilityLabel("画布缩放：" + title)
+        .help(detail ? "锐化细节预览中，选择倍率可返回画布" : "相对整图缩放。双击照片可放大或返回整图。")
     }
 }

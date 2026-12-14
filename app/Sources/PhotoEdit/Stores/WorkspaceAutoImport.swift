@@ -194,25 +194,54 @@ extension WorkspaceStore {
             defer { batchWorking = false; batchTask = nil }
             struct Item: Decodable { var id: String; var exposure: Double; var temperature: Double; var tint: Double }
             struct Response: Decodable { var results: [Item] }
+            struct MatchProgress: Decodable { let job: String?; let done: Int; let total: Int }
+            let job = UUID().uuidString
+            // /progress 由所有批量任务共用。只接收本次匹配的真实完成数量。
+            let monitor = Task {
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                    if let p: MatchProgress = try? await engine.get("progress"),
+                       !Task.isCancelled, p.job == job, p.total == items.count {
+                        progressDone = max(progressDone, min(p.done, p.total))
+                    }
+                }
+            }
+            defer { monitor.cancel() }
             do {
                 let body: [String: Any] = [
-                    "reference": ["id": source.assetID, "params": try EngineClient.object(source.parameters)],
+                    "reference": ["id": source.assetID, "params": try EngineClient.object(source.parameters), "job": job],
                     "items": try items.map { ["id": $0.assetID, "params": try EngineClient.object($0.parameters)] },
                 ]
                 let response: Response = try await engine.request("match-exposure", body: body)
+                try Task.checkCancellation()
+                // 同一底片的多个编辑版本可拥有不同参数，按请求顺序回填，不能按 assetID 批量覆盖。
+                guard response.results.count == items.count,
+                      zip(items, response.results).allSatisfy({ $0.0.assetID == $0.1.id }) else {
+                    throw EngineError(message: "匹配结果与所选照片不符，未应用调整。")
+                }
+                let indices = Dictionary(uniqueKeysWithValues: photos.indices.map { (photos[$0].id, $0) })
+                guard ([source] + items).allSatisfy({ item in
+                    guard let index = indices[item.id] else { return false }
+                    return photos[index].snapshot == item.snapshot
+                }) else {
+                    throw EngineError(message: "匹配期间照片已更改，请重新匹配。")
+                }
                 let before = capture(items)
-                for result in response.results {
-                    for i in photos.indices where photos[i].assetID == result.id && items.contains(where: { $0.id == photos[i].id }) {
-                        photos[i].parameters.exposure = result.exposure
-                        photos[i].parameters.temperature = result.temperature
-                        photos[i].parameters.tint = result.tint
-                        photos[i].previewPath = nil
-                    }
+                for (item, result) in zip(items, response.results) {
+                    guard let i = indices[item.id] else { continue }
+                    photos[i].parameters.exposure = result.exposure
+                    photos[i].parameters.temperature = result.temperature
+                    photos[i].parameters.tint = result.tint
+                    photos[i].previewPath = nil
                 }
                 recordChange("匹配曝光", before: before)
+                progressDone = items.count
                 status = "已匹配曝光：\(items.count) 张"
                 refreshGrid()
-            } catch { self.error = error.localizedDescription }
+            } catch {
+                if Task.isCancelled { status = "已停止匹配曝光" }
+                else { status = "匹配曝光未完成"; self.error = error.localizedDescription }
+            }
         }
     }
 

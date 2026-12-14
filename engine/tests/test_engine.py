@@ -315,7 +315,7 @@ class EngineTests(unittest.TestCase):
         ids=['first','missing','last']
         reference=dict(id='sample')
         items=[dict(id=key) for key in ids]
-        with patch('tuning.proxy'), patch('tuning.match_exposure',return_value=dict(exposure=.25)):
+        with patch('tuning.proxy'), patch('tuning.render_lab'), patch('tuning.match_exposure',return_value=dict(exposure=.25)):
             fit=Engine.batch_tone_check(engine,'sample',ids)['results']
             self.assertEqual({item['id']:item['fit'] for item in fit},{'first':True,'missing':False,'last':True})
             result=Engine.match_exposure(engine,reference,items,allow_partial=True)

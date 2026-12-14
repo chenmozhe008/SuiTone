@@ -7,6 +7,8 @@ struct ChatInputField: NSViewRepresentable {
     var placeholder: String
     var onSubmit: () -> Void
 
+    @Environment(\.inspectorPanelActive) private var panelActive
+
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
         scroll.drawsBackground = false
@@ -27,10 +29,12 @@ struct ChatInputField: NSViewRepresentable {
         view.placeholder = placeholder
         view.onSubmit = { context.coordinator.parent.onSubmit() }
         scroll.documentView = view
+        scroll.showInspectorEditor(panelActive)
         return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        scroll.showInspectorEditor(panelActive)
         context.coordinator.parent = self
         guard let view = scroll.documentView as? SubmitTextView else { return }
         if view.string != text && !view.hasMarkedText() { view.string = text; view.needsDisplay = true }

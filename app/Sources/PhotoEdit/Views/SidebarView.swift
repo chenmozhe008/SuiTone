@@ -12,30 +12,26 @@ struct FilmstripView: View {
                     Image(systemName: store.filmstripCollapsed ? "chevron.up" : "chevron.down")
                         .font(.system(size: 10, weight: .semibold))
                     Text(store.filmstripCollapsed ? "展开胶片条" : "收起")
-                        .font(.caption)
                 }
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 6).padding(.vertical, 3)
-                .background(Color(white: 0.19), in: RoundedRectangle(cornerRadius: 5))
-            }.buttonStyle(.plain).help(store.filmstripCollapsed ? "展开底部胶片条" : "收起胶片条，放大照片视野")
+            }.buttonStyle(MatteActionStyle()).help(store.filmstripCollapsed ? "展开底部胶片条" : "收起胶片条，放大照片视野")
             if store.targets.count > 1 {
                 Text("已选 \(store.targets.count) 张").fontWeight(.semibold)
-                Button("同步…") { store.showSyncOptions = true }.disabled(store.controlsBlocked)
+                Button("同步…") { store.showSyncOptions = true }.buttonStyle(MatteActionStyle()).disabled(store.controlsBlocked)
                     .help("选择要带给其余所选照片的设置（⇧⌘S）")
-                Button("匹配曝光") { store.matchExposure() }.disabled(store.controlsBlocked)
-                    .help("让所选照片的明暗和白平衡接近当前这张")
+                Button("匹配曝光") { store.matchExposure() }.buttonStyle(MatteActionStyle()).disabled(store.controlsBlocked)
+                    .help("以当前照片为参照，拉齐所选照片的曝光")
             } else {
                 Text("当前 1 张").foregroundStyle(.secondary)
             }
             Spacer(minLength: 10)
-            Button("筛片建议…") { store.showCull = true }.disabled(store.controlsBlocked || store.photos.count < 2)
+            Button("筛片建议…") { store.showCull = true }.buttonStyle(MatteActionStyle()).disabled(store.controlsBlocked || store.photos.count < 2)
                 .help("查闭眼、虚焦和连拍，你确认后再标记")
             if !store.photoLiveReview.isEmpty {
                 Button("待复核 \(store.photoLiveReview.count)") { store.showPhotoLiveReview = true }
                     .buttonStyle(.link).layoutPriority(1)
             }
             PhotoFilterBar(store: store)
-        }.font(.callout).padding(.horizontal, 14).frame(height: 34)
+        }.font(.system(size: 12.5)).padding(.horizontal, 14).frame(height: 36)
         if !store.filmstripCollapsed {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {

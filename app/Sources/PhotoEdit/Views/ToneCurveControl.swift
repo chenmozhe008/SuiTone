@@ -209,6 +209,7 @@ struct ToneCurveControl: View {
             }
             .background(Color(white: 0.095), in: RoundedRectangle(cornerRadius: 9))
             .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.08), lineWidth: 1))
+            .background(InspectorCrosshair(circular: false).allowsHitTesting(false))
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                 drag(from: value.startLocation, to: value.location, in: rect)

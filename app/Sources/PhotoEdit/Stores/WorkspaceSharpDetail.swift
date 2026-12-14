@@ -33,6 +33,7 @@ extension WorkspaceStore {
               inspectorTab == "adjust", !controlsBlocked else { return }
         stopTargetedMix()
         grid = false; showOriginal = false; splitCompare = false
+        overlay = ""; manualOverlay = nil
         sharpDetailPoint = CGPoint(x: 0.5, y: 0.5)
     }
 
@@ -44,15 +45,20 @@ extension WorkspaceStore {
     }
 
     func refreshSharpDetail() {
-        guard sharpDetailInput != nil else { return }
+        guard let requested = sharpDetailInput else { return }
+        if sharpDetailFrame?.input == requested {
+            sharpDetailFailed = false
+            return
+        }
         sharpDetailLoading = true
         sharpDetailFailed = false
         guard sharpDetailTask == nil else { return }
         sharpDetailTask = Task {
             defer { sharpDetailTask = nil; sharpDetailLoading = false }
-            while let input = sharpDetailInput {
-                // 只排一次原尺寸请求，途中继续拖动时等当前请求结束再取最新状态。
-                try? await Task.sleep(for: .milliseconds(160))
+            while !Task.isCancelled, let input = sharpDetailInput {
+                if sharpDetailFrame?.input == input { return }
+                // 同一时间只有一个原尺寸请求。连续操作时合并到最新状态，过时响应不替换画面。
+                do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
                 guard input == sharpDetailInput else { continue }
                 do {
                     struct Result: Decodable { let path: String }
@@ -62,13 +68,15 @@ extension WorkspaceStore {
                         "width": input.size.width, "height": input.size.height
                     ])
                     let url = URL(fileURLWithPath: result.path)
-                    defer { try? FileManager.default.removeItem(at: url) }
-                    guard input == sharpDetailInput else { continue }
-                    let data = try Data(contentsOf: url)
-                    let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-                    if let source = CGImageSourceCreateWithData(data as CFData, nil),
-                       let image = CGImageSourceCreateImageAtIndex(source, 0, options) {
-                        sharpDetailFrame = image
+                    let image = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+                        defer { try? FileManager.default.removeItem(at: url) }
+                        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+                        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+                        return CGImageSourceCreateImageAtIndex(source, 0, options)
+                    }.value
+                    guard !Task.isCancelled, input == sharpDetailInput else { continue }
+                    if let image {
+                        sharpDetailFrame = (input, image)
                     } else {
                         sharpDetailFailed = true
                     }
