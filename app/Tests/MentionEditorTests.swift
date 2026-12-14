@@ -3,6 +3,32 @@ import Testing
 @testable import PhotoEdit
 
 @MainActor @Suite struct MentionEditorTests {
+    @Test func inactiveEditorsRetainDraftAndSelectionWithoutReclaimingFocus() {
+        let chat = SubmitTextView()
+        let prompt = MentionTextView()
+        let model = MentionEditorModel()
+        model.view = prompt
+        for editor: NSTextView in [chat, prompt] {
+            let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 60))
+            scroll.documentView = editor
+            editor.string = "保留输入草稿"
+            editor.setSelectedRange(NSRange(location: 1, length: 2))
+            scroll.showInspectorEditor(false)
+            #expect(editor.isHiddenOrHasHiddenAncestor)
+            if editor === prompt { model.focus() }
+            scroll.showInspectorEditor(true)
+            #expect(!editor.isHidden)
+            #expect(editor.string == "保留输入草稿")
+            #expect(editor.selectedRange() == NSRange(location: 1, length: 2))
+        }
+    }
+
+    @Test func crosshairDoesNotInterceptCanvasGestures() {
+        let region = InspectorCrosshair.Region(frame: NSRect(x: 0, y: 0, width: 120, height: 120))
+        region.active = true
+        #expect(region.hitTest(NSPoint(x: 60, y: 60)) == nil)
+    }
+
     @Test func existingMarkRefreshesPreviewAndZoomWithoutAddingAChip() throws {
         let view = MentionTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
         view.font = .systemFont(ofSize: 13)

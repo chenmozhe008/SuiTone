@@ -33,7 +33,7 @@ final class WorkspaceStore {
     @ObservationIgnored var targetedMixTask: Task<Void, Never>?
     var sharpDetailPoint: CGPoint?
     var sharpDetailSize: SharpDetailSize?
-    var sharpDetailFrame: CGImage?
+    var sharpDetailFrame: (input: SharpDetailInput, image: CGImage)?
     var sharpDetailLoading = false
     var sharpDetailFailed = false
     @ObservationIgnored var sharpDetailTask: Task<Void, Never>?
@@ -139,18 +139,28 @@ final class WorkspaceStore {
         status = targets.count > 1 ? "已将调色参数粘贴到 \(targets.count) 张照片" : "已粘贴调色参数"
     }
 
+    func setCanvasZoom(_ factor: CGFloat) {
+        guard factor.isFinite else { return }
+        stopSharpDetail()
+        let previous = max(1, canvasZoom)
+        canvasZoom = min(4, max(1, factor))
+        // 缩小时收回拖移量，避免照片落到画布外面。
+        let relative = previous > 1 ? (canvasZoom - 1) / (previous - 1) : 0
+        let ratio = min(relative, canvasZoom / previous)
+        canvasPan = CGSize(width: canvasPan.width * ratio, height: canvasPan.height * ratio)
+    }
+
     func zoomIn() {
-        canvasZoom = min(4.0, canvasZoom < 1.05 ? 1.5 : canvasZoom * 1.35)
+        setCanvasZoom(canvasZoom < 1.05 ? 1.5 : canvasZoom * 1.35)
     }
 
     func zoomOut() {
         let next = canvasZoom / 1.35
-        if next <= 1.06 { resetCanvasZoom() } else { canvasZoom = next }
+        setCanvasZoom(next <= 1.06 ? 1 : next)
     }
 
     func zoomToDetail() {
-        canvasZoom = 2.0
-        canvasPan = .zero
+        setCanvasZoom(2)
     }
     var canvasBackgroundColor: Color {
         switch canvasBackdrop {
@@ -159,12 +169,9 @@ final class WorkspaceStore {
         default: return Color(white: 0.075)
         }
     }
-    func resetCanvasZoom() { canvasZoom = 1.0; canvasPan = .zero }
+    func resetCanvasZoom() { setCanvasZoom(1) }
     func cycleCanvasZoom() {
-        let target = CGFloat(doubleClickZoom)
-        if canvasZoom < 1.15 { canvasZoom = target; canvasPan = .zero }
-        else if canvasZoom < 2.8 && target < 2.8 { canvasZoom = 3.0 }
-        else { resetCanvasZoom() }
+        setCanvasZoom(canvasZoom <= 1.05 ? CGFloat(doubleClickZoom) : 1)
     }
     var busy = false
     var importing = false

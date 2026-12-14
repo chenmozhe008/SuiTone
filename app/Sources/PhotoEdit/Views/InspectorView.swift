@@ -49,8 +49,7 @@ struct InspectorView: View {
             ZStack {
                 // 三大主工作区常驻保活：切页不销毁视图树，彻底保留对话滚动位置、调整子分区与改图草稿。
                 AssistantPanel(store: store)
-                    .opacity(!toolMode && store.inspectorTab == "chat" ? 1 : 0)
-                    .allowsHitTesting(!toolMode && store.inspectorTab == "chat")
+                    .inspectorPanel(active: !toolMode && store.inspectorTab == "chat")
                 Group {
                     if let layer = store.scopedLayer {
                         LayerAdjustPanel(store: store, layer: layer).id((store.current?.assetID ?? "") + layer.id.uuidString)
@@ -58,11 +57,9 @@ struct InspectorView: View {
                         AdjustPanel(store: store)
                     }
                 }
-                    .opacity(!toolMode && store.inspectorTab == "adjust" ? 1 : 0)
-                    .allowsHitTesting(!toolMode && store.inspectorTab == "adjust")
+                    .inspectorPanel(active: !toolMode && store.inspectorTab == "adjust")
                 AIEditWorkspacePanel(store: store)
-                    .opacity(!toolMode && store.inspectorTab == "aiedit" ? 1 : 0)
-                    .allowsHitTesting(!toolMode && store.inspectorTab == "aiedit")
+                    .inspectorPanel(active: !toolMode && store.inspectorTab == "aiedit")
 
                 if toolMode {
                     Group {

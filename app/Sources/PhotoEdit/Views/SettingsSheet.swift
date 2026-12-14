@@ -100,7 +100,7 @@ struct SettingsSheet: View {
                     VStack(alignment: .leading, spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("画布背景明暗").font(.callout.weight(.medium))
-                            Text("深炭黑衬底能更好地判断照片暗部层次与色彩准确度。").font(.caption).foregroundStyle(.secondary)
+                            Text("深炭黑衬底能更好地判断照片暗部层次与色彩准确度。").font(.system(size: 13)).foregroundStyle(Color(white: 0.75))
                         }
                         SegmentedChoice(options: [
                             .init(value: "charcoal", title: "深炭黑"),
@@ -118,7 +118,7 @@ struct SettingsSheet: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("工作预览清晰度").font(.callout.weight(.medium))
                             Text("拖动滑块时采用 1080px 流畅代理，松手后自动切换为下方高清预览（新导入或重启后生效）。")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.system(size: 13)).foregroundStyle(Color(white: 0.75))
                         }
                         SegmentedChoice(options: [
                             .init(value: 1200, title: "极速 1200px"),
@@ -130,12 +130,12 @@ struct SettingsSheet: View {
                     VStack(alignment: .leading, spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("双击照片缩放倍率").font(.callout.weight(.medium))
-                            Text("在画布上双击照片时，快速在「适应窗口」与此倍率间切换。").font(.caption).foregroundStyle(.secondary)
+                            Text("在画布上双击照片时，快速在「整图」和这个放大倍率之间切换。").font(.system(size: 13)).foregroundStyle(Color(white: 0.75))
                         }
                         SegmentedChoice(options: [
-                            .init(value: 1.5, title: "150%"),
-                            .init(value: 2.0, title: "200%"),
-                            .init(value: 3.0, title: "300%")
+                            .init(value: 1.5, title: "1.5×"),
+                            .init(value: 2.0, title: "2×"),
+                            .init(value: 3.0, title: "3×")
                         ], selection: $store.doubleClickZoom, height: 34)
                     }
                 }
@@ -180,13 +180,13 @@ struct SettingsSheet: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("照片直播热文件夹与 5 场景活动方案本").font(.callout.weight(.medium))
                             Text("支持 4 路后台并发渲染、自动水平拉直、LED 大屏防死白与轻量人像匀肤。")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.system(size: 13)).foregroundStyle(Color(white: 0.75))
                         }
                         Spacer()
                         Button("打开照片直播…") {
                             close()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { store.showPhotoLive = true }
-                        }.buttonStyle(.bordered)
+                        }.buttonStyle(MatteActionStyle())
                     }
                 }
             }.padding(22)
@@ -200,8 +200,8 @@ struct SettingsSheet: View {
             VStack(alignment: .leading, spacing: 14) {
                 settingsCard("修图与预览") {
                     shortcutRow("按住或点按 \\", "切换查看原图")
-                    shortcutRow("双击照片", "在「适应窗口」与放大倍率间切换")
-                    shortcutRow("双指捏合", "无级缩放画布（最高 400%）")
+                    shortcutRow("双击照片", "在「整图」与放大倍率之间切换")
+                    shortcutRow("双指捏合", "无级缩放画布（最高 4×）")
                     shortcutRow("⌘Z / ⇧⌘Z", "撤销 / 重做（覆盖调色、改图与分层）")
                     shortcutRow("⌘,", "打开设置")
                 }
@@ -217,9 +217,9 @@ struct SettingsSheet: View {
 
     private func shortcutRow(_ key: String, _ desc: String) -> some View {
         HStack {
-            Text(desc).font(.callout).foregroundStyle(Color(white: 0.85))
+            Text(desc).font(.system(size: 13.5)).foregroundStyle(Color(white: 0.85))
             Spacer()
-            Text(key).font(.caption.monospaced().weight(.medium))
+            Text(key).font(.system(size: 12.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(Color(white: 0.90))
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .background(Color(white: 0.24), in: RoundedRectangle(cornerRadius: 5))
@@ -228,7 +228,7 @@ struct SettingsSheet: View {
 
     private func settingsCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(white: 0.77))
             VStack(alignment: .leading, spacing: 10) {
                 content()
             }
@@ -279,7 +279,7 @@ struct SettingsSheet: View {
                     TextField("例如：偏爱自然通透电影感，不要高饱和网红滤镜，肤色干净不发黄", text: $store.tastePreference)
                         .textFieldStyle(.roundedBorder)
                         .font(.callout)
-                    Text("每次口述调色都会自动参考这句话，随时可改。").font(.caption).foregroundStyle(.secondary)
+                    Text("每次口述调色都会自动参考这句话，随时可改。").font(.system(size: 13)).foregroundStyle(Color(white: 0.75))
                 }
                 .padding(.horizontal, 20).padding(.vertical, 12)
                 .background(Color(white: 0.135))
@@ -305,7 +305,7 @@ struct SettingsSheet: View {
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         Text(st.text)
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(isSelected ? Color.white.opacity(0.92) : st.color)
                     }
                     .padding(.horizontal, 10).frame(height: 34)

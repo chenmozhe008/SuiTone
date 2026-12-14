@@ -121,7 +121,7 @@ class CLIRequestError(ValueError):
 
 def cli_failure(provider,output):
     """只返回固定诊断，避免把 CLI 日志中的凭证、路径或用户输入暴露到界面。"""
-    name={'codex':'Codex','claude':'Claude Code','antigravity':'Antigravity（反重力）'}.get(provider,'AI')
+    name={'codex':'Codex','claude':'Claude Code','antigravity':'Antigravity'}.get(provider,'AI')
     text=output.lower()
     if any(word in text for word in ['usage limit','rate limit','rate_limit','quota','insufficient_quota','429','too many requests','credit balance','billing']):
         return CLIRequestError(name+' 额度已用完或调用太频繁，请稍后再试，或在上方换一个对话引擎')
@@ -172,7 +172,7 @@ def executable(provider):
 def parse_output(provider,text,last_message=None,stream=False):
     from api_providers import _json_text
     if provider=='codex':return _json_text(last_message or text)
-    name = 'Antigravity（反重力）' if provider == 'antigravity' else 'Claude Code'
+    name = 'Antigravity' if provider == 'antigravity' else 'Claude Code'
     if stream:
         events=[json.loads(line) for line in text.splitlines() if line.strip()]
         envelope=next((event for event in reversed(events) if event.get('type')=='result'),None)
@@ -322,7 +322,7 @@ class AssistantBridge:
 
     def providers(self):
         from api_providers import public_catalog
-        result=[dict(id=p,title=t,kind='account',available=bool(executable(p))) for p,t in [('antigravity','Antigravity（反重力）'),('codex','Codex'),('claude','Claude Code')]]
+        result=[dict(id=p,title=t,kind='account',available=bool(executable(p))) for p,t in [('antigravity','Antigravity'),('codex','Codex'),('claude','Claude Code')]]
         result+=[dict(item,kind='api',available=True) for item in public_catalog()]
         return result
 

@@ -74,16 +74,16 @@ struct PhotoEditApp: App {
             CommandMenu("视图") {
                 Button("放大画布") { withAnimation(.easeOut(duration: 0.14)) { store.zoomIn() } }
                     .keyboardShortcut("=", modifiers: .command)
-                    .disabled(store.current == nil || store.grid)
+                    .disabled(store.current == nil || store.grid || store.inspectorTab == "crop")
                 Button("缩小画布") { withAnimation(.easeOut(duration: 0.14)) { store.zoomOut() } }
                     .keyboardShortcut("-", modifiers: .command)
-                    .disabled(store.current == nil || store.grid)
+                    .disabled(store.current == nil || store.grid || store.inspectorTab == "crop")
                 Button("适应窗口") { withAnimation(.easeOut(duration: 0.14)) { store.resetCanvasZoom() } }
                     .keyboardShortcut("0", modifiers: .command)
-                    .disabled(store.current == nil || store.grid)
-                Button("200% 细节") { withAnimation(.easeOut(duration: 0.14)) { store.zoomToDetail() } }
+                    .disabled(store.current == nil || store.grid || store.inspectorTab == "crop")
+                Button("整图的 2 倍") { withAnimation(.easeOut(duration: 0.14)) { store.zoomToDetail() } }
                     .keyboardShortcut("1", modifiers: .command)
-                    .disabled(store.current == nil || store.grid)
+                    .disabled(store.current == nil || store.grid || store.inspectorTab == "crop")
             }
             CommandGroup(replacing: .undoRedo) {
                 Button("撤销") { store.undoCommand() }.keyboardShortcut("z").disabled(!store.canUndo || store.undoBlocked)

@@ -367,6 +367,7 @@ private struct DaVinciColorWheel: View {
                 context.fill(Path(ellipseIn: hRect), with: .color(Color(white: 0.08).opacity(0.85)))
                 context.stroke(Path(ellipseIn: hRect), with: .color(Color.white), lineWidth: 1.6)
             }
+            .background(InspectorCrosshair(circular: true).allowsHitTesting(false))
             .contentShape(Circle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                 onSelect()

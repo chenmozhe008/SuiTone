@@ -262,7 +262,14 @@ import Testing
         defer { server.terminate() }
         try await Task.sleep(for: .seconds(1))
         let store = makeStore(folder)
-        let controller = WebImportController(root: folder.appendingPathComponent("downloads")) { store.importDownloaded($0) }
+        // 集成测试只用独立的会话，不读真实网页登录或弹钥匙串授权。
+        let previousAddress = UserDefaults.standard.object(forKey: WebImportController.lastAddressKey)
+        defer { UserDefaults.standard.set(previousAddress, forKey: WebImportController.lastAddressKey) }
+        let controller = WebImportController(
+            root: folder.appendingPathComponent("downloads"),
+            store: .nonPersistent(),
+            vault: LoginVault(load: { nil }, save: { _ in })
+        ) { store.importDownloaded($0) }
         controller.address = "http://127.0.0.1:\(port)/login/"
         controller.open()
         var ready = false
@@ -270,7 +277,7 @@ import Testing
             try await Task.sleep(for: .milliseconds(200))
             ready = (try? await controller.webView.evaluateJavaScript("typeof grab == 'function'")) as? Bool ?? false
         }
-        #expect(ready)
+        try #require(ready, "独立测试网页没有载入")
         #expect(WebImportController.looksLikeLogin(controller.address))
         // 单页应用的登录成功：地址和标题变了，页面不刷新。
         _ = try await controller.webView.evaluateJavaScript("history.replaceState({},'','/workpanel');document.title='工作面板';1")
@@ -282,7 +289,6 @@ import Testing
         #expect(Set(store.photos.map(\.imported.name)) == ["a.png", "b.png", "c.png", "d.png"])
         #expect(controller.finished == 4 && controller.skipped == 0)
         #expect(controller.webView.url?.path == "/workpanel")
-        UserDefaults.standard.removeObject(forKey: WebImportController.lastAddressKey)
     }
 
     /// 拍立享的登录是会话 Cookie。模拟退出 App：换一个全新的浏览器存储，登录要还在；退出登录后要真的没了。

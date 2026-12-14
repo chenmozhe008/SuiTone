@@ -995,30 +995,63 @@ class Engine:
 
     def match_exposure(self,reference,items,allow_partial=False):
         import tuning
+        from concurrent.futures import ThreadPoolExecutor
+
+        total=len(items)
+        # 进度带本次请求标识，上一批的结果不能出现在新一批上。
+        def progress(done,name):
+            self.progress=dict(done=done,total=total,name=name,job=reference.get('job',''))
+        progress(0,'准备参考照片')
         source_params=parameters(reference.get('params',{}))
         use_scene_metrics=reference.get('correction')=='scene'
+        lock=RLock()
+
+        def meter(asset):
+            return tuning.metering_proxy(asset.image_path,asset.pixels_path)
+
+        key=reference['id']
         if use_scene_metrics:
-            source=self.scene_metrics(reference['id'])
+            source=self.scene_metrics(key)
         else:
-            source,_=self.analysis(reference['id'])
-            tuning.proxy(source)
+            source=meter(self.asset(key)) if tuning.can_meter_globally(source_params) else self.analysis(key)[0]
+            ref_lab=tuning.render_lab(tuning.proxy(source),source_params)
+
+        def one(item):
+            key=item['id']
+            with lock:
+                asset=self.asset(key)
+            params=parameters(item.get('params',{}))
+            if use_scene_metrics:
+                result=dict(exposure=tuning.match_scene_exposure(source,source_params,self.scene_metrics(key)))
+            elif tuning.can_meter_globally(params):
+                result=tuning.match_exposure(source,source_params,meter(asset),params,ref_lab=ref_lab)
+            else:
+                # 分区调色和人像修饰依赖真实遮罩；不并发修改 Analysis 缓存。
+                with lock:
+                    context=self.analysis(key)[0]
+                    result=tuning.match_exposure(source,source_params,context,params,ref_lab=ref_lab)
+            return dict(id=key,**result)
+
         results=[];failed=[]
-        self.progress=dict(done=0,total=len(items),name='匹配曝光')
-        for done,item in enumerate(items):
-            try:
-                asset=self.asset(item['id'])
-                self.progress=dict(done=done,total=len(items),name=asset.path.name)
-                params=parameters(item.get('params',{}))
-                if use_scene_metrics:
-                    context=self.scene_metrics(item['id'])
-                    exposure=tuning.match_scene_exposure(source,source_params,context)
-                    results.append(dict(id=item['id'],exposure=exposure))
-                else:
-                    context,_=self.analysis(item['id'])
-                    results.append(dict(id=item['id'],**tuning.match_exposure(source,source_params,context,params)))
-            except Exception as exc:
-                if not allow_partial:raise
-                failed.append(dict(id=item['id'],error=str(exc)))
+        # 每次只预取四项；按请求顺序交付，严格模式出错不计入后续任务。
+        workers=1 if use_scene_metrics else min(4,max(total,1))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for start in range(0,total,workers):
+                group=items[start:start+workers]
+                jobs=[pool.submit(one,item) for item in group]
+                for index,(item,job) in enumerate(zip(group,jobs),start):
+                    name=f'照片 {index+1}'
+                    try:
+                        result=job.result()
+                        with lock:
+                            name=self.asset(item['id']).path.name
+                        results.append(result)
+                    except Exception as exc:
+                        if not allow_partial:raise
+                        failed.append(dict(id=item['id'],error=str(exc)))
+                    finally:
+                        progress(index+1,name)
+        self.asset(reference['id'])
         return dict(results=results,failed=failed) if allow_partial else dict(results=results)
 
     def batch_tone_check(self,source_id,target_ids):

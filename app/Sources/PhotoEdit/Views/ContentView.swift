@@ -112,19 +112,7 @@ struct ContentView: View {
             ToolbarItem(placement: .automatic) {
                 if !store.photos.isEmpty && !store.showPhotoLiveReview {
                     HStack(spacing: 6) {
-                        Button {
-                            withAnimation(.easeOut(duration: 0.16)) { store.cycleCanvasZoom() }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium))
-                                Text(store.canvasZoom <= 1.05 ? "适应" : "\(Int(round(store.canvasZoom * 100)))%")
-                                    .font(.system(size: 11.5, weight: .medium)).monospacedDigit()
-                            }
-                            .foregroundStyle(store.canvasZoom > 1.05 ? Color.white : Color(white: 0.84))
-                            .padding(.horizontal, 9).frame(height: 26)
-                            .background(store.canvasZoom > 1.05 ? Color(red: 0.20, green: 0.49, blue: 0.75) : Color(white: 0.22), in: Capsule())
-                        }.buttonStyle(.plain).disabled(store.grid || store.current == nil)
-                            .help("点击或双击照片缩放查看细节（⌘0 适应 / ⌘1 200%）")
+                        CanvasZoomMenu(store: store)
                         HStack(spacing: 2) {
                             Button { store.grid = false } label: {
                                 Image(systemName: "rectangle").font(.system(size: 11.5, weight: .medium))
@@ -162,10 +150,14 @@ struct ContentView: View {
                         }
                     Button { showingReset = true } label: { Image(systemName: "arrow.counterclockwise") }
                         .help("复原成原图").disabled(store.targets.isEmpty || store.controlsBlocked)
-                    Button("导出 \(store.targets.count) 张") { store.showExportOptions = true }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(store.targets.isEmpty || store.controlsBlocked)
-                        .help("导出所选照片（⇧⌘E）")
+                    Button { store.showExportOptions = true } label: {
+                        Text(store.targets.count > 999 ? "导出 999+" : "导出 \(store.targets.count)")
+                            .monospacedDigit().lineLimit(1).frame(width: 76)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityLabel("导出 \(store.targets.count) 张照片")
+                    .disabled(store.targets.isEmpty || store.controlsBlocked)
+                    .help("导出 \(store.targets.count) 张照片（⇧⌘E）")
                 }
             }
         }
@@ -271,12 +263,12 @@ private struct WorkspaceStatus: View {
         HStack(spacing: 10) {
             Button { store.settingsTab = "general" } label: {
                 Label("设置", systemImage: "gearshape")
-                    .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3.5)
+                    .font(.system(size: 12.5, weight: .medium)).padding(.horizontal, 8).frame(height: 28)
                     .background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 6))
             }.buttonStyle(.plain).foregroundStyle(Color(white: 0.84)).help("打开偏好设置（⌘,）")
             Button { AboutState.shared.tab = .intro; openWindow(id: "about") } label: {
                 Label("关于", systemImage: "info.circle")
-                    .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3.5)
+                    .font(.system(size: 12.5, weight: .medium)).padding(.horizontal, 8).frame(height: 28)
                     .background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 6))
             }.buttonStyle(.plain).foregroundStyle(Color(white: 0.84)).help("关于随心 AI 修图")
             switch updates.phase {
@@ -337,7 +329,7 @@ private struct WorkspaceStatus: View {
                     .font(.caption).buttonStyle(.link).disabled(store.controlsBlocked)
                     .accessibilityIdentifier("export-failed-details")
             }
-        }.padding(.horizontal, 14).frame(height: 30).background(Color(white: 0.12))
+        }.padding(.horizontal, 14).frame(height: 34).background(Color(white: 0.12))
     }
 }
 
