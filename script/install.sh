@@ -14,7 +14,7 @@ set -euo pipefail
 
 REPO_URL="${SUITONE_REPO:-https://github.com/chenmozhe008/SuiTone.git}"
 APP_NAME="随心 AI 修图"
-ASSET_ROOT="${HOME}/.cache/photo-edit"
+ASSET_ROOT="${HOME}/Library/Application Support/SuiTone/runtime"
 VENV="${ASSET_ROOT}/venv"
 SRC="${HOME}/SuiTone"
 PREFIX="/Applications"

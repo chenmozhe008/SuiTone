@@ -11,10 +11,22 @@ struct EnginePaths {
     let python: URL
     var bundledExecutable = false
 
+    static func defaultPython(home: URL) -> URL {
+        let canonical = home.appendingPathComponent("Library/Application Support/SuiTone/runtime/venv/bin/python")
+        if FileManager.default.isExecutableFile(atPath: canonical.path) {
+            return canonical
+        }
+        let legacy = home.appendingPathComponent(".cache/photo-edit/venv/bin/python")
+        if FileManager.default.isExecutableFile(atPath: legacy.path) {
+            return legacy
+        }
+        return canonical
+    }
+
     static func resolve(explicitRoot: URL?, resourceRoot: URL?, projectRoot: String?, home: URL) -> EnginePaths {
         if let explicitRoot {
             return EnginePaths(root: explicitRoot, script: explicitRoot.appendingPathComponent("engine/service.py"),
-                               python: home.appendingPathComponent(".cache/photo-edit/venv/bin/python"))
+                               python: defaultPython(home: home))
         }
         if let resources = resourceRoot {
             let executable = resources.appendingPathComponent("engine-bin/suitone-engine")
@@ -31,7 +43,7 @@ struct EnginePaths {
         }
         let root = URL(fileURLWithPath: projectRoot ?? FileManager.default.currentDirectoryPath)
         return EnginePaths(root: root, script: root.appendingPathComponent("engine/service.py"),
-                           python: home.appendingPathComponent(".cache/photo-edit/venv/bin/python"))
+                           python: defaultPython(home: home))
     }
 }
 
@@ -102,9 +114,10 @@ actor EngineClient {
         environment["PYTHONUNBUFFERED"] = "1"
         let savedEdge = UserDefaults.standard.integer(forKey: "suitone.previewEdge")
         environment["SUITONE_PREVIEW_EDGE"] = String([1200, 1800, 2400].contains(savedEdge) ? savedEdge : 1800)
-        // 发行包把模型放在 App 内；源码运行时引擎用 ~/.cache/photo-edit。
+        // 发行包把模型放在 App 内；源码运行时引擎默认用 ~/Library/Application Support/SuiTone/runtime（兼容旧路径 ~/.cache/photo-edit）。
         if let models = Bundle.main.resourceURL?.appendingPathComponent("models"),
            FileManager.default.fileExists(atPath: models.path) {
+            environment["SUITONE_ASSETS"] = models.path
             environment["PHOTO_EDIT_ASSETS"] = models.path
         }
         task.environment = environment
