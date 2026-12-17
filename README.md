@@ -190,7 +190,7 @@ bash ~/SuiTone/script/install.sh
 - 安装包是自包含的：`Contents/Resources/engine-bin` 里是引擎，`Contents/Resources/models` 里是模型，运行时通过 `PHOTO_EDIT_ASSETS` 指向包内，不要把模型拷到别处
 - 应用为临时签名（ad-hoc），未做 Apple 公证，所以需要清一次隔离属性，或让用户在「隐私与安全性」里点「仍要打开」
 - 用户数据在 `~/Library/Application Support/SuiTone`（会话与版本），卸载时连它一起删
-- 如果用户想改代码，改用源码方式：`script/install.sh`（虚拟环境 `~/.cache/photo-edit/venv`，模型 `~/.cache/photo-edit/{segformer,lama,sr}`）
+- 如果用户想改代码，改用源码方式：`script/install.sh`（虚拟环境 `~/Library/Application Support/SuiTone/runtime/venv`，模型 `~/Library/Application Support/SuiTone/runtime/{segformer,lama,sr}`）
 - 验证：`codesign --verify --strict "/Applications/随心 AI 修图.app"`，`pgrep -x SuiTone` 有输出
 
 </details>
@@ -238,7 +238,7 @@ cd SuiTone
 - **照片不出本机**：调色、分区识别、去杂物、放大全部在本机用 ONNX 推理完成，没有上传代码。
 - **只在同意后发送**：对话和 AI 改图需要把图发给 AI 服务。每个服务第一次使用时会明确提示发送内容，同意后才发送，且发送的是缩小后的预览。
 - **密钥进钥匙串**：API 密钥保存在 macOS 钥匙串，不写入配置文件，也不会出现在导出文件里。
-- **文件位置**：会话与版本在 `~/Library/Application Support/SuiTone`，模型与 Python 环境在 `~/.cache/photo-edit`，导出的照片由你自己选目录。
+- **文件位置**：会话、版本、模型与 Python 运行时统一在 `~/Library/Application Support/SuiTone`（运行时位于 `runtime/` 子目录），导出的照片由你自己选目录。
 - **联网时机**：只在你主动使用 AI 服务，以及检查更新时访问网络（每天最多一次，可在设置里关闭）。
 
 ## 能力边界
@@ -285,7 +285,7 @@ cd SuiTone
 每次操作都是独立版本，⌘Z 撤销，或者点版本对比退回任意一步。原图始终没有被修改。
 
 **怎么卸载？**
-退出应用，删除 `/Applications/随心 AI 修图.app`、`~/SuiTone`、`~/.cache/photo-edit` 和 `~/Library/Application Support/SuiTone`。后两个是模型和会话数据，删掉会连同调整记录一起清空。
+退出应用，删除 `/Applications/随心 AI 修图.app`、`~/SuiTone` 和 `~/Library/Application Support/SuiTone`。最后一个包含模型、运行时和会话数据，删掉会连同调整记录一起清空。
 
 ## 反馈
 

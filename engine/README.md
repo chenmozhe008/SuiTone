@@ -1,15 +1,15 @@
-# photo-edit engine
+# SuiTone 引擎
 
 本地修图引擎。纯 Python，全部本地推理（ONNX，CPU）。只有用户在 App 里开启 AI 对话并同意看图时，才把缩小的预览发给所选 AI 服务。
 
 ## 安装
 
 ```bash
-python3 -m venv ~/.cache/photo-edit/venv
-~/.cache/photo-edit/venv/bin/pip install -r requirements.txt
+python3 -m venv "$HOME/Library/Application Support/SuiTone/runtime/venv"
+"$HOME/Library/Application Support/SuiTone/runtime/venv/bin/pip" install -r requirements.txt
 ```
 
-模型放在 `~/.cache/photo-edit/` 下，不进 git，共约 530 MB：
+模型放在 `~/Library/Application Support/SuiTone/runtime/` 下，不进 git，共约 530 MB：
 
 | 路径 | 用途 | 下载 |
 |---|---|---|

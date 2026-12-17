@@ -4,15 +4,16 @@
 #   ./script/package_release.sh          # 打包，产物在 tmp/release/
 #   ./script/package_release.sh --upload # 打包并创建 GitHub Release
 #
-# 前提：本机有 ~/.cache/photo-edit/venv（含 pyinstaller）和
-#       ~/.cache/photo-edit/{segformer,lama,sr} 模型。模型不打进 git。
+# 前提：本机有 ~/Library/Application Support/SuiTone/runtime/venv（含 pyinstaller）和
+#       ~/Library/Application Support/SuiTone/runtime/{segformer,lama,sr} 模型。模型不打进 git。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="$(cat "$ROOT/VERSION")"
 ARCH="$(uname -m)"
-VENV="${HOME}/.cache/photo-edit/venv"
-ASSETS="${HOME}/.cache/photo-edit"
+ASSETS="${HOME}/Library/Application Support/SuiTone/runtime"
+[[ -d "${ASSETS}/venv" ]] || ASSETS="${HOME}/.cache/photo-edit"
+VENV="${ASSETS}/venv"
 OUT="${SUITONE_PACKAGE_OUT:-${ROOT}/tmp/release}"
 mkdir -p "${ROOT}/tmp"
 BUILD_DIR="$(mktemp -d "${ROOT}/tmp/release-build-${VERSION}-XXXXXX")"

@@ -30,7 +30,9 @@ if [[ -f "$ROOT_DIR/app/Resources/AppIcon.icns" ]]; then
   cp "$ROOT_DIR/app/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 fi
 export PHOTO_EDIT_BUILD_ROOT="$ROOT_DIR"
-"$HOME/.cache/photo-edit/venv/bin/python" -B - <<'PY'
+PYTHON_BIN="$HOME/Library/Application Support/SuiTone/runtime/venv/bin/python"
+[[ -x "$PYTHON_BIN" ]] || PYTHON_BIN="$HOME/.cache/photo-edit/venv/bin/python"
+"$PYTHON_BIN" -B - <<'PY'
 import os,plistlib
 from pathlib import Path
 root=Path(os.environ['PHOTO_EDIT_BUILD_ROOT'])
