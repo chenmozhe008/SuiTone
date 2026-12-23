@@ -16,6 +16,9 @@ struct RepairPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text("移除杂物，只改当前照片。").font(.callout).foregroundStyle(.secondary)
+                if !store.isModelPackInstalled("lama") {
+                    ModelMissingBanner(store: store, packIds: ["lama"], feature: "移除杂物")
+                }
                 if store.repairDraft != nil {
                     Text("查看修补后的细节，满意后保留。").font(.callout).foregroundStyle(.secondary)
                     SegmentedChoice(options: [

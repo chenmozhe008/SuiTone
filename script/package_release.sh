@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # 打发行包：把引擎和模型装进 App，产出可直接双击运行的 zip。
 #
-#   ./script/package_release.sh          # 打包，产物在 tmp/release/
-#   ./script/package_release.sh --upload # 打包并创建 GitHub Release
+#   ./script/package_release.sh               # 打包核心包（~62 MB，不含大体积 AI 模型，推荐）
+#   ./script/package_release.sh --with-models # 打包离线完整包（~427 MB，内置全部 AI 模型）
+#   ./script/package_release.sh --upload      # 打包并创建 GitHub Release
 #
 # 前提：本机有 ~/Library/Application Support/SuiTone/runtime/venv（含 pyinstaller）和
 #       ~/Library/Application Support/SuiTone/runtime/{segformer,lama,sr} 模型。模型不打进 git。
@@ -21,7 +22,14 @@ STAGE="${BUILD_DIR}/stage"
 PYI="${BUILD_DIR}/pyi"
 APP_NAME="随心 AI 修图"
 UPLOAD=0
-[[ "${1:-}" == "--upload" ]] && UPLOAD=1
+BUNDLE_MODELS="${SUITONE_BUNDLE_MODELS:-0}"
+for arg in "$@"; do
+  case "$arg" in
+    --upload) UPLOAD=1 ;;
+    --with-models) BUNDLE_MODELS=1 ;;
+    --core) BUNDLE_MODELS=0 ;;
+  esac
+done
 
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
 info() { printf '  %s\n' "$*"; }
@@ -30,9 +38,11 @@ die() { printf '\033[31m错误：%s\033[0m\n' "$*" >&2; exit 1; }
 bold "打包 随心 AI 修图 ${VERSION}（${ARCH}）"
 
 [[ -x "${VENV}/bin/pyinstaller" ]] || die "缺少 pyinstaller：${VENV}/bin/pip install pyinstaller"
-for d in segformer lama sr; do
-  [[ -d "${ASSETS}/${d}" ]] || die "缺少模型目录 ${ASSETS}/${d}，先运行 script/install.sh 下载。"
-done
+if [[ "${BUNDLE_MODELS}" == "1" ]]; then
+  for d in segformer lama sr; do
+    [[ -d "${ASSETS}/${d}" ]] || die "缺少模型目录 ${ASSETS}/${d}，先运行 script/install.sh 下载。"
+  done
+fi
 
 # ── 1. 引擎打成独立可执行文件 ────────────────────────────────
 bold "编译引擎（PyInstaller，约 1–2 分钟）"
@@ -50,7 +60,7 @@ fi
     --hidden-import geometry --hidden-import grade --hidden-import ideogram_edit --hidden-import image_edit \
     --hidden-import image_io --hidden-import info_bar --hidden-import inpaint --hidden-import jimeng_edit \
     --hidden-import layer_workflow --hidden-import lut --hidden-import masks_v2 --hidden-import match \
-    --hidden-import nano_banana3 --hidden-import paths --hidden-import photo_live --hidden-import photo_live_render \
+    --hidden-import model_manager --hidden-import nano_banana3 --hidden-import paths --hidden-import photo_live --hidden-import photo_live_render \
     --hidden-import photo_live_service --hidden-import photo_review --hidden-import portrait \
     --hidden-import portrait_studio --hidden-import preview_cache --hidden-import psd --hidden-import raw \
     --hidden-import recommendations --hidden-import render --hidden-import segmentation \
@@ -77,15 +87,20 @@ mkdir -p "${RES}/ThirdPartyNotices"
 cp "${ROOT}/docs/licenses/SegFormer-LICENSE.txt" "${RES}/ThirdPartyNotices/SegFormer-LICENSE.txt"
 ditto "${ENGINE_DIR}" "${RES}/engine-bin"
 chmod +x "${RES}/engine-bin/suitone-engine"
-for d in segformer lama sr; do
-  ditto "${ASSETS}/${d}" "${RES}/models/${d}"
-done
-if [[ -d "${ASSETS}/face" ]]; then
-  ditto "${ASSETS}/face" "${RES}/models/face"
+if [[ "${BUNDLE_MODELS}" == "1" ]]; then
+  for d in segformer lama sr; do
+    ditto "${ASSETS}/${d}" "${RES}/models/${d}"
+  done
+  if [[ -d "${ASSETS}/face" ]]; then
+    ditto "${ASSETS}/face" "${RES}/models/face"
+  fi
+  info "打包模式：离线完整包（已内置 AI 模型）"
+else
+  info "打包模式：精简核心包（AI 模型首次按需下载至 ~/Library/Application Support/SuiTone/runtime）"
 fi
 swiftc -O -target "${ARCH}-apple-macos14.0" "${ROOT}/engine/vision_mask.swift" -o "${RES}/models/vision_mask" \
   || die "Vision 遮罩组件编译失败。"
-info "模型：$(du -sh "${RES}/models" | cut -f1)"
+info "模型目录：$(du -sh "${RES}/models" | cut -f1)"
 
 # 发行包里不再指向本机源码目录，改由包内引擎和模型提供
 /usr/libexec/PlistBuddy -c "Delete :PhotoEditProjectRoot" "${BUNDLE}/Contents/Info.plist" 2>/dev/null || true
@@ -117,7 +132,11 @@ fi
 # ── 4. 打包 zip ─────────────────────────────────────────────
 bold "压缩"
 mkdir -p "${OUT}"
-ZIP="${OUT}/SuiTone-${VERSION}-${ARCH}.zip"
+if [[ "${BUNDLE_MODELS}" == "1" ]]; then
+  ZIP="${OUT}/SuiTone-${VERSION}-${ARCH}-full.zip"
+else
+  ZIP="${OUT}/SuiTone-${VERSION}-${ARCH}.zip"
+fi
 [[ ! -e "${ZIP}" ]] || die "安装包已存在，未覆盖：${ZIP}"
 ditto -c -k --sequesterRsrc --keepParent "${BUNDLE}" "${ZIP}"
 info "产物：${ZIP}（$(du -h "${ZIP}" | cut -f1)）"

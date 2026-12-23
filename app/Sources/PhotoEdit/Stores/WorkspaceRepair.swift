@@ -249,6 +249,9 @@ extension WorkspaceStore {
         guard let photo = current, let box = selectionBox, !controlsBlocked, validRepairSelection else { return }
         finishEditing()
         var operation = removalOperation(box)
+        var needed = ["lama"]
+        if operation.classes != nil || operation.keep != nil { needed.append("segformer") }
+        guard requireModelPacks(needed, feature: "移除杂物") else { return }
         operation.repairView = photo.parameters.hasGeometry ? photo.parameters.geometryAdjustment : nil
         let revision = repairRevision
         busy = true; repairMaskOverlay = nil; showOriginal = false
