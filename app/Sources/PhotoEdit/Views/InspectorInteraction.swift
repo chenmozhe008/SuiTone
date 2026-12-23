@@ -50,9 +50,24 @@ struct InspectorCrosshair: NSViewRepresentable {
     final class Region: NSView {
         var circular = false
         var active = false {
-            didSet { if oldValue != active { window?.invalidateCursorRects(for: self) } }
+            didSet {
+                if oldValue != active {
+                    window?.invalidateCursorRects(for: self)
+                    if !active { NSCursor.arrow.set() }
+                }
+            }
         }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil { window?.invalidateCursorRects(for: self) }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        override func removeFromSuperview() {
+            window?.invalidateCursorRects(for: self)
+            super.removeFromSuperview()
+        }
 
         override func resetCursorRects() {
             super.resetCursorRects()

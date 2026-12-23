@@ -7,13 +7,14 @@ struct AIEditWorkspacePanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: 2) {
                 subTab("生成与改图", icon: "sparkles", layers: false)
                 subTab("分层画布", icon: "square.3.layers.3d", layers: true)
             }
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(Color(white: 0.125))
-            Rectangle().fill(Color.black.opacity(0.68)).frame(height: 1)
+            .padding(3)
+            .appleGlassCapsule()
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            AppleHairline()
             ScrollView {
                 Group {
                     if store.floatingEditLayers {
@@ -42,24 +43,18 @@ struct AIEditWorkspacePanel: View {
                 store.openAISelection()
             }
         } label: {
-            VStack(spacing: 0) {
-                HStack(spacing: 5.5) {
-                    Image(systemName: icon)
-                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? (layers ? ToolAccent.blue.text : ToolAccent.ai.text) : Color(white: 0.58))
-                    Text(title)
-                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Color.white : Color(white: 0.70))
-                }
-                .frame(maxWidth: .infinity).frame(height: 32)
-                Rectangle()
-                    .fill(selected ? (layers ? ToolAccent.blue.border : ToolAccent.ai.border) : Color.clear)
-                    .frame(height: 2)
-                    .padding(.horizontal, 14)
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? (layers ? ToolAccent.blue.text : ToolAccent.ai.text) : Color.white.opacity(0.58))
+                Text(title)
+                    .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Color.white : Color.white.opacity(0.68))
             }
-            .background(selected ? Color(white: 0.22) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).stroke(selected ? Color.white.opacity(0.08) : Color.clear, lineWidth: 1))
-            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .frame(maxWidth: .infinity).frame(height: 27)
+            .background(selected ? Color.white.opacity(0.15) : Color.clear, in: Capsule())
+            .overlay(Capsule().strokeBorder(selected ? Color.white.opacity(0.18) : Color.clear, lineWidth: 0.65))
+            .contentShape(Capsule())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

@@ -157,17 +157,31 @@ struct PhotoFilterBar: View {
     var body: some View {
         HStack(spacing: 2) {
             ForEach(PhotoFilter.allCases) { filter in
-                let on = store.photoFilter == filter
-                Button { store.setPhotoFilter(filter) } label: {
-                    Text("\(filter.title) \(store.photoCount(filter))").monospacedDigit()
-                        .padding(.horizontal, 9).frame(height: 24)
-                        .foregroundStyle(on ? Color.white : Color(white: 0.58))
-                        .background(on ? Color(white: 0.25) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(on ? Color.white.opacity(0.10) : Color.clear, lineWidth: 1))
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+                filterChip(filter)
             }
-        }.padding(2).background(ToolAccent.idleFill, in: RoundedRectangle(cornerRadius: 8))
-            .help("P 留用，X 排除，U 取消标记")
+        }
+        .padding(3)
+        .appleGlassCapsule()
+        .help("P 留用，X 排除，U 取消标记")
+    }
+
+    private func filterChip(_ filter: PhotoFilter) -> some View {
+        let on = store.photoFilter == filter
+        let title = "\(filter.title) \(store.photoCount(filter))"
+        let fg: Color = on ? .white : Color.white.opacity(0.68)
+        let bg: Color = on ? Color.white.opacity(0.22) : .clear
+        let weight: Font.Weight = on ? .semibold : .medium
+        return Button { store.setPhotoFilter(filter) } label: {
+            Text(title)
+                .font(.system(size: 11.5, weight: weight))
+                .monospacedDigit()
+                .padding(.horizontal, 10)
+                .frame(height: 22)
+                .foregroundStyle(fg)
+                .background(bg, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

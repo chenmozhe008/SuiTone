@@ -22,7 +22,9 @@ struct ExportFailureSheet: View {
                 }.frame(minHeight: 70, maxHeight: 260)
                 HStack {
                     Spacer()
-                    Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("关闭") { dismiss() }
+                        .buttonStyle(MatteActionStyle())
+                        .keyboardShortcut(.cancelAction)
                     Button("重试失败照片") { Task { await store.retryFailedExport() } }
                         .buttonStyle(.borderedProminent).disabled(store.controlsBlocked)
                         .accessibilityIdentifier("export-retry-failed")

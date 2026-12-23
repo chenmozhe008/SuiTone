@@ -25,6 +25,7 @@ class LiveHub:
         self.thread=None
         self.warning=None
         self.workspace=None
+        self.platform='generic'
 
     def start(self, data):
         from photo_live_render import make_renderer
@@ -32,6 +33,9 @@ class LiveHub:
             raise ValueError('请先选择收片目录')
         if data.get('destination') and data.get('allow_publish') is not True:
             raise ValueError('还未确认自动交付到所选目录')
+        platform=data.get('platform','generic')
+        if platform not in ('pailixiang','generic'):
+            raise ValueError('不支持的照片直播平台模式')
         incoming=Path(data['incoming']).expanduser().resolve(strict=True)
         ledger_key=hashlib.sha256(os.fsencode(incoming)).hexdigest()[:24]
         workspace=Path.home()/'Library/Application Support/SuiTone/照片直播'/ledger_key
@@ -48,6 +52,7 @@ class LiveHub:
                                  include_existing=data.get('include_existing') is True)
             self.warning=None
             self.workspace=workspace
+            self.platform=platform
             signal=Event()
             def loop():
                 while not signal.is_set():
@@ -75,10 +80,13 @@ class LiveHub:
                 return {'running':False,'paused':False,'active':0,'items':[]}
             state=self.queue.snapshot()
             values=[]
+            counts={'running':0,'retry':0,'review':0,'exported':0,'local_ready':0,'failed':0,'excluded':0}
             for key,row in state['items'].items():
-                if row['status']=='before_start':continue
+                st=row['status']
+                if st=='before_start':continue
+                if st in counts:counts[st]+=1
                 v={k:row[k] for k in ('relative','status','scene','flags','delivery','output') if k in row}
-                if row['status'] in {'local_ready','exported','review'}:
+                if st in {'local_ready','exported','review'}:
                     p=self.queue._stage_path(key)
                     if p.is_file() and not p.is_symlink():v['preview']=str(p)
                     original=(self.queue.incoming / row['relative']).resolve()
@@ -89,6 +97,10 @@ class LiveHub:
             pending=[v for v in values if v['status']=='review']
             remainder=[v for v in values if v['status']!='review']
             return {'running':True,'paused':state['paused'],'active':state['active'],
+                    'platform':self.platform,
+                    'incoming':str(self.queue.incoming),
+                    'destination':str(self.queue.destination) if self.queue.destination else '',
+                    'counts':counts,
                     'warning':self.warning,'items':remainder[-1000:]+pending}
 
     def pause(self, data):

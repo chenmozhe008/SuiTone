@@ -89,17 +89,28 @@ struct SharpDetailView: View {
         GeometryReader { geometry in
             let size = store.sharpDetailSize ?? SharpDetailSize(canvas: geometry.size, scale: displayScale)
             let tile = SharpDetailGeometry.tile(in: full, point: point, size: size)
-            let width = (exact.map { CGFloat($0.width) } ?? tile.width) / displayScale
-            let height = (exact.map { CGFloat($0.height) } ?? tile.height) / displayScale
+            let rawWidth = (exact.map { CGFloat($0.width) } ?? tile.width) / displayScale
+            let rawHeight = (exact.map { CGFloat($0.height) } ?? tile.height) / displayScale
+            // 小图 1:1 在 Retina 屏上会缩成带大黑边的一小块；当完整图比画布小时，按原比例适配铺满，不再显得变小。
+            let isFullFrame = tile.width >= full.width - 1 && tile.height >= full.height - 1
+            let fitsSmaller = isFullFrame && rawWidth < geometry.size.width * 0.94 && rawHeight < geometry.size.height * 0.94
+            let fitScale: CGFloat = fitsSmaller
+                ? min((geometry.size.width - 48) / max(1, rawWidth), (geometry.size.height - 48) / max(1, rawHeight))
+                : 1
+            let width = fitsSmaller ? rawWidth * fitScale : rawWidth
+            let height = fitsSmaller ? rawHeight * fitScale : rawHeight
             ZStack {
                 if let exact {
                     Image(exact, scale: displayScale, label: Text("100% 锐化细节"))
-                        .resizable().interpolation(.none)
+                        .resizable()
+                        .interpolation(fitsSmaller ? .high : .none)
                 } else {
                     // 立即复用当前画布缓存，按原尺寸定位裁切。代理帧绝不标作 100%。
                     LocalPhoto(path: path, fill: true)
-                        .frame(width: full.width / displayScale, height: full.height / displayScale)
-                        .offset(x: -tile.minX / displayScale, y: -tile.minY / displayScale)
+                        .frame(width: (full.width / displayScale) * fitScale,
+                               height: (full.height / displayScale) * fitScale)
+                        .offset(x: (-tile.minX / displayScale) * fitScale,
+                                y: (-tile.minY / displayScale) * fitScale)
                         .frame(width: width, height: height, alignment: .topLeading)
                         .clipped()
                 }
@@ -109,25 +120,31 @@ struct SharpDetailView: View {
                       y: alignedCenter(height, in: geometry.size.height))
             .transaction { $0.animation = nil }
             .overlay(alignment: .topTrailing) {
-                navigator(path: path, full: full, tile: tile).padding(12)
+                if !isFullFrame {
+                    navigator(path: path, full: full, tile: tile).padding(12)
+                }
             }
         }
         .clipped()
         .overlay(alignment: .bottomLeading) {
             HStack(spacing: 8) {
                 if exact != nil {
-                    Text("100% · 空格返回整图")
+                    let isFull = (full.width <= CGFloat(store.sharpDetailSize?.width ?? 0) + 1)
+                        && (full.height <= CGFloat(store.sharpDetailSize?.height ?? 0) + 1)
+                    Text(isFull ? "细节预览（原图已完整显示）· 空格返回" : "1:1 原尺寸细节 · 空格返回")
                 } else if store.sharpDetailFailed {
                     Text("原尺寸细节更新失败")
                     Button("重试") { store.refreshSharpDetail() }.buttonStyle(.plain).underline()
-                    Button("返回整图") { store.stopSharpDetail() }.buttonStyle(.plain).underline()
+                    Button("返回") { store.stopSharpDetail() }.buttonStyle(.plain).underline()
                 } else {
                     Text("正在更新原尺寸细节…")
                 }
             }
-            .font(.system(size: 12.5, weight: .medium)).foregroundStyle(.white)
-            .padding(.horizontal, 11).padding(.vertical, 7)
-            .background(.black.opacity(0.78), in: Capsule())
+            .font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.94))
+            .padding(.horizontal, 12).padding(.vertical, 6.5)
+            .background(.ultraThinMaterial, in: Capsule())
+            .background(Color.black.opacity(0.42), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7))
             .padding(12)
         }
         .task(id: photo.assetID) {

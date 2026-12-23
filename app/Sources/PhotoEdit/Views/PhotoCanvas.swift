@@ -381,6 +381,11 @@ struct PhotoCanvas: View {
                     }
                 }
 
+                .overlay {
+                    if store.generationTask != nil {
+                        CanvasGeneratingBanner(store: store)
+                    }
+                }
                 .overlay(alignment:.bottom) {
                     // 拖拉直滑杆时在画面上直接给角度，眼睛不用在画面和右栏之间来回找。
                     if store.inspectorTab == "crop", let angle = store.angleDraft {
@@ -389,6 +394,10 @@ struct PhotoCanvas: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(.black.opacity(0.55), in: Capsule())
+                            .padding(.bottom, 12)
+                    } else if store.generationTask == nil && store.inspectorTab != "crop" {
+                        // 方案 A：原图 / 对比 悬浮在照片画布正下方居中，不受左侧栏展开/收起影响；裁切页隐藏以免挡住底边手柄。
+                        CanvasCompareBar(store: store)
                             .padding(.bottom, 12)
                     }
                 }
@@ -735,6 +744,96 @@ struct PhotoCanvas: View {
     }
 }
 
+/// 方案 A：永远居中在照片画布底部的「原图 / 对比」悬浮毛玻璃胶囊。
+private struct CanvasCompareBar: View {
+    @Bindable var store: WorkspaceStore
+
+    private func chip(_ title: String, _ icon: String, _ isOn: Bool, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4.5) {
+                Image(systemName: icon).font(.system(size: 11, weight: .semibold))
+                Text(title).font(.system(size: 12, weight: isOn ? .semibold : .medium)).fixedSize()
+            }
+            .foregroundStyle(isOn ? Color.white : Color.white.opacity(0.84))
+            .padding(.horizontal, 11).frame(height: 26)
+            .background(isOn ? Color(red: 0.20, green: 0.49, blue: 0.75).opacity(0.90) : Color.clear, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            chip("原图", "circle.lefthalf.filled", store.showOriginal, help: "按 \\ 切换原图") {
+                store.toggleOriginal()
+            }
+            Rectangle().fill(Color.white.opacity(0.16)).frame(width: 1, height: 14).padding(.horizontal, 2)
+            chip("对比", "rectangle.split.2x1", store.splitCompare && !store.grid,
+                 help: store.compareAvailable ? "拖动分隔线对比原图与调整后" : "请先完成当前工具") {
+                store.toggleCompare()
+            }
+            .disabled(!store.compareAvailable)
+            .opacity(store.compareAvailable ? 1 : 0.45)
+        }
+        .padding(3)
+        .background(.ultraThinMaterial.opacity(0.92), in: Capsule())
+        .background(Color.black.opacity(0.42), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+    }
+}
+
+/// AI 生成期间在主画布中央显示的明显状态浮层（轻暗幕 + 呼吸紫光 + 已耗时 + 取消）。
+private struct CanvasGeneratingBanner: View {
+    @Bindable var store: WorkspaceStore
+    @State private var startedAt = Date()
+    @State private var pulse = false
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(pulse ? 0.34 : 0.20)
+                .allowsHitTesting(false)
+                .animation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true), value: pulse)
+
+            TimelineView(.periodic(from: startedAt, by: 1.0)) { context in
+                let seconds = max(0, Int(context.date.timeIntervalSince(startedAt)))
+                HStack(spacing: 12) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("AI 正在生成新版本…")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text("已耗时 \(seconds)s · 通常需要十几秒到一分钟")
+                            .font(.system(size: 11.5).monospacedDigit())
+                            .foregroundStyle(Color.white.opacity(0.76))
+                    }
+                    if let id = store.aiEditMessageID {
+                        Button("取消") { store.cancelGeneration(id) }
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10).frame(height: 26)
+                            .background(Color.white.opacity(0.16), in: Capsule())
+                            .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 1))
+                            .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 18).padding(.vertical, 12)
+                .background(.ultraThinMaterial, in: Capsule())
+                .background(Color(red: 0.19, green: 0.13, blue: 0.34).opacity(0.72), in: Capsule())
+                .overlay(Capsule().stroke(ToolAccent.ai.border.opacity(pulse ? 0.85 : 0.45), lineWidth: 1.2))
+                .shadow(color: ToolAccent.ai.border.opacity(0.28), radius: 18, y: 4)
+            }
+        }
+        .onAppear {
+            startedAt = Date()
+            pulse = true
+        }
+    }
+}
+
 /// 裁切页的鼠标形状，让人一眼看出这里是移动、拉边还是重新框。
 enum CropCursor {
     case arrow, crosshair, openHand, resizeHorizontal, resizeVertical, rotate
@@ -757,44 +856,51 @@ enum CropCursor {
     }
 }
 
-/// 画布倍率是「整图适合窗口」的倍数，区别于锐化时逐像素检查的 100%。
+/// 画布缩放控件：主流修图软件风格（适应 / 百分比），高对比浅白文字 + 深灰胶囊底。
 struct CanvasZoomMenu: View {
     let store: WorkspaceStore
     private var detail: Bool { store.sharpDetailPoint != nil }
     private var crop: Bool { store.inspectorTab == "crop" }
     private var title: String {
         if detail { return "细节" }
-        if crop || store.canvasZoom <= 1.05 { return "整图" }
-        return String(format: "%.3g×", Double(store.canvasZoom))
+        if crop || store.canvasZoom <= 1.05 { return "适应" }
+        return "\(Int((Double(store.canvasZoom) * 100).rounded()))%"
     }
 
     var body: some View {
         Menu {
-            Button("适合窗口　⌘0") { store.resetCanvasZoom() }
+            Button("适应窗口　⌘0") { store.resetCanvasZoom() }
             Divider()
-            Section("相对整图放大") {
+            Section("缩放比例") {
                 ForEach([1.5, 2.0, 3.0, 4.0], id: \.self) { factor in
-                    Button(String(format: "%.2g×", factor)) {
+                    Button("\(Int(factor * 100))%") {
                         withAnimation(.easeOut(duration: 0.14)) { store.setCanvasZoom(CGFloat(factor)) }
                     }
                 }
             }
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium))
-                Text(title).font(.system(size: 12, weight: .medium)).monospacedDigit()
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+            HStack(spacing: 4.5) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.80))
+                Text(title)
+                    .font(.system(size: 12, weight: .medium)).monospacedDigit()
+                    .foregroundStyle(Color.white.opacity(0.94))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.60))
             }
-            .foregroundStyle(Color.white)
-            .frame(width: 74, height: 26)
-            .background(Color(white: 0.22), in: Capsule())
+            .padding(.horizontal, 9)
+            .frame(height: 26)
             .contentShape(Capsule())
         }
-        .menuStyle(.borderlessButton)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
+        .tint(Color.white.opacity(0.92))
         .fixedSize()
         .disabled(store.grid || store.current == nil || crop)
+        .opacity((store.grid || store.current == nil || crop) ? 0.45 : 1)
         .accessibilityLabel("画布缩放：" + title)
-        .help(detail ? "锐化细节预览中，选择倍率可返回画布" : "相对整图缩放。双击照片可放大或返回整图。")
+        .help(detail ? "锐化细节预览中，选择比例可返回画布" : "画布缩放（双击照片切换适应与放大）")
     }
 }

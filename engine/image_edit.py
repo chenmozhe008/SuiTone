@@ -43,7 +43,7 @@ def _gemini_nb3(key, image, prompt, *, references, aspect_ratio, mask, image_siz
                       headers={'Content-Type':'application/json','x-goog-api-key':key,
                                'Api-Revision':nb3.API_REVISION})
     payload = _send(request, {'title':'Gemini'}, opener, timeout=nb3.TIMEOUT,
-                    limit=128 * 1024 * 1024 if layer_count else 64 * 1024 * 1024, key=key)
+                    limit=128 * 1024 * 1024 if layer_count is not None else 64 * 1024 * 1024, key=key)
     try:
         response = json.loads(payload)
     except (ValueError, TypeError):
@@ -501,14 +501,14 @@ class ImageEditBridge:
         is_nb3 = service == 'gemini' and (data.get('model') or nb3.MODEL) == nb3.MODEL
         layer_count = data.get('layer_count')
         if layer_count is not None and (
-                not is_nb3 or type(layer_count) is not int or not 3 <= layer_count <= 6
+                not is_nb3 or type(layer_count) is not int or not (layer_count == 0 or 3 <= layer_count <= 6)
                 or selection is not None or data.get('reference_paths')):
             raise ValueError('在线拆层只用 Nano Banana 3 的一张原图，不叠加选区或参考图')
         if is_nb3:
             if data.get('image_size', '1K') not in ('1K', '2K', '4K'):
                 raise ValueError('不支持的生成画质')
             background = data.get('background', 'auto')
-            if background not in ('auto', 'transparent', 'opaque') or (layer_count and background != 'auto'):
+            if background not in ('auto', 'transparent', 'opaque') or (layer_count is not None and background != 'auto'):
                 raise ValueError('拆层须保留背景层，不支持强制透明')
         annotations = data.get('annotations') or []
         validate_annotations(annotations)

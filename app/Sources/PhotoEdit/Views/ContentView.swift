@@ -17,13 +17,13 @@ struct ContentView: View {
         Button(action: action) {
             HStack(spacing: 4.5) {
                 Image(systemName: icon).font(.system(size: 11.5, weight: .medium))
-                Text(title).font(.system(size: 12, weight: isOn ? .semibold : .regular)).fixedSize()
+                Text(title).font(.system(size: 12, weight: isOn ? .semibold : .medium)).fixedSize()
             }
             .fixedSize()
-            .foregroundStyle(isOn ? Color.white : Color(white: 0.80))
-            .padding(.horizontal, 9).frame(height: 26)
-            .background(isOn ? Color(red: 0.20, green: 0.49, blue: 0.75).opacity(0.85) : Color.clear, in: Capsule())
-            .overlay(Capsule().stroke(isOn ? Color.white.opacity(0.22) : Color.clear, lineWidth: 1))
+            .foregroundStyle(isOn ? Color.white : Color.white.opacity(0.84))
+            .padding(.horizontal, 10).frame(height: 26)
+            .background(isOn ? Color.white.opacity(0.20) : Color.clear, in: Capsule())
+            .overlay(Capsule().strokeBorder(isOn ? Color.white.opacity(0.22) : Color.clear, lineWidth: 0.7))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -90,11 +90,6 @@ struct ContentView: View {
             ToolbarItem(placement: .principal) {
                 if !store.photos.isEmpty && !store.showPhotoLiveReview {
                     HStack(spacing: 3) {
-                        tbChip("原图", "circle.lefthalf.filled", store.showOriginal, help: "按 \\ 切换原图") { store.toggleOriginal() }
-                        tbChip("对比", "rectangle.split.2x1", store.splitCompare && !store.grid,
-                               help: store.compareAvailable ? "拖动分隔线对比原图与调整后" : "请先完成当前工具") { store.toggleCompare() }
-                            .disabled(!store.compareAvailable)
-                        Divider().frame(height: 14).padding(.horizontal, 3)
                         tbChip("裁切", "crop.rotate", store.inspectorTab == "crop", help: "裁切、旋转与拉直") { pickTool("crop") }
                             .disabled(store.controlsBlocked)
                         tbChip("移除", "bandage", store.inspectorTab == "repair", help: "移除杂物") { pickTool("repair") }
@@ -116,19 +111,21 @@ struct ContentView: View {
                         HStack(spacing: 2) {
                             Button { store.grid = false } label: {
                                 Image(systemName: "rectangle").font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(!store.grid ? Color.white : Color(white: 0.58))
-                                    .frame(width: 28, height: 22)
-                                    .background(!store.grid ? Color(white: 0.30) : Color.clear, in: Capsule())
+                                    .foregroundStyle(!store.grid ? Color.white : Color.white.opacity(0.62))
+                                    .frame(width: 28, height: 24)
+                                    .background(!store.grid ? Color.white.opacity(0.20) : Color.clear, in: Capsule())
+                                    .contentShape(Capsule())
                             }.buttonStyle(.plain)
                             Button { store.closeFloatingEdit(); store.grid = true; store.refreshGrid() } label: {
                                 Image(systemName: "square.grid.2x2").font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(store.grid ? Color.white : Color(white: 0.58))
-                                    .frame(width: 28, height: 22)
-                                    .background(store.grid ? Color(white: 0.30) : Color.clear, in: Capsule())
+                                    .foregroundStyle(store.grid ? Color.white : Color.white.opacity(0.62))
+                                    .frame(width: 28, height: 24)
+                                    .background(store.grid ? Color.white.opacity(0.20) : Color.clear, in: Capsule())
+                                    .contentShape(Capsule())
                             }.buttonStyle(.plain)
                         }
-                        .padding(2)
-                        .background(Color(white: 0.16), in: Capsule())
+                        .padding(.horizontal, 2)
+                        .frame(height: 26)
                         .disabled(store.inspectorTab == "repair")
                         .help("单张／网格预览")
                     }
@@ -167,7 +164,7 @@ struct ContentView: View {
         } message: {
             Text("会去掉调色、移除杂物、AI 生成的版本和画质设置，换回导入时的原图。复原后可以用「撤销」找回。")
         }
-        .tint(Color(red: 0.20, green: 0.49, blue: 0.75))
+        .tint(Color(red: 0.32, green: 0.65, blue: 0.96))
         // 裁切页按回车＝点「确定」：SwiftUI 的 default action 在有 ScrollView 的右栏里
         // 经常抢不到，直接接键盘事件最稳。
         .background(ReturnKeyCatcher { event in
@@ -260,17 +257,21 @@ private struct WorkspaceStatus: View {
     @Environment(\.openWindow) private var openWindow
     @EnvironmentObject private var updates: UpdateChecker
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Button { store.settingsTab = "general" } label: {
                 Label("设置", systemImage: "gearshape")
-                    .font(.system(size: 12.5, weight: .medium)).padding(.horizontal, 8).frame(height: 28)
-                    .background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 6))
-            }.buttonStyle(.plain).foregroundStyle(Color(white: 0.84)).help("打开偏好设置（⌘,）")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.76))
+                    .padding(.horizontal, 8).frame(height: 24)
+                    .background(Color.white.opacity(0.06), in: Capsule())
+            }.buttonStyle(.plain).help("打开偏好设置（⌘,）")
             Button { AboutState.shared.tab = .intro; openWindow(id: "about") } label: {
                 Label("关于", systemImage: "info.circle")
-                    .font(.system(size: 12.5, weight: .medium)).padding(.horizontal, 8).frame(height: 28)
-                    .background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 6))
-            }.buttonStyle(.plain).foregroundStyle(Color(white: 0.84)).help("关于随心 AI 修图")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.76))
+                    .padding(.horizontal, 8).frame(height: 24)
+                    .background(Color.white.opacity(0.06), in: Capsule())
+            }.buttonStyle(.plain).help("关于随心 AI 修图")
             switch updates.phase {
             case .downloading(let fraction):
                 ProgressView(value: fraction).frame(width: 55).controlSize(.mini)
@@ -412,44 +413,114 @@ private struct WelcomeView: View {
 struct ComparisonGrid: View {
     @Bindable var store: WorkspaceStore
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 16)], spacing: 18) {
-                ForEach(store.visiblePhotos) { photo in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Group {
-                            if photo.isMissing { MissingPhotoView(name: photo.imported.name, compact: true) }
-                            else { LocalPhoto(path: store.showOriginal ? photo.imported.original : photo.previewPath ?? photo.imported.original) }
-                        }
-                            .frame(height: 176).frame(maxWidth: .infinity)
-                            .overlay(alignment: .topTrailing) {
-                                if !photo.ready && !photo.isMissing { ProgressView().controlSize(.mini).padding(8) }
-                                else { PhotoMarkBadge(photo: photo).padding(6) }
-                            }
-                            .overlay(alignment: .bottomTrailing) {
-                                if !photo.isMissing { PhotoEditBadge(photo: photo).padding(6) }
-                            }
-                            .overlay(alignment: .topLeading) {
-                                if store.selectedIDs.count > 1 && store.selectedIDs.contains(photo.id) {
-                                    Image(systemName: "checkmark.circle.fill").font(.callout)
-                                        .foregroundStyle(.white, ToolAccent.blue.border).padding(6)
-                                }
-                            }
-                        HStack {
-                            Text(photo.imported.name).lineLimit(1)
-                            Spacer()
-                            Text(store.showOriginal ? "原图" : photo.lookName).foregroundStyle(.secondary).lineLimit(1)
-                        }.font(.caption)
-                    }.padding(8)
-                        .background(photo.id == store.currentID ? Color(white: 0.25) : Color(white: 0.16))
-                        .overlay(Rectangle().stroke(photo.id == store.currentID ? Color(white: 0.6) : .clear, lineWidth: 1))
-                        .opacity(photo.excluded ? 0.35 : 1)
-                        .onTapGesture(count: 2) { store.activate(photo.id); store.grid = false }
-                        .onTapGesture { store.selectPhoto(photo.id, modifiers: NSEvent.modifierFlags) }
-                        .contextMenu { PhotoMarkMenu(store: store, photo: photo) }
-                        .accessibilityElement(children: .combine).accessibilityLabel("预览 " + photo.imported.name)
+        VStack(spacing: 0) {
+            if store.selectedIDs.count > 1 {
+                HStack(spacing: 10) {
+                    Text("已选 \(store.selectedIDs.count) 张照片")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Button("全选当前") {
+                        store.selectedIDs = Set(store.visiblePhotos.map(\.id))
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundStyle(ToolAccent.blue.text)
+                    Button("取消多选") {
+                        if let id = store.currentID { store.selectedIDs = [id] }
+                        else { store.selectedIDs = [] }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.white.opacity(0.76))
+                    Spacer()
+                    Text("点击左上角圆圈，或按 ⌘ / ⇧ 点击均可多选")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-            }.padding(20)
-        }.background(Color(white: 0.18))
+                .padding(.horizontal, 20).padding(.vertical, 8)
+                .background(Color(white: 0.14))
+                Rectangle().fill(Color.black.opacity(0.55)).frame(height: 1)
+            }
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 16)], spacing: 18) {
+                    ForEach(store.visiblePhotos) { photo in
+                        GridPhotoCard(store: store, photo: photo)
+                    }
+                }.padding(20)
+            }
+        }
+        .background(Color(white: 0.18))
+    }
+}
+
+private struct GridPhotoCard: View {
+    @Bindable var store: WorkspaceStore
+    let photo: PhotoRecord
+    @State private var hovering = false
+
+    private var isSelected: Bool { store.selectedIDs.contains(photo.id) }
+    private var isCurrent: Bool { photo.id == store.currentID }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Group {
+                if photo.isMissing { MissingPhotoView(name: photo.imported.name, compact: true) }
+                else { LocalPhoto(path: store.showOriginal ? photo.imported.original : photo.previewPath ?? photo.imported.original) }
+            }
+            .frame(height: 176).frame(maxWidth: .infinity)
+            .overlay(alignment: .topTrailing) {
+                if !photo.ready && !photo.isMissing { ProgressView().controlSize(.mini).padding(8) }
+                else { PhotoMarkBadge(photo: photo).padding(6) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if !photo.isMissing { PhotoEditBadge(photo: photo).padding(6) }
+            }
+            .overlay(alignment: .topLeading) {
+                // 悬停或已选中时显示左上角多选圆圈，直接点击即可勾选/取消多选，无需记快捷键。
+                if hovering || store.selectedIDs.count > 1 || isSelected {
+                    Button {
+                        store.selectPhoto(photo.id, modifiers: .command)
+                    } label: {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(isSelected ? .white : .white.opacity(0.85),
+                                             isSelected ? ToolAccent.blue.border : Color.black.opacity(0.45))
+                            .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+                            .padding(7)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(isSelected ? "取消选中此照片" : "加入多选")
+                }
+            }
+            HStack {
+                Text(photo.imported.name).lineLimit(1)
+                Spacer()
+                Text(store.showOriginal ? "原图" : photo.lookName).foregroundStyle(.secondary).lineLimit(1)
+            }.font(.caption)
+        }
+        .padding(8)
+        .background(isSelected ? ToolAccent.blue.border.opacity(0.22) : (isCurrent ? Color(white: 0.25) : Color(white: 0.16)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 4)
+                .stroke(isSelected ? ToolAccent.blue.border.opacity(0.85) : (isCurrent ? Color(white: 0.6) : .clear),
+                        lineWidth: isSelected ? 1.5 : 1)
+        )
+        .opacity(photo.excluded ? 0.35 : 1)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture {
+            let event = NSApp.currentEvent
+            let mods = event?.modifierFlags ?? NSEvent.modifierFlags
+            if event?.clickCount == 2 && !mods.contains(.command) && !mods.contains(.shift) {
+                store.activate(photo.id)
+                store.grid = false
+            } else {
+                store.selectPhoto(photo.id, modifiers: mods)
+            }
+        }
+        .contextMenu { PhotoMarkMenu(store: store, photo: photo) }
+        .accessibilityElement(children: .combine).accessibilityLabel("预览 " + photo.imported.name)
     }
 }
 

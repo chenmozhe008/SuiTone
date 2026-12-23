@@ -1,14 +1,38 @@
 import Foundation
 import Observation
 
+enum PhotoLivePlatform: String, CaseIterable, Identifiable, Codable {
+    case pailixiang, generic
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .pailixiang: "拍立享（修图助手）"
+        case .generic: "通用热文件夹"
+        }
+    }
+    var subtitle: String {
+        switch self {
+        case .pailixiang: "对接拍立享官方「修图助手」下载/上传目录，保留原文件名直出根目录"
+        case .generic: "监听本地收片文件夹，修完自动写入指定目录或先人工复核"
+        }
+    }
+}
+
 enum PhotoLiveMode: String, CaseIterable, Identifiable, Codable {
     case manual, smart, auto
     var id: Self { self }
     var title: String {
         switch self {
-        case .manual: "人工确认"
-        case .smart: "智能抽检"
         case .auto: "全自动直出"
+        case .smart: "智能抽检"
+        case .manual: "全部人工确认"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .auto: "修完立即交付，适合快节奏直播"
+        case .smart: "正常图直出，异常图进待复核"
+        case .manual: "每张先预览确认后再交付"
         }
     }
 }
@@ -27,13 +51,34 @@ enum PhotoLiveScene: String, CaseIterable, Identifiable {
     }
 }
 
-struct PhotoLiveSettings {
+struct PhotoLiveSettings: Codable, Equatable {
+    var platform = PhotoLivePlatform.pailixiang
     var incoming = ""
     var destination = ""
     var mode = PhotoLiveMode.smart
     var includeExisting = false
     var allowPublish = false
     var recipes: [String: [String: Double]] = [:]
+
+    private static let defaultsKey = "suitone.photoLiveSettings.v1"
+
+    static func loadSaved() -> PhotoLiveSettings {
+        guard let data = UserDefaults.standard.data(forKey: defaultsKey),
+              var decoded = try? JSONDecoder().decode(PhotoLiveSettings.self, from: data) else {
+            return PhotoLiveSettings()
+        }
+        // 重启后不自动保留「允许写入外部目录」授权开关，需用户点开核对确认。
+        decoded.allowPublish = false
+        return decoded
+    }
+
+    func save() {
+        var copy = self
+        copy.allowPublish = false
+        if let data = try? JSONEncoder().encode(copy) {
+            UserDefaults.standard.set(data, forKey: Self.defaultsKey)
+        }
+    }
 }
 
 struct PhotoLiveRow: Decodable, Identifiable {
@@ -53,6 +98,10 @@ struct PhotoLiveState: Decodable {
     var running = false
     var paused = false
     var active = 0
+    var platform: String?
+    var incoming: String?
+    var destination: String?
+    var counts: [String: Int]?
     var warning: String?
     var items: [PhotoLiveRow] = []
 }
@@ -63,7 +112,16 @@ struct PhotoLiveAction: Decodable {
 
 extension WorkspaceStore {
     var photoLiveReview: [PhotoLiveRow] { photoLiveState.items.filter { $0.status == "review" } }
-    var photoLiveLocallyExported: Int { photoLiveState.items.filter { $0.status == "local_ready" || $0.status == "exported" }.count }
+    var photoLiveLocallyExported: Int {
+        if let c = photoLiveState.counts {
+            return (c["local_ready"] ?? 0) + (c["exported"] ?? 0)
+        }
+        return photoLiveState.items.filter { $0.status == "local_ready" || $0.status == "exported" }.count
+    }
+    var photoLiveFailedCount: Int {
+        if let c = photoLiveState.counts { return c["failed"] ?? 0 }
+        return photoLiveState.items.filter { $0.status == "failed" }.count
+    }
 
     func refreshPhotoLive() async {
         guard !Task.isCancelled else { return }
@@ -82,12 +140,19 @@ extension WorkspaceStore {
             photoLiveWarning = "这个目录正在自动导入，请先停止，避免两次处理同一张照片。"
             return
         }
+        if !liveSettings.destination.isEmpty && !liveSettings.allowPublish {
+            photoLiveWarning = "已选择交付目录，请勾选「确认写入此目录」后再开始监听。"
+            return
+        }
         photoLivePending = true
         defer { photoLivePending = false }
         do {
             var body: [String: Any] = [
-                "incoming": liveSettings.incoming, "mode": liveSettings.mode.rawValue,
-                "recipes": liveSettings.recipes, "include_existing": liveSettings.includeExisting
+                "platform": liveSettings.platform.rawValue,
+                "incoming": liveSettings.incoming,
+                "mode": liveSettings.mode.rawValue,
+                "recipes": liveSettings.recipes,
+                "include_existing": liveSettings.includeExisting
             ]
             if !liveSettings.destination.isEmpty && liveSettings.allowPublish {
                 body["destination"] = liveSettings.destination
@@ -96,6 +161,7 @@ extension WorkspaceStore {
             struct Started: Decodable { var running: Bool }
             let _: Started = try await engine.request("photo-live/start", body: body)
             photoLiveSettings = liveSettings
+            liveSettings.save()
             photoLiveWarning = nil
             await refreshPhotoLive()
             photoLiveMonitor?.cancel()

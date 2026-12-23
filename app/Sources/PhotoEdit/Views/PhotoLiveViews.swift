@@ -7,172 +7,483 @@ struct PhotoLiveSheet: View {
     @Environment(\.dismiss) var dismiss
     @State private var settings = PhotoLiveSettings()
     @State private var selectedScene = PhotoLiveScene.speaker
+    @State private var showAdvanced = false
     @State private var fileError: String?
 
+    private var isPailixiang: Bool { settings.platform == .pailixiang }
+    private var incomingHasUploadedDir: Bool {
+        !settings.incoming.isEmpty && FileManager.default.fileExists(atPath: URL(fileURLWithPath: settings.incoming).appendingPathComponent("已上传").path)
+    }
+    private var destinationHasUploadedDir: Bool {
+        !settings.destination.isEmpty && FileManager.default.fileExists(atPath: URL(fileURLWithPath: settings.destination).appendingPathComponent("已上传").path)
+    }
+    private var sameFolderConflict: Bool {
+        guard !settings.incoming.isEmpty, !settings.destination.isEmpty else { return false }
+        let a = URL(fileURLWithPath: settings.incoming).resolvingSymlinksInPath().path
+        let b = URL(fileURLWithPath: settings.destination).resolvingSymlinksInPath().path
+        return a == b || a.hasPrefix(b + "/") || b.hasPrefix(a + "/")
+    }
+    private var validationHint: String? {
+        if settings.incoming.isEmpty { return isPailixiang ? "请先选择拍立享「修图助手」里的下载目录。" : "请先选择收片文件夹。" }
+        if sameFolderConflict { return "收片目录和交付目录不能相同或互相包含，请选择两个独立文件夹。" }
+        if !settings.destination.isEmpty && !settings.allowPublish {
+            return "已选定交付目录，请勾选「确认写入此目录」后才会自动输出到拍立享上传目录。"
+        }
+        return nil
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("照片直播").font(.title2.weight(.semibold))
-            Text("后台收片、修图、复核。不会切换你正在编辑的照片。")
-                .font(.callout).foregroundStyle(.secondary)
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 11) {
-                GridRow {
-                    Text("收片文件夹")
-                    pathRow(settings.incoming) { chooseFolder { settings.incoming = $0 } }
+        VStack(alignment: .leading, spacing: 16) {
+            // 顶部标题与状态徽标
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(store.photoLiveState.running ? Color.green : ToolAccent.blue.text)
+                        Text("照片直播").font(.title2.weight(.semibold))
+                        statusBadge
+                    }
+                    Text(settings.platform.subtitle)
+                        .font(.callout).foregroundStyle(.secondary)
                 }
-                GridRow {
-                    Text("")
-                    Toggle("包括已有照片", isOn: $settings.includeExisting).toggleStyle(.checkbox)
-                }
-                GridRow {
-                    Text("处理方式")
-                    Picker("",selection:$settings.mode) {
-                        ForEach(PhotoLiveMode.allCases) { Text($0.title).tag($0) }
-                    }.labelsHidden()
-                }
-                GridRow {
-                    Text("交付文件夹")
-                    pathRow(settings.destination) {
-                        chooseFolder {
-                            settings.destination = $0
-                            settings.allowPublish = false
+                Spacer()
+            }
+
+            platformSegmentBar
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    // 第一步：对接目录（图解左右双栏流转）
+                    stepCard(step: "1", title: isPailixiang ? "对接拍立享「修图助手」目录" : "选择收片与交付目录") {
+                        folderTransferRow
+                        if isPailixiang {
+                            HStack(spacing: 12) {
+                                complianceTag("保留原文件名")
+                                complianceTag("sRGB JPG 根目录直出")
+                                complianceTag("自动跳过「已上传」")
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.top, 2)
+                            Text("提示：请确保本机系统时间与北京时间同步，否则拍立享客户端校验时间戳会拒绝上传。")
+                                .font(.caption2).foregroundStyle(Color(white: 0.58))
                         }
                     }
+
+                    // 第二步：处理方式与修图方案
+                    stepCard(step: "2", title: "处理方式与修图基准") {
+                        modeSelectionRow
+
+                        HStack(spacing: 10) {
+                            Button {
+                                applyCurrentPhoto(toAllScenes: true)
+                            } label: {
+                                Label("套用当前照片调色到全部场景", systemImage: "slider.horizontal.3")
+                                    .font(.caption.weight(.medium))
+                            }
+                            .buttonStyle(MatteActionStyle())
+                            .disabled(store.current == nil || store.photoLiveState.running)
+                            Text("已配置 \(settings.recipes.count) / 5 个场景")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Button("导入方案…", action: loadEvent).buttonStyle(MatteActionStyle())
+                                .disabled(store.photoLiveState.running)
+                            Button("存为方案…", action: saveEvent).buttonStyle(MatteActionStyle())
+                                .disabled(store.photoLiveState.running)
+                        }
+
+                        advancedRecipeGroup
+                    }
+
+                    // 第三步：运行监控（监听中时显示）
+                    if store.photoLiveState.running {
+                        liveMonitorCard
+                    }
                 }
-                if !settings.destination.isEmpty {
-                    GridRow {
-                        Text("")
-                        Toggle("确认写入此文件夹", isOn: $settings.allowPublish).toggleStyle(.checkbox)
-                    }
+            }
+            .frame(maxHeight: 460)
+
+            // 错误或配置提醒
+            if let error = fileError ?? store.photoLiveWarning ?? store.photoLiveState.warning {
+                HStack(spacing: 7) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text(error).font(.callout).foregroundStyle(Color(white: 0.90))
                 }
-            }.font(.callout).disabled(store.photoLiveState.running)
-            Text("不确认交付目录时只生成本地成片。随心不会登录或上传；外部软件可能会读取你指定的目录。")
-                .font(.caption).foregroundStyle(.secondary)
-            DisclosureGroup("活动方案") {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Picker("场景",selection:$selectedScene) {
-                            ForEach(PhotoLiveScene.allCases){ Text($0.title).tag($0) }
-                        }.frame(maxWidth: 210)
-                        Button("使用当前照片参数") {
-                            guard let current = store.current else { return }
-                            let params = current.parameters
-                            let scene = selectedScene.rawValue
-                            settings.recipes[selectedScene.rawValue] = [
-                                "exposure":params.exposure,"temperature":params.temperature,
-                                "tint":params.tint, "highlights":params.highlights,
-                                "group_face_balance":params.groupFaceBalance,
-                                "contrast":params.contrast, "saturation":params.saturation,
-                                "vibrance":params.vibrance, "light":params.light
-                            ]
-                            Task {
-                                struct Sample: Decodable { var skin:[String:Double] }
-                                if let result:Sample=try? await store.engine.request("photo-live/sample",body:["id":current.assetID]),
-                                   settings.recipes[scene] != nil {
-                                    settings.recipes[scene]?.merge(result.skin) { _, newest in newest }
-                                }
-                            }
-                        }.disabled(store.current == nil)
-                    }
-                    HStack {
-                        Text("保纹理匀肤").frame(width: 72, alignment: .leading)
-                        ProSliderTrack(value: Binding(
-                            get: { settings.recipes[selectedScene.rawValue]?["portrait_smooth"] ?? 0 },
-                            set: { v in
-                                var r = settings.recipes[selectedScene.rawValue] ?? [:]
-                                r["portrait_smooth"] = (v * 20).rounded() / 20
-                                settings.recipes[selectedScene.rawValue] = r
-                            }
-                        ), range: 0...0.6, title: "保纹理匀肤", reset: 0, onEnd: {})
-                        Text("\(Int(((settings.recipes[selectedScene.rawValue]?["portrait_smooth"] ?? 0) * 100).rounded()))%")
-                            .font(.caption.monospacedDigit()).frame(width: 34, alignment: .trailing)
-                    }
-                    HStack {
-                        Text("淡化瑕疵").frame(width: 72, alignment: .leading)
-                        ProSliderTrack(value: Binding(
-                            get: { settings.recipes[selectedScene.rawValue]?["portrait_spots"] ?? 0 },
-                            set: { v in
-                                var r = settings.recipes[selectedScene.rawValue] ?? [:]
-                                r["portrait_spots"] = (v * 20).rounded() / 20
-                                settings.recipes[selectedScene.rawValue] = r
-                            }
-                        ), range: 0...0.6, title: "淡化瑕疵", reset: 0, onEnd: {})
-                        Text("\(Int(((settings.recipes[selectedScene.rawValue]?["portrait_spots"] ?? 0) * 100).rounded()))%")
-                            .font(.caption.monospacedDigit()).frame(width: 34, alignment: .trailing)
-                    }
-                    HStack {
-                        Text("已绑定 \(settings.recipes.count) / 5 个场景").foregroundStyle(.secondary)
-                        Button("导入方案…", action: loadEvent)
-                        Button("存为方案…", action: saveEvent)
-                    }
-                }.font(.callout).padding(.top, 8).disabled(store.photoLiveState.running)
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            } else if !store.photoLiveState.running, let hint = validationHint {
+                Text(hint).font(.caption).foregroundStyle(Color.orange.opacity(0.92))
             }
-            if let error=fileError ?? store.photoLiveWarning ?? store.photoLiveState.warning {
-                Text(error).font(.callout).foregroundStyle(.secondary)
-            }
+
+            // 底部按钮栏
             HStack {
+                Text("不会切换或打断你正在编辑的照片")
+                    .font(.caption).foregroundStyle(Color(white: 0.52))
                 Spacer()
-                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("关闭") { dismiss() }
+                    .buttonStyle(MatteActionStyle())
+                    .keyboardShortcut(.cancelAction)
                 if store.photoLiveState.running {
-                    Button(store.photoLiveState.paused ? "继续" : "暂停") {
+                    Button(store.photoLiveState.paused ? "继续监听" : "暂停监听") {
                         Task { await store.pausePhotoLive() }
                     }
                     Button("停止监听") { Task { await store.stopPhotoLive() } }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red.opacity(0.85))
                 } else {
                     Button("开始监听") {
                         Task {
                             await store.startPhotoLive(settings)
-                            if store.photoLiveState.running { dismiss() }
                         }
-                    }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                    .disabled(settings.incoming.isEmpty || store.photoLivePending)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(settings.incoming.isEmpty || sameFolderConflict || (!settings.destination.isEmpty && !settings.allowPublish) || store.photoLivePending)
                 }
             }
-        }.padding(24).frame(width: 530).onAppear { settings=store.photoLiveSettings }
+        }
+        .padding(22)
+        .frame(width: 660)
+        .onAppear { settings = store.photoLiveSettings }
     }
 
-    private func pathRow(_ path: String, action: @escaping () -> Void) -> some View {
-        HStack {
-            Text(path.isEmpty ? "未选择" : path).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-            Button("选择…", action:action)
+    private var platformSegmentBar: some View {
+        HStack(spacing: 6) {
+            ForEach(PhotoLivePlatform.allCases) { item in
+                let active = settings.platform == item
+                Button {
+                    settings.platform = item
+                    if item == .pailixiang && settings.mode == .manual {
+                        settings.mode = .smart
+                    }
+                } label: {
+                    let fg: Color = active ? .white : Color(white: 0.72)
+                    let bg: AnyShapeStyle = active ? AnyShapeStyle(ToolAccent.blue.fill) : AnyShapeStyle(Color.clear)
+                    let stroke: Color = active ? ToolAccent.blue.border.opacity(0.65) : .clear
+                    HStack(spacing: 6) {
+                        Image(systemName: item == .pailixiang ? "camera.aperture" : "folder.badge.gearshape")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(item.title)
+                            .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                    }
+                    .frame(maxWidth: .infinity).frame(height: 32)
+                    .foregroundStyle(fg)
+                    .background(bg, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(stroke, lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: 7))
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .disabled(store.photoLiveState.running)
+    }
+
+    private var folderTransferRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            folderBox(
+                badge: "① 收片源",
+                title: isPailixiang ? "拍立享下载目录" : "收片文件夹",
+                path: settings.incoming,
+                placeholder: isPailixiang ? "选拍立享客户端的「下载」目录" : "选择摄影师传图文件夹",
+                detectedNote: isPailixiang && incomingHasUploadedDir ? "检测到「已上传」子目录（将自动跳过）" : nil,
+                onChoose: { chooseFolder { settings.incoming = $0 } }
+            ) {
+                Toggle("同时处理目录里已有照片", isOn: $settings.includeExisting)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Image(systemName: "arrow.right")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color(white: 0.55))
+                .padding(.top, 38)
+            folderBox(
+                badge: "② 出片目标",
+                title: isPailixiang ? "拍立享上传目录" : "交付文件夹（可选）",
+                path: settings.destination,
+                placeholder: isPailixiang ? "选拍立享客户端的「上传」目录" : "不选则仅生成本地待复核成片",
+                detectedNote: isPailixiang && destinationHasUploadedDir ? "已检测到拍立享「已上传」归档目录" : nil,
+                onChoose: {
+                    chooseFolder {
+                        settings.destination = $0
+                        settings.allowPublish = false
+                    }
+                }
+            ) {
+                if !settings.destination.isEmpty {
+                    Toggle(isPailixiang ? "确认写入此目录（将自动回传云端）" : "确认写入此目录", isOn: $settings.allowPublish)
+                        .toggleStyle(.checkbox)
+                        .font(.caption)
+                        .foregroundStyle(settings.allowPublish ? Color.green : Color.orange)
+                } else {
+                    Text("未选择时仅保存本地成片")
+                        .font(.caption).foregroundStyle(Color(white: 0.50))
+                }
+            }
+        }
+        .disabled(store.photoLiveState.running)
+    }
+
+    private var modeSelectionRow: some View {
+        HStack(spacing: 8) {
+            ForEach(PhotoLiveMode.allCases) { mode in
+                let active = settings.mode == mode
+                Button { settings.mode = mode } label: {
+                    let bg: AnyShapeStyle = active ? AnyShapeStyle(ToolAccent.blue.fill) : AnyShapeStyle(Color(white: 0.145))
+                    let stroke: Color = active ? ToolAccent.blue.border.opacity(0.75) : Color.white.opacity(0.08)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(mode.title)
+                            .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                            .foregroundStyle(active ? Color.white : Color(white: 0.85))
+                        Text(mode.detail)
+                            .font(.caption2)
+                            .foregroundStyle(active ? Color.white.opacity(0.80) : Color(white: 0.56))
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .background(bg, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(stroke, lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: 8))
+                }.buttonStyle(.plain)
+            }
+        }
+        .disabled(store.photoLiveState.running)
+    }
+
+    private var advancedRecipeGroup: some View {
+        DisclosureGroup("高级场景策略（按发言人 / 舞台 / 观众 / 合影 / 空镜微调）", isExpanded: $showAdvanced) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Picker("场景", selection: $selectedScene) {
+                        ForEach(PhotoLiveScene.allCases) { Text($0.title).tag($0) }
+                    }.frame(maxWidth: 200)
+                    Button("仅绑定到「\(selectedScene.title)」") {
+                        applyCurrentPhoto(toAllScenes: false)
+                    }
+                    .disabled(store.current == nil)
+                    Spacer()
+                }
+                HStack {
+                    Text("保纹理匀肤").frame(width: 72, alignment: .leading)
+                    ProSliderTrack(value: Binding(
+                        get: { settings.recipes[selectedScene.rawValue]?["portrait_smooth"] ?? 0 },
+                        set: { v in
+                            var r = settings.recipes[selectedScene.rawValue] ?? [:]
+                            r["portrait_smooth"] = (v * 20).rounded() / 20
+                            settings.recipes[selectedScene.rawValue] = r
+                        }
+                    ), range: 0...0.6, title: "保纹理匀肤", reset: 0, onEnd: {})
+                    Text("\(Int(((settings.recipes[selectedScene.rawValue]?["portrait_smooth"] ?? 0) * 100).rounded()))%")
+                        .font(.caption.monospacedDigit()).frame(width: 34, alignment: .trailing)
+                }
+                HStack {
+                    Text("淡化瑕疵").frame(width: 72, alignment: .leading)
+                    ProSliderTrack(value: Binding(
+                        get: { settings.recipes[selectedScene.rawValue]?["portrait_spots"] ?? 0 },
+                        set: { v in
+                            var r = settings.recipes[selectedScene.rawValue] ?? [:]
+                            r["portrait_spots"] = (v * 20).rounded() / 20
+                            settings.recipes[selectedScene.rawValue] = r
+                        }
+                    ), range: 0...0.6, title: "淡化瑕疵", reset: 0, onEnd: {})
+                    Text("\(Int(((settings.recipes[selectedScene.rawValue]?["portrait_spots"] ?? 0) * 100).rounded()))%")
+                        .font(.caption.monospacedDigit()).frame(width: 34, alignment: .trailing)
+                }
+            }
+            .font(.callout).padding(.top, 8)
+            .disabled(store.photoLiveState.running)
+        }
+        .font(.caption.weight(.medium))
+        .foregroundStyle(Color(white: 0.78))
+    }
+
+    private var liveMonitorCard: some View {
+        let counts = store.photoLiveState.counts ?? [:]
+        let processing = (counts["running"] ?? 0) + (counts["retry"] ?? 0)
+        let review = counts["review"] ?? store.photoLiveReview.count
+        let delivered = store.photoLiveLocallyExported
+        let failed = store.photoLiveFailedCount
+        return stepCard(step: "3", title: "实时监听状态") {
+            HStack(spacing: 10) {
+                statTile("处理中", value: processing, color: ToolAccent.blue.text)
+                statTile("待复核", value: review, color: review > 0 ? Color.orange : Color(white: 0.75))
+                statTile("已交付", value: delivered, color: Color.green)
+                statTile("失败", value: failed, color: failed > 0 ? Color.red : Color(white: 0.65))
+            }
+            if review > 0 {
+                Button {
+                    store.showPhotoLiveReview = true
+                    dismiss()
+                } label: {
+                    Label("进入待复核队列（\(review) 张）", systemImage: "checkmark.circle")
+                        .frame(maxWidth: .infinity)
+                }.buttonStyle(MatteActionStyle())
+            }
+        }
+    }
+
+    private var statusBadge: some View {
+        let running = store.photoLiveState.running
+        let paused = store.photoLiveState.paused
+        let text = running ? (paused ? "已暂停" : "监听中") : "未启动"
+        let color: Color = running ? (paused ? .orange : .green) : Color(white: 0.58)
+        return HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(text).font(.caption.weight(.medium)).foregroundStyle(color)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 3)
+        .background(color.opacity(0.14), in: Capsule())
+    }
+
+    private func stepCard<Content: View>(step: String, title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 7) {
+                Text(step)
+                    .font(.system(size: 11, weight: .bold)).monospacedDigit()
+                    .foregroundStyle(.white)
+                    .frame(width: 18, height: 18)
+                    .background(ToolAccent.blue.fill, in: Circle())
+                Text(title).font(.system(size: 13.5, weight: .semibold))
+                Spacer()
+            }
+            content()
+        }
+        .padding(14)
+        .background(Color(white: 0.165), in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.white.opacity(0.08), lineWidth: 1))
+    }
+
+    private func folderBox<Footer: View>(badge: String, title: String, path: String, placeholder: String,
+                                         detectedNote: String?, onChoose: @escaping () -> Void,
+                                         @ViewBuilder footer: () -> Footer) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(badge)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(ToolAccent.blue.text)
+                    .padding(.horizontal, 6).padding(.vertical, 1.5)
+                    .background(ToolAccent.blue.text.opacity(0.14), in: Capsule())
+                Spacer()
+                if !path.isEmpty {
+                    Button {
+                        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+                    } label: {
+                        Image(systemName: "arrow.up.forward.square").font(.caption)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .help("在访达中打开此目录")
+                }
+            }
+            Text(title).font(.system(size: 12.5, weight: .semibold))
+            HStack(spacing: 6) {
+                Text(path.isEmpty ? placeholder : URL(fileURLWithPath: path).lastPathComponent)
+                    .font(.callout)
+                    .foregroundStyle(path.isEmpty ? Color(white: 0.48) : Color.white.opacity(0.92))
+                    .lineLimit(1).truncationMode(.middle)
+                    .help(path.isEmpty ? placeholder : path)
+                Spacer(minLength: 4)
+                Button("选择…", action: onChoose).controlSize(.small)
+            }
+            .padding(.horizontal, 9).padding(.vertical, 6)
+            .background(Color(white: 0.115), in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.white.opacity(0.08), lineWidth: 1))
+            if let note = detectedNote {
+                Label(note, systemImage: "checkmark.circle.fill")
+                    .font(.caption2).foregroundStyle(.green)
+            }
+            footer()
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(white: 0.135), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.06), lineWidth: 1))
+    }
+
+    private func complianceTag(_ title: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 10)).foregroundStyle(.green)
+            Text(title).font(.caption2).foregroundStyle(Color(white: 0.78))
+        }
+        .padding(.horizontal, 7).padding(.vertical, 3)
+        .background(Color.green.opacity(0.08), in: Capsule())
+    }
+
+    private func statTile(_ title: String, value: Int, color: Color) -> some View {
+        VStack(spacing: 3) {
+            Text("\(value)")
+                .font(.system(size: 18, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(color)
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 9)
+        .background(Color(white: 0.13), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func applyCurrentPhoto(toAllScenes: Bool) {
+        guard let current = store.current else { return }
+        let params = current.parameters
+        let base: [String: Double] = [
+            "exposure": params.exposure, "temperature": params.temperature,
+            "tint": params.tint, "highlights": params.highlights,
+            "group_face_balance": params.groupFaceBalance,
+            "contrast": params.contrast, "saturation": params.saturation,
+            "vibrance": params.vibrance, "light": params.light
+        ]
+        let targets = toAllScenes ? PhotoLiveScene.allCases : [selectedScene]
+        for scene in targets {
+            settings.recipes[scene.rawValue] = base
+        }
+        Task {
+            struct Sample: Decodable { var skin: [String: Double] }
+            if let result: Sample = try? await store.engine.request("photo-live/sample", body: ["id": current.assetID]) {
+                for scene in targets where settings.recipes[scene.rawValue] != nil {
+                    settings.recipes[scene.rawValue]?.merge(result.skin) { _, newest in newest }
+                }
+            }
         }
     }
 
     private func chooseFolder(onChange: (String) -> Void) {
-        let panel=NSOpenPanel()
-        panel.canChooseDirectories=true
-        panel.canChooseFiles=false
-        if panel.runModal() == .OK, let url=panel.url { onChange(url.path) }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        if panel.runModal() == .OK, let url = panel.url { onChange(url.path) }
     }
 
     private func loadEvent() {
-        let panel=NSOpenPanel()
-        if let type=UTType(filenameExtension:"suievent") { panel.allowedContentTypes=[type] }
-        guard panel.runModal() == .OK, let file=panel.url else { return }
+        let panel = NSOpenPanel()
+        if let type = UTType(filenameExtension: "suievent") { panel.allowedContentTypes = [type] }
+        guard panel.runModal() == .OK, let file = panel.url else { return }
         do {
-            guard file.pathExtension.lowercased()=="suievent" else {
+            guard file.pathExtension.lowercased() == "suievent" else {
                 throw CocoaError(.fileReadUnknown)
             }
-            let attributes=try file.resourceValues(forKeys:[.fileSizeKey])
-            guard let count=attributes.fileSize, count<=256*1024 else { throw CocoaError(.fileReadTooLarge) }
-            let parsed=try JSONDecoder().decode(EventRecipeFile.self,from:Data(contentsOf:file))
-            guard parsed.version==1, parsed.recipes.keys.allSatisfy({PhotoLiveScene(rawValue:$0) != nil}) else {
+            let attributes = try file.resourceValues(forKeys: [.fileSizeKey])
+            guard let count = attributes.fileSize, count <= 256 * 1024 else { throw CocoaError(.fileReadTooLarge) }
+            let parsed = try JSONDecoder().decode(EventRecipeFile.self, from: Data(contentsOf: file))
+            guard parsed.version == 1, parsed.recipes.keys.allSatisfy({ PhotoLiveScene(rawValue: $0) != nil }) else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            settings.recipes=parsed.recipes
-            fileError=nil
-        } catch { fileError="无法打开活动方案，原设置未改。" }
+            settings.recipes = parsed.recipes
+            fileError = nil
+        } catch { fileError = "无法打开活动方案，原设置未改。" }
     }
 
     private func saveEvent() {
-        let panel=NSSavePanel()
-        if let type=UTType(filenameExtension:"suievent") { panel.allowedContentTypes=[type] }
-        panel.nameFieldStringValue="我的活动.suievent"
-        guard panel.runModal() == .OK, let file=panel.url else { return }
+        let panel = NSSavePanel()
+        if let type = UTType(filenameExtension: "suievent") { panel.allowedContentTypes = [type] }
+        panel.nameFieldStringValue = "我的活动.suievent"
+        guard panel.runModal() == .OK, let file = panel.url else { return }
         do {
-            let data=try JSONEncoder().encode(EventRecipeFile(recipes:settings.recipes))
-            try data.write(to:file,options:.atomic)
-            fileError=nil
-        } catch { fileError="活动方案未能保存。" }
+            let data = try JSONEncoder().encode(EventRecipeFile(recipes: settings.recipes))
+            try data.write(to: file, options: .atomic)
+            fileError = nil
+        } catch { fileError = "活动方案未能保存。" }
     }
 
     private struct EventRecipeFile: Codable {

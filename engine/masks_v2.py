@@ -247,8 +247,74 @@ def _refine_face_landmarks(image, detect, face_boxes):
     return landmarks
 
 
+def _vision_box_face_skin(image, lab, face_boxes):
+    """MediaPipe 缺失时的 macOS Vision 人脸框零依赖兜底：
+    以每张人脸框生成柔和椭圆遮罩，并在皮肤亮度/色度范围内收紧，避开头发、背景与深黑眼瞳。
+    """
+    if not face_boxes:
+        return None, [], []
+    W, H = image.size
+    rgb = np.asarray(image.convert('RGB'), np.uint8)
+    ycbcr = cv2.cvtColor(rgb, cv2.COLOR_RGB2YCrCb)
+    skin_like = ((ycbcr[..., 1] >= 125) & (ycbcr[..., 1] <= 185)
+                 & (ycbcr[..., 2] >= 72) & (ycbcr[..., 2] <= 140)
+                 & (ycbcr[..., 0] >= 35)).astype(np.float32)
+
+    mask = np.zeros((H, W), np.float32)
+    faces = []
+    instances = []
+    bg_luma = float(np.median(lab[..., 0]))
+    for box in face_boxes[:12]:
+        try:
+            x0, y0, x1, y1 = (float(v) for v in np.clip(box, 0, 1))
+        except (TypeError, ValueError):
+            continue
+        if x1 <= x0 or y1 <= y0:
+            continue
+        px0, py0, px1, py1 = x0 * W, y0 * H, x1 * W, y1 * H
+        bw, bh = px1 - px0, py1 - py0
+        if min(bw, bh) < 8:
+            continue
+        cx, cy = (px0 + px1) * 0.5, py0 + bh * 0.52
+        rx, ry = max(2, int(round(bw * 0.44))), max(2, int(round(bh * 0.48)))
+        single = np.zeros((H, W), np.uint8)
+        cv2.ellipse(single, (int(round(cx)), int(round(cy))), (rx, ry), 0, 0, 360, 255, -1)
+        inside_oval = single > 127
+        if not inside_oval.any():
+            continue
+        # 若椭圆内肤色占比足够，结合肤色权重避免把头发/头盔/背景提亮；极度逆光/黑白照则回退椭圆。
+        weighted = (single.astype(np.float32) / 255.0)
+        if float(skin_like[inside_oval].mean()) >= 0.18:
+            # 对肤色先轻度膨胀，避免五官边缘出现硬洞
+            sk = cv2.GaussianBlur(skin_like, (max(3, (min(W, H) // 160) | 1),) * 2, 0)
+            weighted = weighted * np.clip(sk * 1.15 + 0.18, 0.0, 1.0)
+        k = max(5, (min(W, H) // 90) | 1)
+        soft = cv2.GaussianBlur(weighted, (k, k), 0)
+        mask = np.maximum(mask, soft)
+
+        sample = inside_oval & (skin_like > 0.5)
+        if np.count_nonzero(sample) < 30:
+            sample = inside_oval
+        f_l = float(np.median(lab[..., 0][sample]))
+        f_a = float(np.mean(lab[..., 1][sample]))
+        f_b = float(np.mean(lab[..., 2][sample]))
+        faces.append(dict(
+            box=[round(x0, 3), round(y0, 3), round(x1, 3), round(y1, 3)],
+            luma=round(f_l, 1), a=round(f_a, 1), b=round(f_b, 1),
+            backlit=bool(bg_luma - f_l > 16.0 and f_l < 52.0),
+        ))
+        left = max(0, int(px0 - k))
+        top = max(0, int(py0 - k))
+        right = min(W, int(px1 + k))
+        bottom = min(H, int(py1 + k))
+        if right > left and bottom > top:
+            instances.append((left, top, soft[top:bottom, left:right].copy()))
+    return (mask if mask.any() else None), faces, instances
+
+
 def face_skin_and_stats(image, lab, face_boxes=()):
     """用 MediaPipe 478 点提取精准人脸皮肤遮罩（挖空眼/眉/唇），同时统计各张脸亮度。
+    当 MediaPipe 或模型缺失时，自动回退到 macOS Vision 人脸框 + 肤色权重柔和遮罩，确保人像功能开箱可用。
     返回全脸遮罩、每张脸的统计，以及对应的局部遮罩和左上角坐标。
     """
     global _face_detector
@@ -256,7 +322,7 @@ def face_skin_and_stats(image, lab, face_boxes=()):
     with _face_lock:
         detector = _get_face_detector()
         if detector is None:
-            return None, [], []
+            return _vision_box_face_skin(image, lab, face_boxes)
         try:
             import mediapipe as mp
             def detect(view):
@@ -268,9 +334,9 @@ def face_skin_and_stats(image, lab, face_boxes=()):
             landmarks_list = _refine_face_landmarks(image.convert('RGB'), detect, face_boxes)
         except Exception:
             _face_detector = None
-            return None, [], []
+            return _vision_box_face_skin(image, lab, face_boxes)
     if not landmarks_list:
-        return None, [], []
+        return _vision_box_face_skin(image, lab, face_boxes)
 
     mask = np.zeros((H, W), np.float32)
     faces = []
