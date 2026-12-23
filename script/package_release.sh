@@ -37,16 +37,27 @@ done
 # ── 1. 引擎打成独立可执行文件 ────────────────────────────────
 bold "编译引擎（PyInstaller，约 1–2 分钟）"
 # 用 onedir：onefile 每次启动都要解压 100 MB 以上，冷启动要十几秒，界面会先于引擎就绪。
-# MediaPipe 的 C 库通过 importlib.resources 查找，需显式收集资源包和动态库。
+# 仅在 venv 实际安装了 mediapipe 时才收集其二进制，避免缺失时打包中断。
+MP_ARGS=()
+if "${VENV}/bin/python" -c "import mediapipe" >/dev/null 2>&1; then
+  MP_ARGS=(--hidden-import mediapipe.tasks.c --collect-binaries mediapipe)
+fi
 ( cd "${ROOT}/engine" && "${VENV}/bin/pyinstaller" --noconfirm --onedir --name suitone-engine \
     --distpath "${PYI}/dist" --workpath "${PYI}/build" --specpath "${PYI}" \
-    --hidden-import assistant --hidden-import ai_recommendation --hidden-import image_edit \
-    --hidden-import api_providers --hidden-import anthropic_provider --hidden-import jimeng_edit --hidden-import ideogram_edit \
-    --hidden-import suggestions --hidden-import smart --hidden-import recommendations \
-    --hidden-import enhance --hidden-import geometry --hidden-import inpaint --hidden-import match \
-    --hidden-import render --hidden-import info_bar --hidden-import lut --hidden-import vision --hidden-import masks_v2 \
-    --hidden-import mediapipe.tasks.c --collect-binaries mediapipe \
-    service.py >/dev/null 2>&1 ) || die "引擎编译失败，去掉 >/dev/null 看报错。"
+    --hidden-import ai_recommendation --hidden-import analysis --hidden-import anthropic_provider \
+    --hidden-import api_providers --hidden-import assistant --hidden-import cube_store \
+    --hidden-import cull --hidden-import cull_v2 --hidden-import enhance --hidden-import export_output \
+    --hidden-import geometry --hidden-import grade --hidden-import ideogram_edit --hidden-import image_edit \
+    --hidden-import image_io --hidden-import info_bar --hidden-import inpaint --hidden-import jimeng_edit \
+    --hidden-import layer_workflow --hidden-import lut --hidden-import masks_v2 --hidden-import match \
+    --hidden-import nano_banana3 --hidden-import paths --hidden-import photo_live --hidden-import photo_live_render \
+    --hidden-import photo_live_service --hidden-import photo_review --hidden-import portrait \
+    --hidden-import portrait_studio --hidden-import preview_cache --hidden-import psd --hidden-import raw \
+    --hidden-import recommendations --hidden-import render --hidden-import segmentation \
+    --hidden-import smart --hidden-import style_guide --hidden-import suggestions --hidden-import tuning \
+    --hidden-import vision --hidden-import xmp \
+    "${MP_ARGS[@]+"${MP_ARGS[@]}"}" \
+    service.py >"${BUILD_DIR}/pyinstaller.log" 2>&1 ) || { tail -n 40 "${BUILD_DIR}/pyinstaller.log" >&2; die "引擎编译失败。"; }
 ENGINE_DIR="${PYI}/dist/suitone-engine"
 [[ -x "${ENGINE_DIR}/suitone-engine" ]] || die "没有产出引擎可执行文件。"
 info "引擎：$(du -sh "${ENGINE_DIR}" | cut -f1)"
