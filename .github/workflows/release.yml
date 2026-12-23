@@ -1,0 +1,169 @@
+name: 发布安装包
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要构建并上传的标签（如 v0.5.0）"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      RUNTIME_DIR: ${{ github.workspace }}/.ci-runtime
+      ASSET_DIR: /Users/runner/Library/Application Support/SuiTone/runtime
+    steps:
+      - name: 确定发布标签
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: 拉取代码
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - name: 检查 Xcode 与 macOS SDK
+        run: |
+          xcodebuild -version
+          xcrun --show-sdk-version
+          swift --version
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 创建运行时虚拟环境并安装依赖
+        run: |
+          mkdir -p "$ASSET_DIR"
+          python -m venv "$ASSET_DIR/venv"
+          "$ASSET_DIR/venv/bin/python" -m pip install --upgrade pip
+          "$ASSET_DIR/venv/bin/python" -m pip install -r engine/requirements.txt pyinstaller
+          "$ASSET_DIR/venv/bin/python" -m pip install --no-deps mediapipe || echo "mediapipe 安装跳过，使用 Vision 人脸兜底"
+
+      - name: 缓存 AI 模型
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Application Support/SuiTone/runtime/segformer
+            ~/Library/Application Support/SuiTone/runtime/lama
+            ~/Library/Application Support/SuiTone/runtime/sr
+            ~/Library/Application Support/SuiTone/runtime/face
+          key: suitone-models-v1
+
+      - name: 下载 AI 模型（缺失时）
+        run: |
+          fetch() {
+            local url="$1" dest="$2" min="$3" label="$4"
+            mkdir -p "$(dirname "$dest")"
+            if [[ -f "$dest" ]] && [[ "$(stat -f%z "$dest")" -ge "$min" ]]; then
+              echo "已缓存：$label"
+              return 0
+            fi
+            echo "下载：$label"
+            curl -L --fail --retry 3 --silent --show-error -o "$dest.part" "$url"
+            mv "$dest.part" "$dest"
+          }
+          fetch "https://huggingface.co/Xenova/segformer-b2-finetuned-ade-512-512/resolve/main/onnx/model.onnx" \
+                "$ASSET_DIR/segformer/model.onnx" 100000000 "分区识别模型（SegFormer）"
+          fetch "https://huggingface.co/Xenova/segformer-b2-finetuned-ade-512-512/resolve/main/config.json" \
+                "$ASSET_DIR/segformer/config.json" 5000 "分区识别配置"
+          fetch "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx" \
+                "$ASSET_DIR/lama/lama_fp32.onnx" 190000000 "去杂物模型（LaMa）"
+          fetch "https://huggingface.co/Xenova/swin2SR-classical-sr-x2-64/resolve/main/onnx/model.onnx" \
+                "$ASSET_DIR/sr/swin2SR-classical-sr-x2-64.onnx" 50000000 "2 倍放大模型"
+          fetch "https://huggingface.co/Xenova/swin2SR-realworld-sr-x4-64-bsrgan-psnr/resolve/main/onnx/model.onnx" \
+                "$ASSET_DIR/sr/swin2SR-realworld-sr-x4-64-bsrgan-psnr.onnx" 50000000 "4 倍放大模型"
+          fetch "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task" \
+                "$ASSET_DIR/face/face_landmarker.task" 3000000 "人脸网格模型（MediaPipe）"
+
+      - name: 准备固定发布签名脚本
+        env:
+          SIGN_P12_BASE64: ${{ secrets.SUITONE_SIGN_P12_BASE64 }}
+          SIGN_P12_PASS: ${{ secrets.SUITONE_SIGN_P12_PASS }}
+        run: |
+          if [[ -z "${SIGN_P12_BASE64}" || -z "${SIGN_P12_PASS}" ]]; then
+            echo "::error::缺少固定签名证书 Secrets（SUITONE_SIGN_P12_BASE64 / SUITONE_SIGN_P12_PASS）"
+            exit 1
+          fi
+          WORK="$RUNNER_TEMP/release-sign"
+          mkdir -p "$WORK"
+          chmod 700 "$WORK"
+          KC="$WORK/release.keychain-db"
+          KC_PASS="$(openssl rand -hex 24)"
+          echo "$SIGN_P12_BASE64" | base64 -d > "$WORK/cert.p12"
+          security create-keychain -p "$KC_PASS" "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security import "$WORK/cert.p12" -k "$KC" -P "$SIGN_P12_PASS" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC"
+          rm -f "$WORK/cert.p12"
+          IDENTITY="$(security find-identity -p codesigning "$KC" | grep -m1 '1)' | awk '{print $2}')"
+          echo "已导入签名证书：$IDENTITY"
+          cat > "$WORK/sign.sh" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          APP="$1"; BUNDLE_ID="$2"; shift 2
+          KC="$RUNNER_TEMP/release-sign/release.keychain-db"
+          KC_PASS="$CI_KC_PASS"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          IDENTITY="$(security find-identity -p codesigning "$KC" | grep -m1 '1)' | awk '{print $2}')"
+          codesign --force --deep --keychain "$KC" --sign "$IDENTITY" --identifier "$BUNDLE_ID" --timestamp=none "$APP"
+          codesign --verify --deep --strict "$APP"
+          codesign -d -r- "$APP" 2>&1 | tail -1
+          SH
+          chmod +x "$WORK/sign.sh"
+          echo "RELEASE_SIGN_BIN=$WORK/sign.sh" >> "$GITHUB_ENV"
+          echo "CI_KC_PASS=$KC_PASS" >> "$GITHUB_ENV"
+          echo "::add-mask::$KC_PASS"
+
+      - name: 打包并签名发行包
+        env:
+          SUITONE_PACKAGE_OUT: ${{ runner.temp }}/release-out
+        run: |
+          echo "${{ steps.meta.outputs.version }}" > VERSION
+          # 确保发布构建使用 MacOSX26 SDK（避免 SwiftPM 默认构建系统回落到 14.0）
+          ./script/package_release.sh
+          ZIP="$RUNNER_TEMP/release-out/SuiTone-${{ steps.meta.outputs.version }}-arm64.zip"
+          test -s "$ZIP"
+          echo "=== 核验二进制 SDK 版本 ==="
+          otool -l "dist/随心 AI 修图.app/Contents/MacOS/SuiTone" | grep -A 5 "LC_BUILD_VERSION"
+          echo "ZIP_PATH=$ZIP" >> "$GITHUB_ENV"
+
+      - name: 上传安装包并正式发布 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "发现已有 Release 或草稿 $TAG，覆盖上传附件并转为正式发布"
+            gh release upload "$TAG" "$ZIP_PATH" --clobber
+            gh release edit "$TAG" --draft=false --latest
+          else
+            gh release create "$TAG" "$ZIP_PATH" \
+              --title "随心 AI 修图 ${{ steps.meta.outputs.version }}" \
+              --generate-notes \
+              --latest
+          fi
+
+      - name: 清理临时签名钥匙串
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/release-sign"

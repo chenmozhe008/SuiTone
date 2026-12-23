@@ -106,8 +106,13 @@ info "模型：$(du -sh "${RES}/models" | cut -f1)"
   "${BUNDLE}/Contents/Info.plist"
 
 bold "签名（共用的固定证书，钥匙串授权更新后还在）"
-"$HOME/Coding/tools/mac-app-workflow/release-sign.sh" "${BUNDLE}" "io.github.chenmozhe008.suitone" --deep 2>&1 | tail -1
-codesign --verify --strict "${BUNDLE}" || die "签名校验失败。"
+if [[ "${SKIP_SIGN:-0}" == "1" ]]; then
+  info "已跳过本机签名（由 CI 步骤签名并校验）"
+else
+  SIGN_SCRIPT="${RELEASE_SIGN_BIN:-$HOME/Coding/tools/mac-app-workflow/release-sign.sh}"
+  "$SIGN_SCRIPT" "${BUNDLE}" "io.github.chenmozhe008.suitone" --deep 2>&1 | tail -1
+  codesign --verify --strict "${BUNDLE}" || die "签名校验失败。"
+fi
 
 # ── 4. 打包 zip ─────────────────────────────────────────────
 bold "压缩"
