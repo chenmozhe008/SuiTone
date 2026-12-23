@@ -58,7 +58,7 @@ import Testing
         await waitUntil { store.current?.previewPath != original }
         let during = try #require(store.current?.previewPath)
         #expect(store.editingOrigin != nil && store.undoChanges.isEmpty)
-        #expect(try pixelWidth(during) == 1080)
+        #expect(try pixelWidth(during) == 720)
         store.update { $0.exposure = 0.46 }
         store.finishEditing()
         await waitUntil { store.previewTask == nil }

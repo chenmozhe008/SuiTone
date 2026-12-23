@@ -50,14 +50,22 @@ def make_request(prompt, source=None, *, mask=None, references=(), layers=None,
         raise ValueError("所选画质或背景格式不受支持。")
     refs = tuple(references)
     if layers is not None:
-        if type(layers) is not int or not 3 <= layers <= 6 or source is None or mask is not None or refs:
-            raise ValueError("拆层需要一张原图，输出 3 到 6 层。")
+        auto_layers = layers in (0, "auto")
+        if (not auto_layers and (type(layers) is not int or not 3 <= layers <= 6)) or source is None or mask is not None or refs:
+            raise ValueError("拆层需要一张原图，支持自动或输出 3 到 6 层。")
         if background != "auto":
             raise ValueError("拆层时背景必须自动，以保留完整背景层。")
-        prompt = (f"Return exactly {layers} full-canvas PNG layers in bottom-to-top order. "
-                  "First return a fully opaque inpainted background. Each subsequent image "
-                  "must isolate a separate foreground layer with real alpha, at its original "
-                  "position and scale. Do not crop or independently re-center layers. " + prompt)
+        if auto_layers:
+            prompt = ("Intelligently separate the photo into 2 to 6 aligned full-canvas PNG layers in bottom-to-top order "
+                      "based on the natural foreground subjects and background structure. "
+                      "First return a fully opaque inpainted background. Each subsequent image "
+                      "must isolate a separate foreground layer with real alpha, at its original "
+                      "position and scale. Do not crop or independently re-center layers. " + prompt)
+        else:
+            prompt = (f"Return exactly {layers} full-canvas PNG layers in bottom-to-top order. "
+                      "First return a fully opaque inpainted background. Each subsequent image "
+                      "must isolate a separate foreground layer with real alpha, at its original "
+                      "position and scale. Do not crop or independently re-center layers. " + prompt)
     inputs = []
     if mask is not None:
         if source is None:
@@ -127,8 +135,11 @@ def parse_result(response, *, expected_layers=None):
             pictures.append(raw)
     if not pictures:
         raise ValueError("改图服务未返回图片。")
-    if expected_layers is not None and (
-        type(expected_layers) is not int or not 3 <= expected_layers <= 6 or len(pictures) != expected_layers
-    ):
-        raise ValueError("改图服务返回的图层数与请求不符。")
+    if expected_layers is not None:
+        auto_layers = expected_layers in (0, "auto")
+        if auto_layers:
+            if not 2 <= len(pictures) <= 6:
+                raise ValueError("改图服务返回的图层数超出支持范围（需 2 到 6 层）。")
+        elif type(expected_layers) is not int or not 3 <= expected_layers <= 6 or len(pictures) != expected_layers:
+            raise ValueError("改图服务返回的图层数与请求不符。")
     return tuple(pictures)

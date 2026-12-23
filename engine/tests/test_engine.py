@@ -353,7 +353,7 @@ class EngineTests(unittest.TestCase):
             params=dict(exposure=.10)
             fast=engine.preview(asset.id,params,interactive=True)
             final=engine.preview(asset.id,params)
-            with Image.open(fast['preview']) as image:self.assertEqual(max(image.size),1080)
+            with Image.open(fast['preview']) as image:self.assertEqual(max(image.size),720)
             with Image.open(final['preview']) as image:self.assertEqual(image.size,(1600,1066))
             self.assertNotEqual(fast['preview'],final['preview'])
 

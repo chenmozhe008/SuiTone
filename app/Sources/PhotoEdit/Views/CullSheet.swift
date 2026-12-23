@@ -42,21 +42,21 @@ struct CullSheet: View {
         VStack(spacing: 0) {
             // 顶部永久固定工具条：三态统计筛选 + 排列切换 + 人物聚类 + 重置
             topHeader(total: ids.count, picks: picks, excluded: excludedCount)
-            Divider()
+            AppleHairline()
 
             // 中间双栏：左右各自独立 ScrollView，绝不撑破窗口
             HStack(spacing: 0) {
                 criteriaSidebar
                     .frame(width: 276)
                     .frame(maxHeight: .infinity)
-                Divider()
+                AppleHairline(vertical: true)
                 resultsGrid(current)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
 
-            Divider()
+            AppleHairline()
 
             // 底部永久固定操作栏：永不被挤出屏幕
             HStack(spacing: 10) {
@@ -71,9 +71,12 @@ struct CullSheet: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 10)
-                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("关闭") { dismiss() }
+                    .buttonStyle(MatteActionStyle())
+                    .keyboardShortcut(.cancelAction)
                 Button("应用 \(picks) 张入选标记") { apply(current) }
-                    .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
+                    .buttonStyle(GlassPrimaryButtonStyle(tint: Color(red: 0.20, green: 0.54, blue: 0.96)))
+                    .keyboardShortcut(.defaultAction)
                     .disabled(ids.isEmpty || analyzing)
             }
             .padding(.horizontal, 20).padding(.vertical, 12)
@@ -109,22 +112,22 @@ struct CullSheet: View {
 
     private func topHeader(total: Int, picks: Int, excluded: Int) -> some View {
         HStack(spacing: 12) {
-            HStack(spacing: 4) {
+            HStack(spacing: 2) {
                 filterPill("全部", count: total, active: statusFilter == .all, dot: nil) { statusFilter = .all }
                 filterPill("入选", count: picks, active: statusFilter == .picked, dot: ToolAccent.blue.border) { statusFilter = .picked }
-                filterPill("排除", count: excluded, active: statusFilter == .excluded, dot: Color(red: 0.88, green: 0.36, blue: 0.34)) { statusFilter = .excluded }
+                filterPill("排除", count: excluded, active: statusFilter == .excluded, dot: Color(red: 0.90, green: 0.40, blue: 0.38)) { statusFilter = .excluded }
             }
             .padding(3)
-            .background(Color(white: 0.10), in: RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.07), lineWidth: 1))
+            .appleGlassCapsule()
 
             Spacer(minLength: 8)
 
-            SegmentedChoice(options: [
-                .init(value: true, title: "按场景分组"),
-                .init(value: false, title: "按原顺序")
-            ], selection: $groupByScene, height: 30)
-            .frame(width: 204)
+            HStack(spacing: 2) {
+                cullModePill("按场景分组", active: groupByScene) { groupByScene = true }
+                cullModePill("按原顺序", active: !groupByScene) { groupByScene = false }
+            }
+            .padding(3)
+            .appleGlassCapsule()
 
             Spacer(minLength: 8)
 
@@ -145,31 +148,32 @@ struct CullSheet: View {
                 HStack(spacing: 5) {
                     if lookingForPeople { ProgressView().controlSize(.mini) }
                     else { Image(systemName: "person.2.crop.square.stack").font(.system(size: 11.5)) }
-                    Text(lookingForPeople ? "聚类中…" : "找相似人物").font(.system(size: 12, weight: .medium))
+                    Text(lookingForPeople ? "聚类中…" : "找相似人物")
                 }
-                .foregroundStyle(Color.white.opacity(0.88))
-                .padding(.horizontal, 10).frame(height: 28)
-                .background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.white.opacity(0.10), lineWidth: 1))
-            }.buttonStyle(.plain)
-                .disabled(lookingForPeople || analyzing || ids.count < 2)
-                .help("只作匿名候选，不认定身份，不上传或保存人脸特征")
+            }
+            .buttonStyle(MatteActionStyle())
+            .disabled(lookingForPeople || analyzing || ids.count < 2)
+            .help("只作匿名候选，不认定身份，不上传或保存人脸特征")
 
-            Button {
-                overrides = [:]
-            } label: {
-                Text("恢复建议")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(overrides.isEmpty ? Color(white: 0.42) : Color.white.opacity(0.88))
-                    .padding(.horizontal, 10).frame(height: 28)
-                    .background(overrides.isEmpty ? Color(white: 0.16) : Color(white: 0.21), in: RoundedRectangle(cornerRadius: 7))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.white.opacity(overrides.isEmpty ? 0.04 : 0.10), lineWidth: 1))
-            }.buttonStyle(.plain)
+            Button("恢复建议") { overrides = [:] }
+                .buttonStyle(MatteActionStyle())
                 .disabled(overrides.isEmpty)
                 .help("撤销在右边的所有手动改判")
         }
         .padding(.horizontal, 18).padding(.vertical, 11)
         .background(Color(white: 0.125))
+    }
+
+    private func cullModePill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? Color.white : Color.white.opacity(0.68))
+                .padding(.horizontal, 12).frame(height: 24)
+                .background(active ? Color.white.opacity(0.18) : Color.clear, in: Capsule())
+                .overlay(Capsule().strokeBorder(active ? Color.white.opacity(0.20) : Color.clear, lineWidth: 0.65))
+                .contentShape(Capsule())
+        }.buttonStyle(.plain)
     }
 
     private func filterPill(_ title: String, count: Int, active: Bool, dot: Color?, action: @escaping () -> Void) -> some View {
@@ -179,12 +183,13 @@ struct CullSheet: View {
                 Text(title).font(.system(size: 12, weight: active ? .semibold : .medium))
                 Text("\(count)")
                     .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(active ? Color.white.opacity(0.90) : Color(white: 0.54))
+                    .foregroundStyle(active ? Color.white.opacity(0.92) : Color.white.opacity(0.54))
             }
-            .foregroundStyle(active ? Color.white : Color(white: 0.74))
-            .padding(.horizontal, 10).frame(height: 26)
-            .background(active ? Color(white: 0.25) : Color.clear, in: RoundedRectangle(cornerRadius: 6.5))
-            .contentShape(RoundedRectangle(cornerRadius: 6.5))
+            .foregroundStyle(active ? Color.white : Color.white.opacity(0.72))
+            .padding(.horizontal, 11).frame(height: 24)
+            .background(active ? Color.white.opacity(0.18) : Color.clear, in: Capsule())
+            .overlay(Capsule().strokeBorder(active ? Color.white.opacity(0.20) : Color.clear, lineWidth: 0.65))
+            .contentShape(Capsule())
         }.buttonStyle(.plain)
     }
 
@@ -274,15 +279,14 @@ struct CullSheet: View {
 
     private func sidebarCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color(white: 0.56))
-                .padding(.horizontal, 2)
+            Text(title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color(white: 0.58))
+                .padding(.horizontal, 3)
             VStack(alignment: .leading, spacing: 8) {
                 content()
             }
-            .padding(11)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(white: 0.165), in: RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.06), lineWidth: 1))
+            .appleGlassCard(cornerRadius: 13)
         }
     }
 
@@ -291,20 +295,20 @@ struct CullSheet: View {
             HStack(spacing: 8) {
                 Image(systemName: icon)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(active ? Color.white : Color(white: 0.64))
+                    .foregroundStyle(active ? Color.white : Color.white.opacity(0.62))
                     .frame(width: 16)
                 Text(title)
                     .font(.system(size: 12.5, weight: active ? .semibold : .medium))
-                    .foregroundStyle(active ? Color.white : Color(white: 0.84))
+                    .foregroundStyle(active ? Color.white : Color.white.opacity(0.84))
                 Spacer()
                 Text("\(count)")
                     .font(.system(size: 11.5).monospacedDigit())
-                    .foregroundStyle(active ? Color.white.opacity(0.88) : Color(white: 0.52))
+                    .foregroundStyle(active ? Color.white.opacity(0.90) : Color.white.opacity(0.50))
             }
-            .padding(.horizontal, 9).frame(height: 30)
-            .background(active ? AnyShapeStyle(ToolAccent.blue.fill) : AnyShapeStyle(Color.clear),
-                        in: RoundedRectangle(cornerRadius: 6.5))
-            .contentShape(RoundedRectangle(cornerRadius: 6.5))
+            .padding(.horizontal, 10).frame(height: 30)
+            .background(active ? Color.white.opacity(0.16) : Color.clear, in: Capsule())
+            .overlay(Capsule().strokeBorder(active ? Color.white.opacity(0.20) : Color.clear, lineWidth: 0.65))
+            .contentShape(Capsule())
         }.buttonStyle(.plain)
     }
 
@@ -398,14 +402,8 @@ struct CullSheet: View {
     }
 
     private func groupAction(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.88))
-                .padding(.horizontal, 9).frame(height: 25)
-                .background(Color(white: 0.22), in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.10), lineWidth: 1))
-        }.buttonStyle(.plain)
+        Button(title, action: action)
+            .buttonStyle(MatteActionStyle())
     }
 
     private func selectGroupForGrading(_ items: [PhotoRecord], current: [String: CullVerdict]) {

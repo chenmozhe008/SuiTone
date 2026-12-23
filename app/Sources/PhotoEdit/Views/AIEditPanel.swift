@@ -63,7 +63,31 @@ struct AIEditPanel: View {
     private func setIdeogramTier(_ tier: String) {
         store.imageModels["ideogram"] = tier == "medium" ? ideogramBaseModel : "\(ideogramBaseModel)-\(tier)"
     }
-    private let examples = ["换成雪山背景", "去掉人物并补出背景", "加一群海鸥", "天空换成晚霞"]
+    /// 根据当前照片识别到的区域与标记动态给出建议，避免没有人物时推荐「去掉人物」。
+    private var examples: [String] {
+        if hasSelection {
+            if marks > 0 {
+                return ["去掉标记1并补出背景", "把标记1换成暖色木质", "强化标记1的光影质感"]
+            }
+            return ["去掉选区里的杂物并补出背景", "把选中区域换成更柔和的光线", "优化选中区域的细节质感"]
+        }
+        guard let regions = store.analysis?.regions else {
+            return ["画面整体更通透电影感", "光线柔和一点保留层次", "换成温暖黄昏光线"]
+        }
+        let hasPerson = (regions["person"]?.available == true) || (regions["face-light"]?.available == true)
+        let hasSky = regions["sky"]?.available == true
+        let hasWater = regions["water"]?.available == true
+        if hasPerson {
+            return ["换成雪山背景", "去掉背景路人并补全", "天空换成晚霞", "增加柔和逆光氛围"]
+        }
+        if hasSky && hasWater {
+            return ["天空换成晚霞", "水面增加金色倒影", "加一群海鸥", "画面更通透电影感"]
+        }
+        if hasSky {
+            return ["天空换成晚霞", "增加柔和逆光氛围", "增强云层层次感", "换成清晨薄雾光感"]
+        }
+        return ["换成温暖黄昏光线", "画面整体更通透", "去掉画面里多余杂物", "增加自然景深感"]
+    }
     private var service: ImageService? { store.imageServices.first { $0.id == store.imageService } }
     /// 这个模型能加几张参考图（含原图在内的官方上限；0 表示不给加）
     private var limit: Int {
@@ -466,18 +490,17 @@ struct AIEditPanel: View {
                     }
                 }
                 composer
-                FlowLayout(spacing: 6) {
+                FlowLayout(spacing: 7) {
                     ForEach(examples, id: \.self) { example in
                         Button(example) {
                             if editor.isEmpty { editor.setText(example) }
                             else { editor.view?.appendText("\n" + example) }
                         }
                         .buttonStyle(.plain)
-                        .font(.caption)
-                        .foregroundStyle(Color(white: 0.78))
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.06), lineWidth: 1))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.90))
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .appleGlassCapsule(interactive: true)
                     }
                 }
             }
@@ -494,13 +517,19 @@ struct AIEditPanel: View {
                 HStack(spacing: 8) {
                     modelMenu
                     if ["gemini", "jimeng", "mock"].contains(service?.id ?? ""), !onlySelection {
-                        Menu(aspectRatio == "auto" ? "原比例" : aspectRatio) {
+                        Menu {
                             Button("原比例") { aspectRatio = "auto" }
                             ForEach(ratios, id: \.self) { ratio in Button(ratio) { aspectRatio = ratio } }
-                        }.fixedSize().help("生成比例")
+                        } label: {
+                            compactMenuChip(aspectRatio == "auto" ? "原比例" : aspectRatio)
+                        }
+                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("生成比例")
                     }
                     if isNanoBanana3 || service?.id == "ideogram" {
-                        Menu(isNanoBanana3 ? imageSize : "画质") {
+                        Menu {
                             if isNanoBanana3 {
                                 ForEach(["1K", "2K", "4K"], id: \.self) { size in Button(size) { compactOptions?.imageSize = size } }
                                 if !onlySelection {
@@ -510,10 +539,16 @@ struct AIEditPanel: View {
                             } else {
                                 ForEach(ideogramTiers, id: \.id) { tier in Button(tier.title) { setIdeogramTier(tier.id) } }
                             }
-                        }.fixedSize().help("生成画质与背景")
+                        } label: {
+                            compactMenuChip(isNanoBanana3 ? imageSize : "画质")
+                        }
+                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("生成画质与背景")
                     }
                     Spacer(minLength: 0)
-                }.controlSize(.small)
+                }
 
                 if store.imageServiceReady {
                     Button {
@@ -527,12 +562,18 @@ struct AIEditPanel: View {
                             showingConsent = true
                         }
                     } label: {
-                        Label(store.generationTask == nil ? (onlySelection && hasSelection ? "按标记生成新版本" : "生成新版本") : "正在生成…", systemImage: "sparkles")
-                            .font(.callout.weight(.semibold))
-                            .frame(maxWidth: .infinity).frame(height: 34)
-                            .background(ToolAccent.ai.fill, in: RoundedRectangle(cornerRadius: 8))
+                        HStack(spacing: 7) {
+                            if store.generationTask != nil {
+                                ProgressView().controlSize(.small).tint(.white)
+                                Text("AI 正在生成新版本…")
+                            } else {
+                                Image(systemName: "sparkles")
+                                Text(onlySelection && hasSelection ? "按标记生成新版本" : "生成新版本")
+                            }
+                        }
+                        .frame(maxWidth: .infinity).frame(height: 36)
                     }
-                    .buttonStyle(.plain).foregroundStyle(.white)
+                    .buttonStyle(GlassPrimaryButtonStyle(tint: Color(red: 0.50, green: 0.36, blue: 0.94)))
                     .disabled(store.generationTask != nil || store.controlsBlocked || editor.isEmpty
                               || (onlySelection && !hasSelection) || referenceOverLimit)
                 } else {
@@ -588,6 +629,7 @@ struct AIEditPanel: View {
         .onAppear {
             onlySelection = hasSelection
             if referencePaths.isEmpty, !store.aiEditReferences.isEmpty { referencePaths = store.aiEditReferences }
+            if store.analysis == nil && !store.analysisLoading { store.loadAnalysis() }
         }
         .task {
             for _ in 0..<12 where editor.view == nil {
@@ -652,87 +694,110 @@ struct AIEditPanel: View {
                             Text(tool.title).font(.system(size: 12, weight: active ? .semibold : .medium))
                         }
                         .frame(maxWidth: .infinity).frame(height: 33)
-                        .foregroundStyle(active ? Color.white : Color(white: 0.78))
-                        .background {
-                            if active {
-                                RoundedRectangle(cornerRadius: 7).fill(ToolAccent.blue.fill)
-                            } else {
-                                RoundedRectangle(cornerRadius: 7).fill(Color(white: 0.19))
-                            }
-                        }
-                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(active ? ToolAccent.blue.border.opacity(0.75) : .white.opacity(0.06), lineWidth: 1))
-                        .contentShape(RoundedRectangle(cornerRadius: 7))
+                        .foregroundStyle(active ? Color.white : Color.white.opacity(0.84))
+                        .background(active ? Color(red: 0.24, green: 0.56, blue: 0.94).opacity(0.72) : Color.white.opacity(0.06), in: Capsule())
+                        .contentShape(Capsule())
                     }.buttonStyle(.plain).help(tool.tip)
                 }
             }
 
             if store.supportsJimengSelection && ["ink", "arrow", "text"].contains(store.repairTool) {
-                HStack(spacing: 7) {
-                    Text("批注色").font(.caption2).foregroundStyle(.secondary)
-                    ForEach(["red", "yellow", "green", "blue", "white"], id: \.self) { color in
-                        let tint: Color = ["red": .red, "yellow": .yellow, "green": .green, "blue": .cyan, "white": .white][color] ?? .white
-                        Button { store.changeAnnotationColor(color) } label: {
-                            Circle().fill(tint).frame(width: 14, height: 14)
-                                .overlay(Circle().stroke(.white, lineWidth: store.annotationColor == color ? 1.8 : 0))
-                        }.buttonStyle(.plain)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Text("批注色").font(.system(size: 12)).foregroundStyle(Color(white: 0.72))
+                        ForEach(["red", "yellow", "green", "blue", "white"], id: \.self) { color in
+                            let tint: Color = ["red": .red, "yellow": .yellow, "green": .green, "blue": .cyan, "white": .white][color] ?? .white
+                            Button { store.changeAnnotationColor(color) } label: {
+                                Circle().fill(tint).frame(width: 17, height: 17)
+                                    .overlay(Circle().stroke(.white, lineWidth: store.annotationColor == color ? 2 : 0))
+                            }.buttonStyle(.plain)
+                        }
+                        Spacer(minLength: 0)
                     }
-                    Spacer()
                     if !store.aiAnnotations.isEmpty {
-                        Button("撤销") { store.undo() }.buttonStyle(.link).font(.caption2)
+                        HStack(spacing: 8) {
+                            Button { store.undo() } label: {
+                                Label("撤销上一笔", systemImage: "arrow.uturn.backward")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Color.white.opacity(0.88))
+                                    .padding(.horizontal, 10).frame(height: 26)
+                                    .background(Color(white: 0.22), in: RoundedRectangle(cornerRadius: 6))
+                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.10), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
                             .disabled(!store.canUndo && store.editingAnnotationIndex == nil)
-                        Button("清除") { store.clearAnnotations() }.buttonStyle(.link).font(.caption2)
+                            Button { store.clearAnnotations() } label: {
+                                Label("清除批注", systemImage: "trash")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Color.white.opacity(0.82))
+                                    .padding(.horizontal, 10).frame(height: 26)
+                                    .background(Color(white: 0.22), in: RoundedRectangle(cornerRadius: 6))
+                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.10), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            Spacer(minLength: 0)
+                        }
                     }
                 }
             } else {
                 if store.repairTool == "brush" {
                     HStack(spacing: 8) {
-                        Text("笔刷").font(.caption2).foregroundStyle(.secondary).frame(width: 28, alignment: .leading)
+                        Text("笔刷").font(.system(size: 12)).foregroundStyle(Color(white: 0.72)).frame(width: 32, alignment: .leading)
                         ProSliderTrack(value: $store.brushSize, range: 0.005...0.08, title: "笔刷", reset: 0.025, onEnd: {})
-                        Text("\(Int(store.brushSize * 1000))").font(.caption2.monospacedDigit()).foregroundStyle(.secondary).frame(width: 24, alignment: .trailing)
+                        Text("\(Int(store.brushSize * 1000))").font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary).frame(width: 28, alignment: .trailing)
                     }
                 }
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     HStack(spacing: 2) {
                         Button { store.selectionSubtract = false } label: {
-                            Label("添加", systemImage: "plus").font(.caption2.weight(.medium))
-                                .padding(.horizontal, 7).frame(height: 22)
-                                .foregroundStyle(!store.selectionSubtract ? Color.white : Color.secondary)
+                            Label("添加", systemImage: "plus").font(.system(size: 12, weight: .medium))
+                                .padding(.horizontal, 9).frame(height: 26)
+                                .foregroundStyle(!store.selectionSubtract ? Color.white : Color(white: 0.70))
                                 .background(!store.selectionSubtract ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
                         }.buttonStyle(.plain)
                         Button { store.selectionSubtract = true } label: {
-                            Label("减去", systemImage: "minus").font(.caption2.weight(.medium))
-                                .padding(.horizontal, 7).frame(height: 22)
-                                .foregroundStyle(store.selectionSubtract ? Color.white : Color.secondary)
+                            Label("减去", systemImage: "minus").font(.system(size: 12, weight: .medium))
+                                .padding(.horizontal, 9).frame(height: 26)
+                                .foregroundStyle(store.selectionSubtract ? Color.white : Color(white: 0.70))
                                 .background(store.selectionSubtract ? Color.orange.opacity(0.75) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
                         }.buttonStyle(.plain)
                     }
-                    .padding(2)
-                    .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 6))
+                    .padding(2.5)
+                    .appleGlassCapsule()
 
-                    Spacer()
+                    Spacer(minLength: 0)
                     if !store.selectionParts.isEmpty {
                         Button { store.undoSelectionPart() } label: {
-                            Label("撤销", systemImage: "arrow.uturn.backward").font(.caption2)
-                        }.buttonStyle(.plain).foregroundStyle(.secondary)
+                            Label("撤销", systemImage: "arrow.uturn.backward")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.88))
+                                .padding(.horizontal, 9).frame(height: 26)
+                                .background(Color(white: 0.22), in: RoundedRectangle(cornerRadius: 6))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.10), lineWidth: 1))
+                        }.buttonStyle(.plain)
                     }
                     if hasSelection {
                         Button {
                             store.clearRepairSelection()
                             store.clearAnnotations()
                         } label: {
-                            Label("清除", systemImage: "trash").font(.caption2)
-                        }.buttonStyle(.plain).foregroundStyle(.secondary)
+                            Label("清除", systemImage: "trash")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.82))
+                                .padding(.horizontal, 9).frame(height: 26)
+                                .background(Color(white: 0.22), in: RoundedRectangle(cornerRadius: 6))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.10), lineWidth: 1))
+                        }.buttonStyle(.plain)
                     }
                 }
             }
 
             if let activeHint = compactQuickTools.first(where: { $0.id == store.repairTool })?.tip {
-                Text(activeHint).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(activeHint).font(.system(size: 11.5)).foregroundStyle(Color(white: 0.64)).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(9)
-        .background(Color(white: 0.145), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.06), lineWidth: 1))
+        .padding(11)
+        .appleGlassCard(cornerRadius: 13)
     }
 
     private struct QuickTool: Identifiable {
@@ -855,6 +920,23 @@ struct AIEditPanel: View {
         }
     }
 
+    private func compactMenuChip(_ title: String, maxWidth: CGFloat? = nil) -> some View {
+        HStack(spacing: 5) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.90))
+                .lineLimit(1)
+                .frame(maxWidth: maxWidth, alignment: .leading)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.55))
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 28)
+        .appleGlassCapsule(interactive: true)
+        .contentShape(Capsule())
+    }
+
     private var modelMenu: some View {
         Menu {
             ForEach(store.imageServices) { candidate in
@@ -870,10 +952,12 @@ struct AIEditPanel: View {
             }
             Button("设置生成服务…") { store.settingsTab = "image" }
         } label: {
-            Text(isNanoBanana3 ? "Nano Banana 3" : service?.title ?? "模型")
-                .lineLimit(1).frame(maxWidth: 105)
-        }.help(store.imageModelName)
-            .disabled(store.generationTask != nil)
+            compactMenuChip(isNanoBanana3 ? "Nano Banana 3" : service?.title ?? "模型", maxWidth: 112)
+        }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .help(store.imageModelName)
+        .disabled(store.generationTask != nil)
     }
 
     private var isNanoBanana3: Bool {
@@ -934,10 +1018,10 @@ struct AIEditPanel: View {
                 .frame(height: showMention ? 112 : 98)
             if showMention { mentionList }
         }
-        .padding(10)
-        .background(Color(white: 0.1), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(
-            showMention ? Color(red: 0.62, green: 0.45, blue: 1.0).opacity(0.7) : Color.white.opacity(0.06),
+        .padding(12)
+        .appleGlassCard(cornerRadius: 14, tintOpacity: showMention ? 0.08 : 0.045)
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(
+            showMention ? Color(red: 0.66, green: 0.48, blue: 1.0).opacity(0.65) : Color.clear,
             lineWidth: 1))
     }
 

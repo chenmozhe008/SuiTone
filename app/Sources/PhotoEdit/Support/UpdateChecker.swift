@@ -420,17 +420,35 @@ final class UpdateChecker: ObservableObject {
         available = automatic && Self.isNewer(release.version, than: AppIdentity.version) ? release : nil
     }
 
-    /// Numeric, part by part: 1.10.0 is newer than 1.9.2. A development build ("开发版") never asks.
+    /// SemVer 2.0 comparison supporting `-dev.N` prereleases:
+    /// 0.4.99 < 0.5.0-dev.1 < 0.5.0-dev.2 < 0.5.0. A non-numeric build ("开发版") never asks.
     nonisolated static func isNewer(_ candidate: String, than current: String) -> Bool {
-        let parse = { (value: String) in value.split(separator: ".").map { Int($0) } }
-        let new = parse(candidate), old = parse(current)
-        guard !new.contains(nil), !old.contains(nil), !old.isEmpty else { return false }
-        for index in 0..<max(new.count, old.count) {
-            let a = index < new.count ? new[index]! : 0
-            let b = index < old.count ? old[index]! : 0
+        func parse(_ value: String) -> (core: [Int], dev: Int?)? {
+            let parts = value.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+            let coreParts = parts[0].split(separator: ".", omittingEmptySubsequences: false)
+            guard !coreParts.isEmpty else { return nil }
+            var core: [Int] = []
+            for p in coreParts {
+                guard let n = Int(p) else { return nil }
+                core.append(n)
+            }
+            if parts.count == 1 { return (core, nil) }
+            let pre = parts[1]
+            if pre.hasPrefix("dev."), let n = Int(pre.dropFirst(4)) { return (core, n) }
+            return nil
+        }
+        guard let new = parse(candidate), let old = parse(current) else { return false }
+        for index in 0..<max(new.core.count, old.core.count) {
+            let a = index < new.core.count ? new.core[index] : 0
+            let b = index < old.core.count ? old.core[index] : 0
             if a != b { return a > b }
         }
-        return false
+        switch (new.dev, old.dev) {
+        case (nil, .some): return true   // 同号正式版高于开发版
+        case (.some, nil): return false  // 开发版低于同号正式版
+        case let (.some(a), .some(b)): return a > b
+        case (nil, nil): return false
+        }
     }
 }
 

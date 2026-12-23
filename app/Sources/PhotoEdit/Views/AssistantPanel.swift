@@ -33,9 +33,8 @@ struct AssistantPanel: View {
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundStyle(Color(white: 0.62))
                         }
-                        .padding(.horizontal, 10).frame(height: 28)
-                        .background(Color(white: 0.195), in: RoundedRectangle(cornerRadius: 7.5))
-                        .overlay(RoundedRectangle(cornerRadius: 7.5).stroke(Color.white.opacity(0.09), lineWidth: 1))
+                        .padding(.horizontal, 11).frame(height: 28)
+                        .appleGlassCapsule(interactive: true)
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
@@ -61,7 +60,7 @@ struct AssistantPanel: View {
                     }
                 }.padding(.horizontal, 14).padding(.vertical, 8)
             }
-            Divider()
+            AppleHairline()
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
@@ -73,8 +72,11 @@ struct AssistantPanel: View {
                                 FlowLayout(spacing: 8) {
                                     ForEach(store.suggestions) { card in
                                         Button { store.applySuggestion(card) } label: {
-                                            Text(card.title).font(.callout).padding(.horizontal, 12).padding(.vertical, 7)
-                                                .background(Color(white: 0.23), in: RoundedRectangle(cornerRadius: 8))
+                                            Text(card.title)
+                                                .font(.system(size: 12.5, weight: .medium))
+                                                .foregroundStyle(Color.white.opacity(0.92))
+                                                .padding(.horizontal, 13).padding(.vertical, 7)
+                                                .appleGlassCapsule(interactive: true)
                                         }.buttonStyle(.plain).disabled(store.controlsBlocked || store.chatting)
                                             .help("点一下直接调整" + store.scopeLabel)
                                     }
@@ -188,11 +190,12 @@ struct AssistantPanel: View {
                             }.buttonStyle(.plain).disabled(!canSend).help("发送（回车）")
                         }
                     }.font(.callout)
-                }.padding(12)
-                    .background(Color(white: 0.1), in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(white: 0.28), lineWidth: 1))
+                }.padding(.horizontal, 14).padding(.vertical, 11)
+                    .appleGlassCard(cornerRadius: 18, tintOpacity: 0.065)
+                    .shadow(color: .black.opacity(0.28), radius: 10, y: 3)
                 Text("回车发送，Shift＋回车换行").font(.caption).foregroundStyle(.tertiary)
-            }.padding(16)
+                    .padding(.horizontal, 4)
+            }.padding(.horizontal, 14).padding(.vertical, 12)
         }
         .onChange(of: store.assistantProvider) { _, provider in
             store.loadAPIKey()

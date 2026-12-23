@@ -120,6 +120,10 @@ def _send(request, provider, opener, timeout=90, limit=2*1024*1024, key=''):
                                  '也可以先换成列表里的其它模型。'
                                  '控制台：https://console.volcengine.com/ark/region:ark+cn-beijing/openManagement'
                                  +detail) from None
+            if re.search(r'request burst|system protection|slow down traffic', blob):
+                raise ValueError(name+' 触发了火山方舟服务端突发限流保护，请先等 15–30 秒再重试（不要连点）；'
+                                 '若持续触发，可在设置里切换其他 Seedream 模型，或去火山方舟控制台查看并发与限额'
+                                 +detail) from None
             raise ValueError(name+' 请求太频繁，等几十秒再试；如果一直失败，去控制台看下用量和限额'+detail) from None
         if exc.code == 400:
             hint = '所选模型不支持这个请求或参数' if re.search(r'not supported|unsupported|不支持的参数', detail, re.I) else '请求内容或参数不被接受'

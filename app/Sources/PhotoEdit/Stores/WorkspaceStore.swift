@@ -424,7 +424,7 @@ final class WorkspaceStore {
     var showPhotoLive = false
     var showPhotoLiveReview = false
     var photoLiveState = PhotoLiveState()
-    var photoLiveSettings = PhotoLiveSettings()
+    var photoLiveSettings = PhotoLiveSettings.loadSaved()
     var photoLivePending = false
     var photoLiveWarning: String?
     @ObservationIgnored var photoLiveMonitor: Task<Void, Never>?
@@ -961,7 +961,7 @@ final class WorkspaceStore {
                         photos[i].previewPath = response.preview
                         if !stillDragging, photos[i].parameters.autoDehaze == true { photos[i].parameters.dehazeAmt = response.dehazeAmt }
                         previewMilliseconds = Date().timeIntervalSince(start) * 1000
-                        if !batchProgress { status = "\(photo.lookName) · 预览 \(Int(previewMilliseconds ?? 0)) ms" }
+                        if !batchProgress { status = photo.lookName }
                     }
                 } catch { self.error = error.localizedDescription; return }
                 if version == previewVersion { return }

@@ -92,10 +92,15 @@ struct AboutView: View {
                 }.foregroundStyle(.white).buttonStyle(.plain)
             }.padding(.horizontal, 28).padding(.vertical, 20)
                 .background(Color(white: 0.115))
-            Divider().opacity(0.65)
-            SegmentedChoice(options: AboutTab.allCases.map { .init(value: $0, title: $0.rawValue) },
-                            selection: $state.tab, height: 38)
-                .frame(maxWidth: 330).padding(.vertical, 15)
+            AppleHairline()
+            HStack(spacing: 3) {
+                ForEach(AboutTab.allCases, id: \.self) { tab in
+                    aboutTabChip(tab)
+                }
+            }
+            .padding(3)
+            .appleGlassCapsule()
+            .frame(maxWidth: 330).padding(.vertical, 14)
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     switch state.tab {
@@ -129,8 +134,9 @@ struct AboutView: View {
                     Spacer()
                     Link(destination: repoURL) {
                         Label("在 GitHub 查看", systemImage: "arrow.up.right")
-                            .font(.callout.weight(.semibold)).padding(.horizontal, 16).padding(.vertical, 9)
-                            .background(Color(red: 0.15, green: 0.50, blue: 0.52), in: Capsule())
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .padding(.horizontal, 14).frame(height: 30)
+                            .appleGlassCapsule(tint: Color(red: 0.16, green: 0.56, blue: 0.62).opacity(0.60), interactive: true)
                             .foregroundStyle(.white)
                     }.buttonStyle(.plain)
                 }
@@ -165,7 +171,8 @@ struct AboutView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("发现新版本后，左下角会显示更新入口。").font(.callout)
                     HStack(spacing: 18) {
-                        Button("检查更新…") { updates.checkFromMenu() }.buttonStyle(.borderedProminent)
+                        Button("检查更新…") { updates.checkFromMenu() }
+                            .buttonStyle(MatteActionStyle())
                         Toggle("自动检查更新", isOn: $updates.automatic).toggleStyle(.checkbox)
                     }
                 }
@@ -237,6 +244,21 @@ struct AboutView: View {
         }
     }
 
+    private func aboutTabChip(_ tab: AboutTab) -> some View {
+        let active = state.tab == tab
+        let weight: Font.Weight = active ? .semibold : .medium
+        let fg: Color = active ? .white : Color.white.opacity(0.68)
+        let bg: Color = active ? Color.white.opacity(0.22) : .clear
+        return Button { state.tab = tab } label: {
+            Text(tab.rawValue)
+                .font(.system(size: 12.5, weight: weight))
+                .foregroundStyle(fg)
+                .frame(maxWidth: .infinity).frame(height: 28)
+                .background(bg, in: Capsule())
+                .contentShape(Capsule())
+        }.buttonStyle(.plain)
+    }
+
     private func sectionTitle(_ title: String) -> some View {
         HStack(spacing: 9) {
             Capsule().fill(Color.cyan).frame(width: 4, height: 18)
@@ -245,8 +267,7 @@ struct AboutView: View {
     }
     private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content().frame(maxWidth: .infinity, alignment: .leading).padding(16)
-            .background(Color(white: 0.20), in: RoundedRectangle(cornerRadius: 13))
-            .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.white.opacity(0.09)))
+            .appleGlassCard(cornerRadius: 14)
     }
     private func bullet(_ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 9) {

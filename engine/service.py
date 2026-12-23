@@ -675,12 +675,12 @@ class Engine:
         if p['auto_dehaze']:p['dehaze_amt']=a.recommended_dehaze()
         if interactive and not (p['skin_match'] or p['skin_spot_fade'] or p['group_face_balance']):
             from tuning import proxy
-            a=proxy(a, edge=1080)
+            a=proxy(a, edge=720)
         if p['lut_id'] and p['lut_strength'] and p['enabled'].get('color', True):
             # 缓存命中前检查内容库，避免删改后预览仍成功、导出才发现错误。
             from cube_store import resolve_cube
             resolve_cube(p['lut_id'])
-        cache_key=(key,json.dumps(p,sort_keys=True),quality['denoise'],quality['scale'],a.image.size)
+        cache_key=(key,json.dumps(p,sort_keys=True),quality['denoise'],quality['scale'],a.image.size,bool(interactive))
         self.asset(key)
         if cache_key in self.previews:
             self.previews.move_to_end(cache_key)
@@ -697,7 +697,10 @@ class Engine:
             self.color_previews[color_key] = image
             while len(self.color_previews) > 4: self.color_previews.popitem(last=False)
         image=geometry_module.apply(image,p)
-        path=self.folder/(uuid4().hex+'.png'); save_new(image,path)
+        if interactive:
+            path=self.folder/(uuid4().hex+'.jpg'); save_new(image,path,quality=86)
+        else:
+            path=self.folder/(uuid4().hex+'.png'); save_new(image,path)
         self.previews[cache_key]=str(path)
         while len(self.previews)>64: self.previews.popitem(last=False)
         return dict(preview=str(path),render_ms=(perf_counter()-start)*1000,

@@ -66,7 +66,7 @@ struct AdjustPanel: View {
         VStack(spacing: 0) {
             if store.current != nil {
                 adjustSubTabBar
-                Rectangle().fill(Color.black.opacity(0.68)).frame(height: 1)
+                AppleHairline()
                 if subTab == .basic || subTab == .pro {
                     ProHistogramCard(path: store.current?.previewPath ?? store.current?.imported.original,
                                      expanded: $store.showHistogram)
@@ -129,24 +129,34 @@ struct AdjustPanel: View {
         guard let p = store.current?.parameters else { return false }
         switch tab {
         case .style:
-            return store.current?.lookName != nil && store.current?.lookName != "原图"
+            guard let name = store.current?.lookName, !name.isEmpty else { return false }
+            return name != "原图" && name != "自定义"
         case .basic:
             return abs(p.exposure) > 0.01 || abs(p.contrast) > 0.01 || abs(p.highlights) > 0.01
                 || abs(p.shadows) > 0.01 || abs(p.whites) > 0.01 || abs(p.blacks) > 0.01
+                || abs(p.light) > 0.01 || abs(p.vibrance) > 0.01 || abs(p.texture) > 0.01
                 || abs(p.temperature) > 0.01 || abs(p.tint) > 0.01 || abs(p.saturation - 1) > 0.01
-                || abs(p.vibrance) > 0.01 || abs(p.colorDensity) > 0.01 || abs(p.highlightRollOff) > 0.01
+                || abs(p.colorDensity) > 0.01 || abs(p.highlightRollOff) > 0.01
                 || abs(p.dehazeAmt) > 0.01 || abs(p.clarity) > 0.01 || abs(p.fade) > 0.01
         case .pro:
-            return !p.lutId.isEmpty || p.sharpenAmount > 0.01 || !p.curves.isEmpty || !p.hsl.isEmpty
+            let hasCurves = p.curves.values.contains { pts in
+                pts.count > 2 || pts.contains { abs($0[0] - $0[1]) > 0.005 }
+            }
+            let hasHSL = p.hsl.values.contains { band in
+                band.values.contains { abs($0) > 0.005 }
+            }
+            let hasWheels = p.shadowChroma > 0.01 || p.midtoneChroma > 0.01 || p.highlightChroma > 0.01 || abs(p.colorBalance) > 0.01
+            return !p.lutId.isEmpty || p.sharpenAmount > 0.01 || hasCurves || hasHSL || hasWheels
         case .portrait:
-            return abs(p.faceLight) > 0.01 || p.skinDeyellow > 0.01 || p.skinSpotFade > 0.01 || p.groupFaceBalance > 0.01
+            return abs(p.faceLight) > 0.01 || p.skinDeyellow > 0.01 || p.skinSpotFade > 0.01
+                || p.groupFaceBalance > 0.01 || p.skinRosy > 0.01 || p.smooth > 0.01 || p.bright > 0.01
         case .local:
-            return !p.local.isEmpty
+            return p.local.values.contains { !$0.isNeutral }
         }
     }
 
     private var adjustSubTabBar: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(visibleSubTabs) { tab in
                 let selected = subTab == tab
                 Button {
@@ -155,30 +165,28 @@ struct AdjustPanel: View {
                     if tab != .portrait { store.portraitEditingPhotoID = nil }
                     if tab != .local { store.localRegion = nil }
                     subTab = tab
-                } label: {
-                    VStack(spacing: 0) {
-                        HStack(spacing: 4) {
-                            Text(tab.rawValue)
-                            if tabHasEdits(tab) {
-                                Circle().fill(ToolAccent.blue.border).frame(width: 5, height: 5)
-                            }
-                        }
-                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Color.white : Color(white: 0.70))
-                        .frame(maxWidth: .infinity).frame(height: 32)
-                        Rectangle()
-                            .fill(selected ? ToolAccent.blue.border : Color.clear)
-                            .frame(height: 2)
-                            .padding(.horizontal, 10)
+                    if let window = NSApp.keyWindow, let view = window.contentView {
+                        window.invalidateCursorRects(for: view)
+                        NSCursor.arrow.set()
                     }
-                    .background(selected ? Color(white: 0.22) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(selected ? Color.white.opacity(0.08) : Color.clear, lineWidth: 1))
-                    .contentShape(RoundedRectangle(cornerRadius: 7))
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Text(tab.rawValue)
+                        if tabHasEdits(tab) {
+                            Circle().fill(ToolAccent.blue.border).frame(width: 4.5, height: 4.5)
+                        }
+                    }
+                    .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Color.white : Color.white.opacity(0.68))
+                    .frame(maxWidth: .infinity).frame(height: 27)
+                    .background(selected ? Color.white.opacity(0.20) : Color.clear, in: Capsule())
+                    .contentShape(Capsule())
                 }.buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(Color(white: 0.125))
+        .padding(3)
+        .appleGlassCapsule()
+        .padding(.horizontal, 12).padding(.vertical, 8)
     }
 
     private var adjustmentScroll: some View {
@@ -543,10 +551,11 @@ struct AdjustPanel: View {
                 if auto {
                     Button("自动") { store.autoAdjust(key) }
                         .buttonStyle(.plain)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Color(white: 0.70))
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 4))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.78))
+                        .padding(.horizontal, 8).frame(height: 20)
+                        .background(Color.white.opacity(0.085), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6))
                 }
             }
             .padding(.horizontal, 12).frame(height: 30)
@@ -750,12 +759,19 @@ struct ReferencePanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("参考图").font(.headline)
+                Text("参考仿色").font(.headline)
                 Spacer()
-                Button { store.chooseImport(reference: true) } label: { Image(systemName: "plus") }.help("添加参考图")
+                Button { store.chooseImport(reference: true) } label: {
+                    Label("选择样片…", systemImage: "plus")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.88))
+                        .padding(.horizontal, 9).frame(height: 24)
+                        .background(Color(white: 0.22), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.10), lineWidth: 1))
+                }.buttonStyle(.plain).help("添加仿色样片")
             }
             if store.references.isEmpty {
-                Text("拖入一张喜欢的照片，学习它的颜色与影调。").font(.callout).foregroundStyle(.secondary)
+                Text("拖入或选择一张喜欢的样片，学习它的颜色与影调。").font(.callout).foregroundStyle(.secondary)
             } else {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {

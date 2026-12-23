@@ -213,6 +213,20 @@ extension WorkspaceStore {
 
     func splitLocally() { runLayers(nil, title: "本机分层") }
 
+    /// 退出分层模式：保留当前合成画面为普通照片并清除图层栈，可随时撤销找回，也可重新选择分层方式。
+    func exitLayers() {
+        guard let i = currentIndex, photos[i].operations.last?.layerRecipe != nil,
+              !controlsBlocked, !chatting, generationTask == nil else { return }
+        finishEditing()
+        exitLayerScope()
+        let before = capture([photos[i]])
+        photos[i].operations[photos[i].operations.count - 1].layerRecipe = nil
+        selectedLayerID = nil
+        layerError = nil
+        recordChange("退出分层", before: before)
+        status = "已退出分层，可撤销"
+    }
+
     func applyLayerTone(_ tone: LayerTone, to id: UUID) {
         // 结束滑动前切换了照片、目标或退出单层模式，不让旧滑块影响新目标。
         guard scopedLayer?.id == id else { return }
@@ -304,11 +318,16 @@ extension WorkspaceStore {
     /// 展开提示不会发送照片；确认按钮校验相同底片、模型和状态后才启动收费服务。
     func submitLayerService(count: Int?, expected: EditSnapshot, expectedID: String) {
         guard let photo = current, photo.id == expectedID, photo.snapshot == expected, readyForNB3,
-              !controlsBlocked, !chatting, generationTask == nil, floatingEditOpen, floatingEditLayers else { return }
+              !controlsBlocked, !chatting, generationTask == nil,
+              (floatingEditOpen || inspectorTab == "aiedit"), floatingEditLayers else { return }
         let prompt: String
         if let count {
-            guard (3...6).contains(count) else { return }
-            prompt = "Separate the photo into \(count) aligned layers with a clean repaired background. \(aiDraft)"
+            guard count == 0 || (3...6).contains(count) else { return }
+            if count == 0 {
+                prompt = "Intelligently separate the photo into aligned layers with a clean repaired background. \(aiDraft)"
+            } else {
+                prompt = "Separate the photo into \(count) aligned layers with a clean repaired background. \(aiDraft)"
+            }
         } else {
             guard layerRecipe != nil else { return }
             prompt = "Blend the contact shadows and reflections into this photograph. Preserve all objects, faces, positions, color and framing. Do not add anything."

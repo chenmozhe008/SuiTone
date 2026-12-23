@@ -149,19 +149,20 @@ def masks(img,lab,segmentation=None):
 
 # ---------- dehaze ----------
 def _boxf(x,r):
-    H,W=x.shape; c=np.cumsum(np.cumsum(np.pad(x,((1,0),(1,0))),0),1)
-    y0=np.clip(np.arange(H)-r,0,H); y1=np.clip(np.arange(H)+r+1,0,H); x0=np.clip(np.arange(W)-r,0,W); x1=np.clip(np.arange(W)+r+1,0,W)
-    return (c[y1][:,x1]-c[y0][:,x1]-c[y1][:,x0]+c[y0][:,x0])/((y1-y0)[:,None]*(x1-x0)[None,:])
+    k=2*int(r)+1
+    return cv2.boxFilter(np.asarray(x,np.float32),-1,(k,k),borderType=cv2.BORDER_REFLECT_101).astype(np.float64)
 def _guided(I,p,r,eps=1e-3):
     mI,mp=_boxf(I,r),_boxf(p,r); a=(_boxf(I*p,r)-mI*mp)/(_boxf(I*I,r)-mI*mI+eps); b=mp-a*mI
     return _boxf(a,r)*I+_boxf(b,r)
 def dehaze(a,omega=0.65,tmin=0.55,r=7,return_fields=False):
-    H,W=a.shape[:2]; k=max(W//1000,1); sw,sh=W//k,H//k
-    sa=np.asarray(Image.fromarray((a*255).astype(np.uint8)).resize((sw,sh),Image.BOX),np.float64)/255
-    dc=np.asarray(Image.fromarray((sa.min(-1)*255).astype(np.uint8)).filter(ImageFilter.MinFilter(2*r+1)),np.float64)/255
+    H,W=a.shape[:2]; k=max(W//1000,1); sw,sh=max(1,W//k),max(1,H//k)
+    sa=cv2.resize(a.astype(np.float32),(sw,sh),interpolation=cv2.INTER_AREA).astype(np.float64)
+    ksize=2*int(r)+1
+    kernel=np.ones((ksize,ksize),np.uint8)
+    dc=cv2.erode(sa.min(-1).astype(np.float32),kernel,borderType=cv2.BORDER_REPLICATE).astype(np.float64)
     idx=np.argsort(dc.ravel())[-max(dc.size//1000,1):]; A=np.clip(sa.reshape(-1,3)[idx].mean(0),0.6,1.0)
     t=_guided(sa.mean(-1),1-omega*dc/A.max(),max(sw//40,8))
-    t=np.clip(np.asarray(Image.fromarray(t.astype(np.float32),'F').resize((W,H),Image.BICUBIC)),tmin,1)[...,None]
+    t=np.clip(cv2.resize(t.astype(np.float32),(W,H),interpolation=cv2.INTER_CUBIC),tmin,1)[...,None]
     out=np.clip((a-A)/t+A,0,1)
     return (out,A,t[...,0]) if return_fields else out
 

@@ -4,7 +4,8 @@ import UniformTypeIdentifiers
 
 struct LayerPalette: View {
     @Bindable var store: WorkspaceStore
-    @State private var count = 3
+    /// 0 表示智能自动决定层数，3...6 表示手动指定层数。
+    @State private var count = 0
     @State private var scale: Double?
     @State private var confirm = false
     @State private var expected: EditSnapshot?
@@ -31,16 +32,45 @@ struct LayerPalette: View {
                         Spacer(minLength: 0)
                     }
                     Button { store.splitLocally() } label: {
-                        Text("一键本机分层")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .frame(maxWidth: .infinity).frame(height: 32)
+                        Text(store.layerTask != nil ? "正在本机分层…" : "一键本机分层")
+                            .frame(maxWidth: .infinity).frame(height: 36)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(store.generationTask != nil || store.controlsBlocked || store.chatting)
+                    .buttonStyle(GlassPrimaryButtonStyle(tint: Color(red: 0.20, green: 0.54, blue: 0.96)))
+                    .disabled(store.layerTask != nil || store.generationTask != nil || store.controlsBlocked || store.chatting)
+                    if let task = store.layerTask {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(store.status.isEmpty ? "正在本机分离主体并补全背景…" : store.status)
+                                .font(.caption).foregroundStyle(Color.white.opacity(0.85)).lineLimit(2)
+                            Spacer(minLength: 4)
+                            Button("取消") { task.cancel() }
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 8).frame(height: 22)
+                                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 5))
+                                .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 9).padding(.vertical, 7)
+                        .background(ToolAccent.blue.text.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
+                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(ToolAccent.blue.border.opacity(0.35), lineWidth: 1))
+                    } else if let error = store.layerError {
+                        HStack(alignment: .top, spacing: 7) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.orange)
+                                .padding(.top, 1)
+                            Text(error)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color.white.opacity(0.90))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 9).padding(.vertical, 7)
+                        .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.orange.opacity(0.38), lineWidth: 1))
+                    }
                 }
-                .padding(12)
-                .background(Color(white: 0.175), in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.07), lineWidth: 1))
+                .padding(13)
+                .appleGlassCard(cornerRadius: 14)
 
                 // 卡片 2：Gemini Nano Banana 3 云端多层拆解
                 VStack(alignment: .leading, spacing: 10) {
@@ -64,10 +94,29 @@ struct LayerPalette: View {
                         Spacer(minLength: 0)
                     }
                     HStack(spacing: 8) {
-                        Text("拆分层数").font(.caption).foregroundStyle(.secondary)
-                        Picker("图层数量", selection: $count) {
-                            ForEach(3...6, id: \.self) { Text("\($0) 层").tag($0) }
-                        }.labelsHidden().fixedSize()
+                        Text("分层方式").font(.caption).foregroundStyle(.secondary)
+                        Menu {
+                            Button("自动（智能分层）") { count = 0 }
+                            Divider()
+                            ForEach(3...6, id: \.self) { n in
+                                Button("指定 \(n) 层") { count = n }
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(count == 0 ? "自动（智能）" : "\(count) 层")
+                                    .font(.system(size: 12, weight: .medium)).monospacedDigit()
+                                    .foregroundStyle(Color.white.opacity(0.90))
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(Color.white.opacity(0.55))
+                            }
+                            .padding(.horizontal, 11)
+                            .frame(height: 28)
+                            .appleGlassCapsule(interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
                         Spacer(minLength: 0)
                         Button {
                             if store.readyForNB3 {
@@ -85,33 +134,54 @@ struct LayerPalette: View {
                                             in: RoundedRectangle(cornerRadius: 7))
                                 .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.white.opacity(0.12), lineWidth: 1))
                         }.buttonStyle(.plain)
-                            .disabled(store.generationTask != nil || store.controlsBlocked || store.chatting)
+                            .disabled(store.layerTask != nil || store.generationTask != nil || store.controlsBlocked || store.chatting)
                     }
                     if !store.aiDraft.isEmpty {
                         Text("当前分层提示：\(store.aiDraft)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
+                    if let id = store.aiEditMessageID, store.generationTask != nil {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(store.status.isEmpty ? "正在调用 Nano Banana 3…" : store.status)
+                                .font(.caption).foregroundStyle(Color.white.opacity(0.85)).lineLimit(2)
+                            Spacer(minLength: 4)
+                            Button("取消") { store.cancelGeneration(id) }
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 8).frame(height: 22)
+                                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 5))
+                                .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 9).padding(.vertical, 7)
+                        .background(ToolAccent.ai.text.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(ToolAccent.ai.border.opacity(0.45), lineWidth: 1))
+                    }
                 }
-                .padding(12)
-                .background(Color(white: 0.175), in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.07), lineWidth: 1))
+                .padding(13)
+                .appleGlassCard(cornerRadius: 14)
             }
-            if let task = store.layerTask {
-                HStack {
+            if store.layerRecipe != nil, let task = store.layerTask {
+                HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(store.status).font(.caption).lineLimit(2)
                     Spacer()
-                    Button("取消") { task.cancel() }.buttonStyle(.plain)
-                }
-            } else if let id = store.aiEditMessageID, store.generationTask != nil {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(store.status).font(.caption)
-                    Spacer()
-                    Button("取消") { store.cancelGeneration(id) }.buttonStyle(.plain)
+                    Button("取消") { task.cancel() }.buttonStyle(.plain).font(.caption.weight(.medium))
                 }
             }
-            if let error = store.layerError {
-                Text(error).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if store.layerRecipe != nil, let error = store.layerError {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.orange)
+                        .padding(.top, 1)
+                    Text(error)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.90))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 9).padding(.vertical, 7)
+                .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.orange.opacity(0.38), lineWidth: 1))
             }
         }
         .alert(requestedLayers == nil ? "送到 Gemini 融合光影？" : "送到 Gemini 拆分图层？", isPresented: $confirm) {
@@ -130,55 +200,77 @@ struct LayerPalette: View {
         confirm = true
     }
     @ViewBuilder private func palette(_ recipe: LayerRecipe) -> some View {
-        HStack {
-            Text(store.layerCanvasEditable ? "在照片上拖动选中的图层" : "显示当前合成，退出对比或裁切后可拖动")
-                .foregroundStyle(.secondary).lineLimit(2)
-            Spacer()
-            if let layer = store.activeLayer {
-                Button("复位") {
-                    store.editLayer(layer.id, title: "复位图层位置") { $0.x = 0; $0.y = 0; $0.scale = 1 }
-                }.buttonStyle(.plain).foregroundStyle(ToolAccent.blue.text)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(store.layerCanvasEditable ? "在照片上直接拖动选中的图层，下方可缩放或融合光影" : "显示当前合成，退出对比或裁切后可拖动")
+                .font(.system(size: 12))
+                .foregroundStyle(Color(white: 0.72))
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                if let layer = store.activeLayer {
+                    Button {
+                        store.editLayer(layer.id, title: "复位图层位置") { $0.x = 0; $0.y = 0; $0.scale = 1 }
+                    } label: {
+                        Label("复位位置", systemImage: "arrow.counterclockwise")
+                    }
+                    .buttonStyle(MatteActionStyle())
+                    .help("将当前图层恢复到原始位置和 100% 大小")
+                }
+                Button {
+                    store.exitLayers()
+                } label: {
+                    Label("退出分层", systemImage: "square.stack.3d.up.slash")
+                }
+                .buttonStyle(MatteActionStyle())
+                .help("结束分层并保留当前画面（可随时撤销），回到未分层状态")
+                Spacer(minLength: 0)
             }
-        }.font(.caption)
+            .disabled(store.controlsBlocked || store.generationTask != nil || store.chatting)
+        }
         ForEach(recipe.layers.reversed()) { item in
             let on = item.id == store.activeLayer?.id
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Button {
                     if !on { store.exitLayerScope() }
                     store.selectedLayerID = item.id
                 } label: {
-                    HStack(spacing: 7) {
+                    HStack(spacing: 8) {
                         LocalPhoto(path: item.path, fill: true)
-                            .frame(width: 33, height: 25).background(.black.opacity(0.22))
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                        Text(item.name).font(.callout).lineLimit(1)
+                            .frame(width: 38, height: 28).background(.black.opacity(0.22))
+                            .clipShape(RoundedRectangle(cornerRadius: 4.5))
+                        Text(item.name).font(.system(size: 13, weight: on ? .semibold : .regular)).lineLimit(1)
                         Spacer(minLength: 0)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).opacity(item.visible ? 1 : 0.5)
                 if on && item.visible {
                     Button("仅调此层") { store.setLayerScope(item) }
-                        .font(.caption).buttonStyle(.plain)
-                        .padding(.horizontal, 6).frame(height: 21)
-                        .background(store.scopedLayer?.id == item.id ? ToolAccent.blue.border.opacity(0.36) : ToolAccent.idleFill, in: RoundedRectangle(cornerRadius: 5))
+                        .font(.system(size: 11.5, weight: .medium)).buttonStyle(.plain)
+                        .padding(.horizontal, 8).frame(height: 24)
+                        .background(store.scopedLayer?.id == item.id ? ToolAccent.blue.border.opacity(0.36) : ToolAccent.idleFill, in: RoundedRectangle(cornerRadius: 5.5))
                 }
                 Button { store.editLayer(item.id, title: item.visible ? "隐藏图层" : "显示图层") { $0.visible.toggle() } } label: {
-                    Image(systemName: item.visible ? "eye" : "eye.slash").frame(width: 19, height: 24)
+                    Image(systemName: item.visible ? "eye" : "eye.slash").frame(width: 22, height: 26)
                 }.help(item.visible ? "隐藏" : "显示").buttonStyle(.plain)
                     .disabled(item.visible && recipe.layers.filter(\.visible).count == 1)
                 Menu {
                     Button("删除图层", role: .destructive) { store.deleteLayer(item.id) }
                         .disabled(recipe.layers.count < 2)
                     Button("另存此层原件为 PNG…") { store.saveLayerPNG(item.path) }
-                } label: { Image(systemName: "ellipsis") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 21)
-            }.padding(.horizontal, 7).frame(height: 37)
-                .background(on ? ToolAccent.blue.border.opacity(0.12) : Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? ToolAccent.blue.border.opacity(0.6) : ToolAccent.idleBorder).allowsHitTesting(false))
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .foregroundStyle(Color.white.opacity(0.82))
+                        .frame(width: 22, height: 26)
+                }
+                .buttonStyle(.plain).menuIndicator(.hidden)
+            }.padding(.horizontal, 10).frame(height: 46)
+                .background(on ? Color.white.opacity(0.12) : Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(on ? ToolAccent.blue.border.opacity(0.65) : Color.white.opacity(0.08), lineWidth: 0.75).allowsHitTesting(false))
                 .disabled(store.controlsBlocked || store.generationTask != nil || store.chatting)
         }
-        HStack {
+        HStack(spacing: 8) {
             if let layer = store.activeLayer {
-                Text("\(Int(((scale ?? layer.scale)*100).rounded()))%").monospacedDigit().frame(minWidth: 35)
+                Text("\(Int(((scale ?? layer.scale)*100).rounded()))%")
+                    .font(.system(size: 12, weight: .medium)).monospacedDigit()
+                    .frame(minWidth: 38, alignment: .leading)
                 ProSliderTrack(value: Binding(get: { scale ?? layer.scale }, set: { scale = $0 }), range: 0.25...2, title: "缩放图层", reset: 1.0) {
                     if let value = scale {
                         store.editLayer(layer.id, title: "缩放图层") { $0.scale = value; $0.move(dx: 0, dy: 0) }
@@ -198,15 +290,22 @@ struct LayerPalette: View {
                     }
                 }
                 Divider()
+                Button("改用 Nano Banana 3 智能重拆…") {
+                    if store.readyForNB3 { request(0) }
+                    else {
+                        store.preferredImageServiceInSettings = "gemini"
+                        store.settingsTab = "image"
+                    }
+                }
                 if let path = store.current?.operations.last?.generated {
                     Button("另存图层合成为 PNG…") { store.saveLayerPNG(path) }
                 }
             } label: {
-                Text("融合光影").font(.callout.weight(.semibold)).foregroundStyle(.white)
-                    .padding(.horizontal, 10).frame(height: 27)
+                Text("融合光影").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 12).frame(height: 30)
                     .background(ToolAccent.ai.fill, in: RoundedRectangle(cornerRadius: 7))
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        }.font(.caption).disabled(store.controlsBlocked || store.generationTask != nil || store.chatting)
+            }.buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        }.disabled(store.controlsBlocked || store.generationTask != nil || store.chatting)
     }
 
 }
