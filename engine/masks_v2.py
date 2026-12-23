@@ -7,6 +7,7 @@
 from collections import OrderedDict
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 from platform import machine
 from threading import RLock
@@ -20,7 +21,8 @@ from PIL import Image
 from paths import ASSETS
 
 _SWIFT_SRC = Path(__file__).resolve().parent / 'vision_mask.swift'
-_BIN_PATH = ASSETS / 'vision_mask'
+_BIN_OVERRIDE = os.environ.get('SUITONE_VISION_MASK', '').strip()
+_BIN_PATH = Path(_BIN_OVERRIDE) if _BIN_OVERRIDE else (ASSETS / 'vision_mask')
 _lock = RLock()
 _vision_cache = OrderedDict()
 _cull_cache = OrderedDict()

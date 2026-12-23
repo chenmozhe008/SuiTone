@@ -114,11 +114,23 @@ actor EngineClient {
         environment["PYTHONUNBUFFERED"] = "1"
         let savedEdge = UserDefaults.standard.integer(forKey: "suitone.previewEdge")
         environment["SUITONE_PREVIEW_EDGE"] = String([1200, 1800, 2400].contains(savedEdge) ? savedEdge : 1800)
-        // 发行包把模型放在 App 内；源码运行时引擎默认用 ~/Library/Application Support/SuiTone/runtime（兼容旧路径 ~/.cache/photo-edit）。
-        if let models = Bundle.main.resourceURL?.appendingPathComponent("models"),
-           FileManager.default.fileExists(atPath: models.path) {
-            environment["SUITONE_ASSETS"] = models.path
-            environment["PHOTO_EDIT_ASSETS"] = models.path
+        // 离线完整包把模型放在 App 内；精简核心包只随包带轻量 vision_mask，AI 模型按需下载到可写的 ~/Library/Application Support/SuiTone/runtime。
+        if let resources = Bundle.main.resourceURL {
+            let visionMaskInModels = resources.appendingPathComponent("models/vision_mask")
+            let visionMaskInBin = resources.appendingPathComponent("engine-bin/vision_mask")
+            if FileManager.default.isExecutableFile(atPath: visionMaskInModels.path) {
+                environment["SUITONE_VISION_MASK"] = visionMaskInModels.path
+            } else if FileManager.default.isExecutableFile(atPath: visionMaskInBin.path) {
+                environment["SUITONE_VISION_MASK"] = visionMaskInBin.path
+            }
+            let models = resources.appendingPathComponent("models")
+            let bundledSeg = models.appendingPathComponent("segformer/model.onnx")
+            let bundledLama = models.appendingPathComponent("lama/lama_fp32.onnx")
+            if FileManager.default.fileExists(atPath: bundledSeg.path)
+                || FileManager.default.fileExists(atPath: bundledLama.path) {
+                environment["SUITONE_ASSETS"] = models.path
+                environment["PHOTO_EDIT_ASSETS"] = models.path
+            }
         }
         task.environment = environment
         let output = Pipe(), input = Pipe(), errors = Pipe()

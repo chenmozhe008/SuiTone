@@ -1396,8 +1396,10 @@ def asset_size(asset):
 
 def serve(root, token, watch_stdin=True):
     from photo_live_service import LiveHub
+    from model_manager import ModelManager
     live=LiveHub()
     engine=Engine(root)
+    models=ModelManager()
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args): pass
         def response(self,code,value):
@@ -1434,9 +1436,12 @@ def serve(root, token, watch_stdin=True):
                 from urllib.parse import parse_qs,urlsplit
                 job=parse_qs(urlsplit(self.path).query).get('id',[''])[0]
                 return self.response(200,engine.ai_recommendations.status(job))
+            if self.path=='/models/status':
+                return self.response(200,models.status())
             if self.path!='/health': return self.response(404,{'error':'未知操作'})
             required=(*segmentation.model_files(), ASSETS/'lama/lama_fp32.onnx')
-            return self.response(200,dict(ok=True,missing=[str(path) for path in required if not path.is_file()]))
+            return self.response(200,dict(ok=True,missing=[str(path) for path in required if not path.is_file()],
+                                          missingPacks=models.missing_pack_ids()))
         def do_POST(self):
             if not self.authorized(): return self.response(403,{'error':'当前会话未授权'})
             try:
@@ -1450,6 +1455,13 @@ def serve(root, token, watch_stdin=True):
                 if self.path=='/photo-live/stop':return self.response(200,live.stop())
                 if self.path=='/photo-live/pause':return self.response(200,live.pause(data))
                 if self.path=='/photo-live/review':return self.response(200,live.review(data))
+                if self.path=='/models/download':
+                    ids=data.get('ids')
+                    if ids is not None and (not isinstance(ids,list) or not all(isinstance(x,str) for x in ids)):
+                        raise ValueError('模型组列表格式无效')
+                    return self.response(200,models.start_download(ids))
+                if self.path=='/models/cancel':return self.response(200,models.cancel())
+                if self.path=='/models/delete':return self.response(200,models.delete_pack(str(data.get('id',''))))
                 if self.path=='/lut-import':
                     from cube_store import import_cube
                     return self.response(200, import_cube(data.get('path')))

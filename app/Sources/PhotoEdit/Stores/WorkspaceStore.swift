@@ -278,8 +278,10 @@ final class WorkspaceStore {
     var imageModels: [String: String] = (UserDefaults.standard.dictionary(forKey: "imageModels") as? [String: String]) ?? [:] {
         didSet { UserDefaults.standard.set(imageModels, forKey: "imageModels") }
     }
-    /// 设置窗口：nil 关闭，"chat" 对话和看图，"image" AI 改图（所有入口都打开这一个窗口）
+    /// 设置窗口：nil 关闭，"general" 通用，"chat" 对话和看图，"image" AI 改图，"models" 本地模型（所有入口都打开这一个窗口）
     var settingsTab: String?
+    var localModels: LocalModelsStatus?
+    var modelPollTask: Task<Void, Never>?
     /// 看图测试结果，键为「服务商|模型」；没测过的不在里面（界面写「看图未验证」）
     var visionChecks: [String: Bool] = (UserDefaults.standard.dictionary(forKey: "visionChecks") as? [String: Bool]) ?? [:] {
         didSet { UserDefaults.standard.set(visionChecks, forKey: "visionChecks") }
@@ -583,8 +585,9 @@ final class WorkspaceStore {
     func start() async {
         do {
             let missing = try await engine.health()
+            await refreshModels()
             if missing.isEmpty { status = "就绪" }
-            else { error = "缺少模型：\n" + missing.joined(separator: "\n") + "\n请按 engine/README.md 下载；已有模型不会被替换。" }
+            else { status = "就绪（部分本地模型待按需下载）" }
             struct Providers: Decodable { var providers: [AssistantProvider] }
             let response: Providers = try await engine.get("assistant-providers")
             providers = response.providers

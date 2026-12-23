@@ -18,6 +18,7 @@ struct SettingsSheet: View {
         NavItem(id: "chat", title: "AI 对话", icon: "bubble.left.and.bubble.right"),
         NavItem(id: "image", title: "AI 改图", icon: "sparkles"),
         NavItem(id: "export", title: "导出与直播", icon: "square.and.arrow.up"),
+        NavItem(id: "models", title: "本地模型", icon: "square.and.arrow.down"),
         NavItem(id: "shortcuts", title: "快捷键", icon: "keyboard"),
     ]
 
@@ -79,6 +80,7 @@ struct SettingsSheet: View {
                         ImageServiceSheet(store: store, done: close)
                     }
                 case "export": exportAndLiveView
+                case "models": LocalModelsSettingsView(store: store)
                 case "shortcuts": shortcutsView
                 default: generalView
                 }

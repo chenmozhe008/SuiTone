@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "要构建并上传的标签（如 v0.5.0）"
+        description: "要构建并上传的标签（如 v0.5.1）"
         required: true
         type: string
+      bundle_models:
+        description: "是否额外打入离线完整包（默认仅构建 ~62 MB 精简核心包）"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -75,6 +80,7 @@ jobs:
             suitone-swift-macos26-
 
       - name: 缓存 AI 模型
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.bundle_models == true }}
         uses: actions/cache@v4
         with:
           path: |
@@ -84,7 +90,8 @@ jobs:
             ~/Library/Application Support/SuiTone/runtime/face
           key: suitone-models-v1
 
-      - name: 下载 AI 模型（缺失时）
+      - name: 下载 AI 模型（仅离线完整包需要）
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.bundle_models == true }}
         run: |
           fetch() {
             local url="$1" dest="$2" min="$3" label="$4"
@@ -156,11 +163,16 @@ jobs:
       - name: 打包并签名发行包
         env:
           SUITONE_PACKAGE_OUT: ${{ runner.temp }}/release-out
+          SUITONE_BUNDLE_MODELS: ${{ (github.event_name == 'workflow_dispatch' && inputs.bundle_models == true) && '1' || '0' }}
         run: |
           echo "${{ steps.meta.outputs.version }}" > VERSION
           # 确保发布构建使用 MacOSX26 SDK（避免 SwiftPM 默认构建系统回落到 14.0）
           ./script/package_release.sh
-          ZIP="$RUNNER_TEMP/release-out/SuiTone-${{ steps.meta.outputs.version }}-arm64.zip"
+          if [[ "$SUITONE_BUNDLE_MODELS" == "1" ]]; then
+            ZIP="$RUNNER_TEMP/release-out/SuiTone-${{ steps.meta.outputs.version }}-arm64-full.zip"
+          else
+            ZIP="$RUNNER_TEMP/release-out/SuiTone-${{ steps.meta.outputs.version }}-arm64.zip"
+          fi
           test -s "$ZIP"
           echo "=== 核验二进制 SDK 版本 ==="
           otool -l "dist/随心 AI 修图.app/Contents/MacOS/SuiTone" | grep -A 5 "LC_BUILD_VERSION"
