@@ -1,4 +1,6 @@
 name: 发布安装包
+# 注意：正式发版优先使用本机 ./script/package_release.sh + gh release 直传（避免 macos-26 runner 排队）。
+# 此工作流作为云端备用构建通道保留。
 
 on:
   push:
