@@ -15,11 +15,13 @@ struct ChatInputField: NSViewRepresentable {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         let view = SubmitTextView(frame: .zero)
+        view.appearance = NSAppearance(named: .darkAqua)
         view.isRichText = false
         view.allowsUndo = true
         view.drawsBackground = false
         view.font = .systemFont(ofSize: NSFont.systemFontSize + 1)
-        view.textColor = .labelColor
+        view.textColor = NSColor(white: 0.94, alpha: 1)
+        view.insertionPointColor = .white
         view.textContainerInset = NSSize(width: 0, height: 4)
         view.isVerticallyResizable = true
         view.autoresizingMask = [.width]
@@ -69,7 +71,10 @@ final class SubmitTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard string.isEmpty, !placeholder.isEmpty else { return }
-        let attributes: [NSAttributedString.Key: Any] = [.font: font ?? .systemFont(ofSize: 14), .foregroundColor: NSColor.tertiaryLabelColor]
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font ?? .systemFont(ofSize: 14),
+            .foregroundColor: NSColor(white: 1.0, alpha: 0.44),
+        ]
         placeholder.draw(at: NSPoint(x: textContainerInset.width + 5, y: textContainerInset.height), withAttributes: attributes)
     }
 

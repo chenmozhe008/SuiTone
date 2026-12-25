@@ -40,7 +40,8 @@ struct AIEditWorkspacePanel: View {
             } else {
                 store.exitLayerScope()
                 store.floatingEditLayers = false
-                store.openAISelection()
+                store.selectionForAI = true
+                store.repairEnabled = false
             }
         } label: {
             HStack(spacing: 5) {
@@ -174,47 +175,54 @@ struct CanvasContextualBar: View {
                 .help("笔刷大小")
         }
 
-        if store.repairEnabled && !["ink", "arrow", "text"].contains(store.repairTool) {
+        if store.repairEnabled && !["mark", "ink", "arrow", "text"].contains(store.repairTool) {
             Divider().frame(height: 16).padding(.horizontal, 2)
             HStack(spacing: 2) {
                 Button { store.selectionSubtract = false } label: {
                     Image(systemName: "plus").font(.system(size: 10, weight: .bold))
                         .foregroundStyle(!store.selectionSubtract ? Color.white : Color.secondary)
                         .frame(width: 22, height: 22)
-                        .background(!store.selectionSubtract ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                }.buttonStyle(.plain).help("添加选区")
+                        .background(!store.selectionSubtract ? Color(red: 0.22, green: 0.54, blue: 0.96).opacity(0.75) : Color.clear, in: Capsule())
+                }.buttonStyle(.plain).help("加选区域")
                 Button { store.selectionSubtract = true } label: {
                     Image(systemName: "minus").font(.system(size: 10, weight: .bold))
                         .foregroundStyle(store.selectionSubtract ? Color.white : Color.secondary)
                         .frame(width: 22, height: 22)
-                        .background(store.selectionSubtract ? Color.orange.opacity(0.75) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                }.buttonStyle(.plain).help("减去选区（按住 ⌥ 也可临时切换）")
+                        .background(store.selectionSubtract ? Color.orange.opacity(0.75) : Color.clear, in: Capsule())
+                }.buttonStyle(.plain).help("擦除选区（按住 ⌥ 也可临时切换）")
             }
             .padding(2)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+            .appleGlassCapsule()
         }
 
-        if hasAnyMarks {
+        if hasAnyMarks || store.canUndoMarkup || store.canRedoMarkup {
             Divider().frame(height: 16).padding(.horizontal, 2)
-            if !store.selectionParts.isEmpty {
+            Button {
+                store.undoMarkup()
+            } label: {
+                Image(systemName: "arrow.uturn.backward").font(.system(size: 11))
+                    .foregroundStyle(store.canUndoMarkup ? Color.white.opacity(0.86) : Color.white.opacity(0.28))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(!store.canUndoMarkup).help("撤销上一步标记（⌘Z）")
+            Button {
+                store.redoMarkup()
+            } label: {
+                Image(systemName: "arrow.uturn.forward").font(.system(size: 11))
+                    .foregroundStyle(store.canRedoMarkup ? Color.white.opacity(0.86) : Color.white.opacity(0.28))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(!store.canRedoMarkup).help("反撤回 / 重做（⇧⌘Z）")
+            if hasAnyMarks {
                 Button {
-                    store.undoSelectionPart()
+                    store.clearAllMarkupWithUndo()
                 } label: {
-                    Image(systemName: "arrow.uturn.backward").font(.system(size: 11))
+                    Image(systemName: "trash").font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
-                }.buttonStyle(.plain).help("撤销上一笔标记/选区")
+                }.buttonStyle(.plain).help("清空全部标记与批注（⌘Z 可撤销）")
             }
-            Button {
-                store.clearRepairSelection()
-                store.clearAnnotations()
-            } label: {
-                Image(systemName: "trash").font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-            }.buttonStyle(.plain).help("清除全部标记与批注")
         }
     }
 

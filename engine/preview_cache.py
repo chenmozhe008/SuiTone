@@ -1,4 +1,4 @@
-"""Reusable JPEG previews. Cache entries contain only derived image files."""
+"""Reusable source previews. Cache entries contain only derived image files."""
 from hashlib import sha256
 import os
 from shutil import rmtree
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PIL import Image
 
-MAX_BYTES = 384 * 1024 * 1024
+MAX_BYTES = 768 * 1024 * 1024
 VERSION = 'jpeg-preview-1200-v1'
 
 
@@ -31,11 +31,13 @@ class PreviewCache:
         key = sha256(repr((VERSION, str(path), identity)).encode()).hexdigest()
         return self.root / key
 
-    def restore(self, entry, preview, thumbnail):
+    def restore(self, entry, preview, thumbnail, pixels=None):
         try:
             try:
                 os.link(entry / 'preview.png', preview)
                 os.link(entry / 'thumb.jpg', thumbnail)
+                if pixels is not None and (entry / 'pixels.npy').is_file():
+                    os.link(entry / 'pixels.npy', pixels)
                 with Image.open(preview) as image:
                     if image.format != 'PNG' or max(image.size) > 2400:
                         raise ValueError('Unexpected cached preview')
@@ -47,6 +49,8 @@ class PreviewCache:
             except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
                 preview.unlink(missing_ok=True)
                 thumbnail.unlink(missing_ok=True)
+                if pixels is not None:
+                    pixels.unlink(missing_ok=True)
                 rmtree(entry, ignore_errors=True)
                 return False
             try:
@@ -73,13 +77,15 @@ class PreviewCache:
         except OSError:
             pass
 
-    def store(self, entry, preview, thumbnail, digest):
+    def store(self, entry, preview, thumbnail, digest, pixels=None):
         try:
             self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
             # Publication is atomic. Interrupted writes stay in the disposable session folder.
             with TemporaryDirectory(prefix='preview-', dir=preview.parent) as staging:
                 os.link(preview, os.path.join(staging, 'preview.png'))
                 os.link(thumbnail, os.path.join(staging, 'thumb.jpg'))
+                if pixels is not None and pixels.is_file():
+                    os.link(pixels, os.path.join(staging, 'pixels.npy'))
                 (Path(staging) / 'source.sha256').write_text(digest, encoding='ascii')
                 os.rename(staging, entry)
         except OSError:
@@ -96,6 +102,9 @@ class PreviewCache:
                 continue
             try:
                 size = (entry / 'preview.png').stat().st_size + (entry / 'thumb.jpg').stat().st_size
+                px = entry / 'pixels.npy'
+                if px.is_file():
+                    size += px.stat().st_size
                 cached.append((entry.stat().st_mtime_ns, size, entry))
             except OSError:
                 continue

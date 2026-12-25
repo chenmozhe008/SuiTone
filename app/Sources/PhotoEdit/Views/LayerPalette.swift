@@ -4,8 +4,6 @@ import UniformTypeIdentifiers
 
 struct LayerPalette: View {
     @Bindable var store: WorkspaceStore
-    /// 0 表示智能自动决定层数，3...6 表示手动指定层数。
-    @State private var count = 0
     @State private var scale: Double?
     @State private var confirm = false
     @State private var expected: EditSnapshot?
@@ -72,14 +70,14 @@ struct LayerPalette: View {
                 .padding(13)
                 .appleGlassCard(cornerRadius: 14)
 
-                // 卡片 2：Gemini Nano Banana 3 云端多层拆解
+                // 卡片 2：Gemini Nano Banana 3 云端自动语义多层拆解（方案 A：与上卡 1:1 全宽对称）
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
                         Image(systemName: "square.3.layers.3d.top.filled")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(ToolAccent.ai.text)
                             .frame(width: 28, height: 28)
-                            .background(ToolAccent.ai.text.opacity(0.16), in: RoundedRectangle(cornerRadius: 7))
+                            .background(ToolAccent.ai.text.opacity(0.16), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text("Nano Banana 3 多层").font(.system(size: 13.5, weight: .semibold))
@@ -89,55 +87,34 @@ struct LayerPalette: View {
                                     .padding(.horizontal, 6).padding(.vertical, 1.5)
                                     .background((store.readyForNB3 ? Color.green : Color.orange).opacity(0.15), in: Capsule())
                             }
-                            Text("支持 3–6 层 RGBA 拆解与重融光影阴影").font(.caption).foregroundStyle(.secondary)
+                            Text("AI 自动语义拆解 2–6 层 RGBA 与重融光影").font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
                     }
-                    HStack(spacing: 8) {
-                        Text("分层方式").font(.caption).foregroundStyle(.secondary)
-                        Menu {
-                            Button("自动（智能分层）") { count = 0 }
-                            Divider()
-                            ForEach(3...6, id: \.self) { n in
-                                Button("指定 \(n) 层") { count = n }
-                            }
+                    if store.readyForNB3 {
+                        Button { request(0) } label: {
+                            Text(store.generationTask != nil ? "正在智能分层…" : "一键智能分层")
+                                .frame(maxWidth: .infinity).frame(height: 36)
+                        }
+                        .buttonStyle(GlassPrimaryButtonStyle(tint: Color(red: 0.50, green: 0.36, blue: 0.94)))
+                        .disabled(store.layerTask != nil || store.generationTask != nil || store.controlsBlocked || store.chatting)
+                    } else {
+                        Button {
+                            store.preferredImageServiceInSettings = "gemini"
+                            store.settingsTab = "image"
                         } label: {
-                            HStack(spacing: 5) {
-                                Text(count == 0 ? "自动（智能）" : "\(count) 层")
-                                    .font(.system(size: 12, weight: .medium)).monospacedDigit()
-                                    .foregroundStyle(Color.white.opacity(0.90))
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 8.5, weight: .semibold))
-                                    .foregroundStyle(Color.white.opacity(0.55))
-                            }
-                            .padding(.horizontal, 11)
-                            .frame(height: 28)
-                            .appleGlassCapsule(interactive: true)
+                            Label("配置 Gemini 服务…", systemImage: "gearshape")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.90))
+                                .frame(maxWidth: .infinity).frame(height: 36)
+                                .appleGlassCapsule(interactive: true)
+                                .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        Spacer(minLength: 0)
-                        Button {
-                            if store.readyForNB3 {
-                                request(count)
-                            } else {
-                                store.preferredImageServiceInSettings = "gemini"
-                                store.settingsTab = "image"
-                            }
-                        } label: {
-                            Text(store.readyForNB3 ? "在线分层…" : "配置 Gemini…")
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(Color.white.opacity(0.92))
-                                .padding(.horizontal, 12).frame(height: 30)
-                                .background(store.readyForNB3 ? AnyShapeStyle(ToolAccent.ai.fill) : AnyShapeStyle(Color(white: 0.24)),
-                                            in: RoundedRectangle(cornerRadius: 7))
-                                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.white.opacity(0.12), lineWidth: 1))
-                        }.buttonStyle(.plain)
-                            .disabled(store.layerTask != nil || store.generationTask != nil || store.controlsBlocked || store.chatting)
+                        .disabled(store.layerTask != nil || store.generationTask != nil || store.controlsBlocked || store.chatting)
                     }
-                    if !store.aiDraft.isEmpty {
-                        Text("当前分层提示：\(store.aiDraft)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    if !store.layerPromptDraft.isEmpty {
+                        Text("当前分层提示：\(store.layerPromptDraft)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
                     if let id = store.aiEditMessageID, store.generationTask != nil {
                         HStack(spacing: 8) {

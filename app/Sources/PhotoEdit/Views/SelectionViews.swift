@@ -87,12 +87,11 @@ struct SelectionToolsCard: View {
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
 
-            // 添加／减去是同一个开关的两个方向，做成一个分段控件：
-            // 两块独立按钮并排会看着像两个不同的高亮块，分段就很清楚是「二选一」。
-            if !["ink", "arrow", "text"].contains(store.repairTool) { SegmentedChoice(options: [
-                .init(value: false, title: "添加", icon: "plus", help: "把这一笔画进选区"),
-                .init(value: true, title: "减去", icon: "minus", help: "从选区里挖掉这一笔（按住 ⌥ 也能临时切换）")
-            ], selection: $store.selectionSubtract, height: 36, disabled: store.busy) }
+            // 添加／减去只对画笔、圈选等选区蒙版有意义；编号标记与批注不显示。
+            if !["mark", "ink", "arrow", "text"].contains(store.repairTool) { SegmentedChoice(options: [
+                .init(value: false, title: "加选", icon: "plus", help: "把这一笔画进选区"),
+                .init(value: true, title: "擦除", icon: "minus", help: "从选区里挖掉这一笔（按住 ⌥ 也能临时切换）")
+            ], selection: $store.selectionSubtract, height: 34, disabled: store.busy) }
 
             if store.repairTool == "brush" {
                 HStack(spacing: 10) {
@@ -104,11 +103,14 @@ struct SelectionToolsCard: View {
             }
 
             HStack(spacing: 8) {
-                sideButton("撤销一笔", icon: "arrow.uturn.backward", enabled: !store.selectionParts.isEmpty) {
-                    store.undoSelectionPart()
+                sideButton("撤销", icon: "arrow.uturn.backward", enabled: store.canUndoMarkup) {
+                    store.undoMarkup()
                 }
-                sideButton("清除", icon: "trash", enabled: !store.selectionParts.isEmpty) {
-                    store.clearRepairSelection()
+                sideButton("重做", icon: "arrow.uturn.forward", enabled: store.canRedoMarkup) {
+                    store.redoMarkup()
+                }
+                sideButton("清空", icon: "trash", enabled: !store.selectionParts.isEmpty || !store.aiAnnotations.isEmpty) {
+                    store.clearAllMarkupWithUndo()
                 }
             }
         }

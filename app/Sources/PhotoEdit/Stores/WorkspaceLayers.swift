@@ -315,18 +315,26 @@ extension WorkspaceStore {
         runLayers(recipe, title: "单层调色", fromChat: true)
     }
 
+    /// 过滤掉画布点选自动带入的「标记1」「标记2」占位符，只保留用户真正输入的分层要求文字。
+    var layerPromptDraft: String {
+        aiDraft
+            .replacingOccurrences(of: "标记[0-9]+", with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// 展开提示不会发送照片；确认按钮校验相同底片、模型和状态后才启动收费服务。
     func submitLayerService(count: Int?, expected: EditSnapshot, expectedID: String) {
         guard let photo = current, photo.id == expectedID, photo.snapshot == expected, readyForNB3,
               !controlsBlocked, !chatting, generationTask == nil,
               (floatingEditOpen || inspectorTab == "aiedit"), floatingEditLayers else { return }
+        let extraPrompt = layerPromptDraft
         let prompt: String
         if let count {
-            guard count == 0 || (3...6).contains(count) else { return }
+            guard count == 0 || (2...6).contains(count) else { return }
             if count == 0 {
-                prompt = "Intelligently separate the photo into aligned layers with a clean repaired background. \(aiDraft)"
+                prompt = "Intelligently separate the photo into aligned layers with a clean repaired background." + (extraPrompt.isEmpty ? "" : " \(extraPrompt)")
             } else {
-                prompt = "Separate the photo into \(count) aligned layers with a clean repaired background. \(aiDraft)"
+                prompt = "Separate the photo into \(count) aligned layers with a clean repaired background." + (extraPrompt.isEmpty ? "" : " \(extraPrompt)")
             }
         } else {
             guard layerRecipe != nil else { return }

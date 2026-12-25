@@ -53,27 +53,92 @@ extension WorkspaceStore {
         selectionBox = nil; repairMaskOverlay = nil
         repairStrokes = []; repairPolygon = []; repairPoint = nil
         selectionParts = []; selectionDraftBox = nil; selectionOverlay = nil; editingSelectionKey = nil
+        selectedMarkIndex = nil
         aiAnnotations = []; annotationDraft = []; activeAnnotationIndex = nil; editingAnnotationIndex = nil; annotationEditBefore = nil
         selectionRevision += 1
+    }
+
+    /// 面板上的「清空」按钮：把画布标记、选区和批注一次清空并记入撤销栈，随时可 ⌘Z / 反撤回找回。
+    func clearAllMarkupWithUndo() {
+        finishAnnotationText()
+        guard !selectionParts.isEmpty || !aiAnnotations.isEmpty else { return }
+        let beforeParts = selectionParts
+        let beforeAnnotations = aiAnnotations
+        selectionBox = nil; repairMaskOverlay = nil
+        repairStrokes = []; repairPolygon = []; repairPoint = nil
+        selectionParts = []; selectionDraftBox = nil; selectionOverlay = nil; editingSelectionKey = nil
+        selectedMarkIndex = nil
+        aiAnnotations = []; annotationDraft = []; activeAnnotationIndex = nil; editingAnnotationIndex = nil; annotationEditBefore = nil
+        selectionRevision += 1
+        var change = WorkspaceChange(label: "清空画布标记", before: [:], after: [:])
+        change.selectionPhotoID = currentID
+        if !beforeParts.isEmpty {
+            change.selectionBefore = beforeParts
+            change.selectionAfter = []
+        }
+        if !beforeAnnotations.isEmpty {
+            change.annotationsBefore = beforeAnnotations
+            change.annotationsAfter = []
+        }
+        undoChanges.append(change)
+        if undoChanges.count > 100 { undoChanges.removeFirst() }
+        redoChanges.removeAll()
+        status = "已清空画布标记 · ⌘Z 可撤销"
     }
 
     /// 选区、移除、AI 改图三页用多笔选区；抠图仍是点哪个主体抠哪个。
     var usesSelectionParts: Bool { (floatingEditOpen && !floatingEditLayers) || ["selection", "repair", "aiedit"].contains(inspectorTab) }
 
     /// 选区也要能撤销：和参数改动共用同一个栈，⌘Z 才不会在画完选区后变灰。
-    private func recordSelection(_ label: String, before: [SelectionPart]) {
+    func recordSelection(_ label: String, before: [SelectionPart]) {
         guard before != selectionParts else { return }
         var change = WorkspaceChange(label: label, before: [:], after: [:])
         change.selectionPhotoID = currentID
         change.selectionBefore = before
         change.selectionAfter = selectionParts
         undoChanges.append(change)
+        if undoChanges.count > 100 { undoChanges.removeFirst() }
         redoChanges.removeAll()
     }
 
-    /// 松手时把正在画的这一笔记进选区：工具条选「减去」或按住 ⌥ 时为减。
+    /// 删除画布上选中的单个标记，记入撤销栈并刷新编号与输入框胶囊。
+    func deleteSelectedMark() {
+        guard let index = selectedMarkIndex, selectionParts.indices.contains(index) else { return }
+        let before = selectionParts
+        selectionParts.remove(at: index)
+        selectedMarkIndex = nil
+        recordSelection("删除标记", before: before)
+        refreshSelection()
+        status = "已删除所选标记 · ⌘Z 可撤销"
+    }
+
+    /// 按索引直接删除指定标记（用于画布上悬浮 × 删除按钮）。
+    func deleteMark(at index: Int) {
+        guard selectionParts.indices.contains(index) else { return }
+        let before = selectionParts
+        selectionParts.remove(at: index)
+        if selectedMarkIndex == index { selectedMarkIndex = nil }
+        else if let sel = selectedMarkIndex, sel > index { selectedMarkIndex = sel - 1 }
+        recordSelection("删除标记", before: before)
+        refreshSelection()
+        status = "已删除标记 · ⌘Z 可撤销"
+    }
+
+    /// 选中某条编号标记（同时取消批注选中，避免两个虚线框同时亮）。
+    func selectMark(_ index: Int?) {
+        finishAnnotationText()
+        if let index, selectionParts.indices.contains(index) {
+            selectedMarkIndex = index
+            activeAnnotationIndex = nil
+        } else {
+            selectedMarkIndex = nil
+        }
+    }
+
+    /// 松手时把正在画的这一笔记进选区：只有画笔/圈选/套索/点选/方框支持「减去」，编号标记始终为添加。
     func commitSelectionPart() {
-        let subtract = selectionSubtract || NSEvent.modifierFlags.contains(.option)
+        let supportsSubtract = repairTool != "mark"
+        let subtract = supportsSubtract && (selectionSubtract || NSEvent.modifierFlags.contains(.option))
         var part: SelectionPart?
         switch repairTool {
         case "brush": if let stroke = repairStrokes.last, !stroke.isEmpty { part = SelectionPart(strokes: [stroke], radius: brushSize) }
@@ -93,6 +158,9 @@ extension WorkspaceStore {
         part.aiMarker = repairTool == "mark" && supportsJimengSelection
         let before = selectionParts
         selectionParts.append(part)
+        // 刚画完保持干净本体，不自动套选中框；点中画布上的对象再进入选中态。
+        selectedMarkIndex = nil
+        activeAnnotationIndex = nil
         recordSelection(subtract ? "减去一处" : "标记 \(selectionParts.filter { !$0.subtract }.count) 处", before: before)
         refreshSelection()
     }
@@ -106,11 +174,16 @@ extension WorkspaceStore {
     }
 
     /// 即梦的标记只有「点一下」和「框一块」两种，画面上直接画编号标记就好。
-    /// 以前这里还让引擎按点去分割轮廓，云、树叶这种纹理一分割就是一圈白噪点，
-    /// 盖在照片上比标记本身还显眼，也不像即梦——标记要给的只是坐标。
     var drawsMarksLocally: Bool {
         guard supportsJimengSelection, selectionForAI || inspectorTab == "aiedit" else { return false }
         return !selectionParts.isEmpty && selectionParts.allSatisfy { $0.box != nil || $0.point != nil }
+    }
+
+    /// AI 改图页的画笔／圈选／方框／标记（无擦除减选、无 AI 物体分割点选时），
+    /// 全部由 SwiftUI Retina 矢量层直接绘制：边缘丝滑锐利不发虚，且每个对象都可单独点击选中、拖动和删除。
+    var drawsVectorSelectionLocally: Bool {
+        guard (floatingEditOpen || inspectorTab == "aiedit"), !selectionParts.isEmpty else { return false }
+        return !selectionParts.contains(where: { $0.subtract || ($0.point != nil && !$0.isNumberedAIMarker) })
     }
 
     /// 外接框给 AI 和旧逻辑用；再请引擎合成真实的选区样子（含减去的部分）。
@@ -137,8 +210,8 @@ extension WorkspaceStore {
         // 从 AI 改图点进来画选区的这一页也算在内，颜色不能中途变。
         let color = (floatingEditOpen || inspectorTab == "aiedit" || (selectionForAI && inspectorTab == "selection")) ? "cyan" : "red"
         selectionOverlayColor = color
-        // 全是标记：画布自己画圈和框，不再问引擎要遮罩。
-        if drawsMarksLocally || parts.isEmpty { return }
+        // 全是矢量可本地绘制的标记／圈选／画笔：直接走 Retina 矢量层，不再向引擎请求模糊位图遮罩。
+        if drawsMarksLocally || drawsVectorSelectionLocally || parts.isEmpty { return }
         Task {
             struct Overlay: Decodable { var overlay: String; var coverage: Double }
             do {

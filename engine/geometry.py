@@ -75,8 +75,9 @@ GEOMETRY_KEYS = ('rotation', 'angle', 'flip', 'crop', 'rotation_expanded')
 
 
 def color_params(params):
-    """调色只管颜色，几何字段要在渲染最后单独套用。"""
-    return {key: value for key, value in params.items() if key not in GEOMETRY_KEYS}
+    """调色只管颜色，几何与本机人像精修塑形字段要在渲染最后单独套用。"""
+    excluded = set(GEOMETRY_KEYS) | {'portrait_zones', 'portrait_shape'}
+    return {key: value for key, value in params.items() if key not in excluded}
 
 
 def is_neutral(params):

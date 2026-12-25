@@ -148,8 +148,9 @@ struct AdjustPanel: View {
             let hasWheels = p.shadowChroma > 0.01 || p.midtoneChroma > 0.01 || p.highlightChroma > 0.01 || abs(p.colorBalance) > 0.01
             return !p.lutId.isEmpty || p.sharpenAmount > 0.01 || hasCurves || hasHSL || hasWheels
         case .portrait:
+            let hasStudio = p.portraitZones.values.contains { $0 > 0.005 } || p.portraitShape.values.contains { $0 > 0.005 }
             return abs(p.faceLight) > 0.01 || p.skinDeyellow > 0.01 || p.skinSpotFade > 0.01
-                || p.groupFaceBalance > 0.01 || p.skinRosy > 0.01 || p.smooth > 0.01 || p.bright > 0.01
+                || p.groupFaceBalance > 0.01 || p.skinRosy > 0.01 || p.smooth > 0.01 || p.bright > 0.01 || hasStudio
         case .local:
             return p.local.values.contains { !$0.isNeutral }
         }
@@ -339,62 +340,116 @@ struct AdjustPanel: View {
         let noFace = store.analysis?.regions["face-light"]?.available == false
         let spots = store.analysis?.regions["face-spots"]?.available == true
         let balance = store.analysis?.regions["face-balance"]?.available == true
-        return VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("人像精修").font(.headline)
-                Spacer()
-                Button("完成") {
-                    store.finishEditing()
-                    store.showLocalOverlay(nil)
-                    store.portraitEditingPhotoID = nil
+        let p = store.current?.parameters
+        let hasTonePortraitEdits = p.map {
+            abs($0.faceLight) > 0.01 || $0.skinDeyellow > 0.01 || $0.skinSpotFade > 0.01
+                || $0.groupFaceBalance > 0.01 || $0.skinRosy > 0.01 || $0.smooth > 0.01 || $0.bright > 0.01
+        } ?? false
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 8) {
+                    Image(systemName: "face.smiling")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(ToolAccent.blue.text)
+                        .frame(width: 26, height: 26)
+                        .background(ToolAccent.blue.text.opacity(0.15), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("光影与肤色").font(.system(size: 13, weight: .semibold))
+                        Text("实时调节 · 点右侧眼睛预览作用区域").font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    if hasTonePortraitEdits {
+                        Button("复位") {
+                            store.finishEditing()
+                            store.showLocalOverlay(nil)
+                            store.change("复位人像调整") {
+                                $0.faceLight = 0
+                                $0.skinDeyellow = 0
+                                $0.skinSpotFade = 0
+                                $0.groupFaceBalance = 0
+                                $0.skinRosy = 0
+                                $0.smooth = 0
+                                $0.bright = 0
+                            }
+                        }
+                        .buttonStyle(MatteActionStyle())
+                        .help("将人像光影与肤色滑块归零")
+                    }
+                }
+
+                portraitSliderRow("人脸补光", \.faceLight, in: -1...1, overlayRegion: "face-light", overlayHelp: "预览人脸补光区域", disabled: noFace)
+                if noFace {
+                    Text("未识别到可单独补光的人脸，可用选区工具手动框选。")
+                        .font(.system(size: 11)).foregroundStyle(Color.white.opacity(0.54))
+                }
+                portraitSliderRow("肤色去黄", \.skinDeyellow, in: 0...1, overlayRegion: "skin", overlayHelp: "预览肤色区域", disabled: noFace)
+                portraitSliderRow("淡化小红点", \.skinSpotFade, in: 0...1, overlayRegion: "face-spots", overlayHelp: "预览淡化区域", disabled: !spots)
+                    .accessibilityIdentifier("portrait-spot-fade")
+                if !spots && store.analysis != nil {
+                    Text("当前画面未识别到需要淡化的小红点。")
+                        .font(.system(size: 11)).foregroundStyle(Color.white.opacity(0.54))
+                }
+                if balance {
+                    portraitSliderRow("合影暗脸均衡", \.groupFaceBalance, in: 0...1, overlayRegion: "face-balance", overlayHelp: "预览提亮的人脸", disabled: false)
+                        .accessibilityIdentifier("portrait-group-face-balance")
                 }
             }
-            portraitSlider("人脸补光", \.faceLight, in: -1...1).disabled(noFace)
-            portraitOverlay("显示补光区域", region: "face-light").disabled(noFace)
-            if noFace {
-                Text("没有识别到可单独补光的脸。可以用选区工具手动框选。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            portraitSlider("肤色去黄", \.skinDeyellow, in: 0...1).disabled(noFace)
-            portraitOverlay("显示肤色区域", region: "skin").disabled(noFace)
-            Divider()
-            portraitSlider("淡化小红点", \.skinSpotFade, in: 0...1).disabled(!spots)
-                .accessibilityIdentifier("portrait-spot-fade")
-            if spots {
-                portraitOverlay("显示淡化区域", region: "face-spots")
-            } else if store.analysis != nil {
-                Text("没有识别到可淡化的小红点。").font(.caption).foregroundStyle(.secondary)
-            }
-            Divider()
+            .padding(13)
+            .appleGlassCard(cornerRadius: 14)
+
             PortraitStudioPanel(store: store)
-            if balance {
-                Divider()
-                portraitSlider("合影暗脸均衡", \.groupFaceBalance, in: 0...1)
-                    .accessibilityIdentifier("portrait-group-face-balance")
-                portraitOverlay("显示提亮的人脸", region: "face-balance")
-            }
         }
     }
 
-    private func portraitSlider(_ title: String, _ parameter: WritableKeyPath<AdjustmentParameters, Double>,
-                                in range: ClosedRange<Double>) -> some View {
-        ValueSlider(title: title, value: Binding(get: {
+    private func portraitSliderRow(_ title: String, _ parameter: WritableKeyPath<AdjustmentParameters, Double>,
+                                   in range: ClosedRange<Double>, overlayRegion: String, overlayHelp: String, disabled: Bool) -> some View {
+        let showingOverlay = store.overlay == overlayRegion
+        let binding = Binding<Double>(get: {
             store.current?.parameters[keyPath: parameter] ?? 0
         }, set: { value in
             if !store.overlay.isEmpty { store.showLocalOverlay(nil) }
             store.beginEditing(title)
             store.update { $0[keyPath: parameter] = value; $0.enabled["portrait"] = true }
-        }), range: range, reset: 0, display: {
-            String(format: range.lowerBound < 0 ? "%+.0f%%" : "%.0f%%", $0 * 100)
-        }, onEnd: store.finishEditing)
-    }
-
-    private func portraitOverlay(_ title: String, region: String) -> some View {
-        Toggle(title, isOn: Binding(get: { store.overlay == region }, set: { visible in
-            store.showOriginal = false
-            store.splitCompare = false
-            store.showLocalOverlay(visible ? region : nil)
-        }))
+        })
+        return HStack(spacing: 7) {
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(disabled ? Color.white.opacity(0.34) : Color.white.opacity(0.84))
+                .lineLimit(1)
+                .frame(width: 74, alignment: .leading)
+                .onTapGesture(count: 2) {
+                    guard !disabled else { return }
+                    binding.wrappedValue = 0
+                    store.finishEditing()
+                }
+                .help("双击复位「\(title)」")
+            ProSliderTrack(value: binding, range: range, title: title, reset: 0, onEnd: store.finishEditing)
+                .accessibilityLabel(title)
+                .disabled(disabled)
+                .opacity(disabled ? 0.42 : 1)
+            Text(String(format: range.lowerBound < 0 ? "%+.0f%%" : "%.0f%%", binding.wrappedValue * 100))
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(disabled ? Color.white.opacity(0.30) : Color.white.opacity(0.58))
+                .lineLimit(1)
+                .frame(width: 44, alignment: .trailing)
+            Button {
+                store.showOriginal = false
+                store.splitCompare = false
+                store.showLocalOverlay(showingOverlay ? nil : overlayRegion)
+            } label: {
+                Image(systemName: showingOverlay ? "eye.fill" : "eye")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(showingOverlay ? Color.white : Color.white.opacity(disabled ? 0.24 : 0.56))
+                    .frame(width: 24, height: 24)
+                    .background(showingOverlay ? Color(red: 0.22, green: 0.54, blue: 0.96).opacity(0.75) : Color.white.opacity(0.06), in: Circle())
+                    .overlay(Circle().strokeBorder(showingOverlay ? Color.white.opacity(0.28) : Color.white.opacity(0.08), lineWidth: 0.65))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(disabled)
+            .help(overlayHelp)
+            .accessibilityLabel(overlayHelp)
+        }
     }
 
     // MARK: 风格
@@ -583,10 +638,20 @@ struct AdjustPanel: View {
     // MARK: 局部
 
     private var regionSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("局部调整").font(.headline)
-                Spacer()
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 8) {
+                Image(systemName: "square.on.circle")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(ToolAccent.blue.text)
+                    .frame(width: 26, height: 26)
+                    .background(ToolAccent.blue.text.opacity(0.15), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("局部调整").font(.system(size: 13, weight: .semibold))
+                    Text("悬停预览遮罩 · 点击单独调色，也可直接点照片")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
             }
             .task(id: store.current?.assetID) {
                 // 导入后 current 可能还没 ready，activate 时拿不到分析；面板出现时补一次。
@@ -599,33 +664,27 @@ struct AdjustPanel: View {
             }
             if let error = store.analysisError, store.analysis == nil {
                 Text("区域识别未完成：\(error)").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Button("重新识别") { store.loadAnalysis() }
+                Button("重新识别") { store.loadAnalysis() }.buttonStyle(MatteActionStyle())
             } else if store.analysis == nil && availableRegions.isEmpty {
                 // 转圈只表示「真有一次识别在路上」。问过、没在跑、也没有结果时给个重试，
                 // 否则一旦哪一步把结果清空了，这里就会永远转下去。
                 if store.analysisNeedsRetry {
                     HStack(spacing: 8) {
                         Text("区域识别没有完成。").font(.callout).foregroundStyle(.secondary)
-                        Button("重新识别") { store.loadAnalysis() }.controlSize(.small)
+                        Button("重新识别") { store.loadAnalysis() }.buttonStyle(MatteActionStyle())
                     }
                 } else {
                     HStack { ProgressView().controlSize(.small); Text("正在识别画面区域…").font(.callout).foregroundStyle(.secondary) }
                 }
             } else if availableRegions.isEmpty {
-                if !store.canEditPortrait {
-                    Text("没有识别到可单独调整的区域。可以使用选区工具手动选择，或调整整张照片。")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
+                Text("没有识别到可单独调整的语义区域，可在画面直接点选或使用选区工具。")
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("悬停按钮即可在照片上预览精准遮罩，点击后单独调整；也可以直接点选照片。")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 regionChips(selected: nil)
             }
-            if !store.grid && store.canEditPortrait {
-                Button("人像精修", systemImage: "person.crop.circle") { store.openPortraitControls() }
-                    .accessibilityIdentifier("portrait-retouch")
-            }
         }
+        .padding(13)
+        .appleGlassCard(cornerRadius: 14)
     }
 
     private func regionChips(selected: String?) -> some View {
@@ -642,11 +701,11 @@ struct AdjustPanel: View {
                             .frame(width: 26, height: 26)
                             .background(
                                 isSelected ? Color.white.opacity(0.18) : tint.opacity(0.15),
-                                in: RoundedRectangle(cornerRadius: 6.5)
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                             )
                         Text(regionTitle(region))
-                            .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? Color.white : Color(white: 0.90))
+                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.90))
                             .lineLimit(1)
                         Spacer(minLength: 0)
                         if edited {
@@ -654,21 +713,21 @@ struct AdjustPanel: View {
                         }
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(isSelected ? Color.white.opacity(0.75) : Color(white: 0.48))
+                            .foregroundStyle(isSelected ? Color.white.opacity(0.75) : Color.white.opacity(0.45))
                     }
-                    .padding(.horizontal, 10).frame(height: 42).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10).frame(height: 40).frame(maxWidth: .infinity, alignment: .leading)
                     .background {
                         if isSelected {
-                            RoundedRectangle(cornerRadius: 9).fill(ToolAccent.blue.fill)
+                            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(ToolAccent.blue.fill)
                         } else {
-                            RoundedRectangle(cornerRadius: 9).fill(Color(white: 0.195))
+                            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.06))
                         }
                     }
                     .overlay(
-                        RoundedRectangle(cornerRadius: 9)
-                            .stroke(isSelected ? ToolAccent.blue.border.opacity(0.85) : Color.white.opacity(0.07), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(isSelected ? ToolAccent.blue.border.opacity(0.85) : Color.white.opacity(0.10), lineWidth: 0.8)
                     )
-                    .contentShape(RoundedRectangle(cornerRadius: 9))
+                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }.buttonStyle(.plain)
                     .onHover { inside in
                         if inside {

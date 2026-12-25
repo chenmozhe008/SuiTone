@@ -20,6 +20,8 @@ struct FilmstripView: View {
                     .help("选择要带给其余所选照片的设置（⇧⌘S）")
                 Button("匹配曝光") { store.matchExposure() }.buttonStyle(MatteActionStyle()).disabled(store.controlsBlocked)
                     .help("以当前照片为参照，拉齐所选照片的曝光")
+                Button("移除所选…") { store.requestRemoveSelectedPhotos() }.buttonStyle(MatteActionStyle()).disabled(store.controlsBlocked || store.chatting)
+                    .help("从当前图集移除所选照片（保留原文件，⌘⌫）")
             } else {
                 Text("当前 1 张").foregroundStyle(.secondary)
             }
@@ -143,12 +145,16 @@ struct PhotoMarkMenu: View {
         store.mark(picked: picked, excluded: excluded)
     }
     var body: some View {
+        let removeSelectedBatch = store.selectedIDs.count > 1 && store.selectedIDs.contains(photo.id)
         Button("留用（P）") { mark(picked: true, excluded: false) }
         Button("排除（X）") { mark(picked: false, excluded: true) }
         Button("取消标记（U）") { mark(picked: false, excluded: false) }
         Divider()
-        Button("从图集移除（保留原文件）") { store.removePhotoFromAlbum(photo.id) }
-            .disabled(store.controlsBlocked)
+        Button(removeSelectedBatch ? "从图集移除所选 \(store.selectedIDs.count) 张…" : "从图集移除（保留原文件）…", role: .destructive) {
+            if removeSelectedBatch { store.requestRemoveSelectedPhotos() }
+            else { store.requestRemovePhotos([photo.id]) }
+        }
+            .disabled(store.controlsBlocked || store.chatting)
     }
 }
 

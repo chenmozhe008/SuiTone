@@ -81,8 +81,12 @@ struct WorkspaceKeyCatcher: NSViewRepresentable {
                 return false
             }
             guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
-            // 光标在输入框／对话框里：有文字时归文字处理；输入框为空且按 ←/→ 时仍允许切换照片。
+            // 光标在可见输入框／对话框里：有文字时归文字处理；输入框已隐藏、或输入框为空且按 ←/→ 时仍允许全局键生效。
             if let responder = event.window?.firstResponder ?? NSApp.keyWindow?.firstResponder {
+                let isHiddenEditor: Bool = {
+                    if let view = responder as? NSView { return view.isHiddenOrHasHiddenAncestor }
+                    return false
+                }()
                 let isEmptyArrow: Bool = {
                     guard event.keyCode == 123 || event.keyCode == 124,
                           NSApp.keyWindow?.attachedSheet == nil else { return false }
@@ -90,7 +94,7 @@ struct WorkspaceKeyCatcher: NSViewRepresentable {
                     if let tf = responder as? NSTextField { return tf.stringValue.isEmpty }
                     return false
                 }()
-                if !isEmptyArrow && (responder is NSTextView || responder is NSTextField) { return false }
+                if !isHiddenEditor && !isEmptyArrow && (responder is NSTextView || responder is NSTextField) { return false }
             }
             // 放大画布后按住空格：临时切换抓手拖动画布（PS / Lightroom 手感）。
             if event.keyCode == 49, NSApp.keyWindow?.attachedSheet == nil, store.canvasZoom > 1.05, store.sharpDetailPoint == nil {
@@ -115,12 +119,15 @@ struct WorkspaceKeyCatcher: NSViewRepresentable {
             case 124: if !store.stepVariant(1) { store.stepPhoto(1) }; return true     // →
             case 51, 117:
                 guard NSApp.keyWindow?.attachedSheet == nil, !store.controlsBlocked else { return false }
-                if store.annotationEditingEnabled, let index = store.activeAnnotationIndex,
-                   store.aiAnnotations.indices.contains(index), store.aiAnnotations[index].kind == "text" {
+                if let markIndex = store.selectedMarkIndex, store.selectionParts.indices.contains(markIndex) {
+                    store.deleteSelectedMark()
+                    return true
+                }
+                if let index = store.activeAnnotationIndex, store.aiAnnotations.indices.contains(index) {
                     store.deleteActiveAnnotationText()
                     return true
                 }
-                // 退格键仅撤销选区/删文字批注，绝不静默删照片（移出图集改用 ⌘⌫ 或右键）。
+                // 退格键仅删除选中的标记/批注或最后一笔选区，绝不静默删照片（移出图集改用 ⌘⌫ 或右键）。
                 return store.deleteLastSelectionPart()
             case 53:
                 // Esc：确认卡片挂着时归卡片自己处理，别在这里抢。
