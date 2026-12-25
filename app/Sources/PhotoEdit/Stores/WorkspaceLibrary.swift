@@ -100,7 +100,9 @@ extension WorkspaceStore {
         guard let data = try? Data(contentsOf: libraryPath) else { return }
         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
         guard let saved = try? decoder.decode([LibraryAlbum].self, from: data) else { return }
-        albums = saved.sorted { $0.updatedAt > $1.updatedAt }
+        let nonEmpty = saved.filter { !$0.photos.isEmpty }
+        albums = nonEmpty.sorted { $0.updatedAt > $1.updatedAt }
+        if nonEmpty.count != saved.count { writeLibrary() }
     }
 
     /// 写盘（原子替换）。图集最多几十个、每张照片只有参数，文件很小，直接覆盖不会卡。
@@ -235,7 +237,8 @@ extension WorkspaceStore {
                     guard let saved = savedByPath[item.path] else { continue }
                     struct Restored: Decodable { var id: String; var params: AdjustmentParameters }
                     var restored: Restored?
-                    if !(saved.operations.isEmpty && saved.parameters.isOriginalLook) {
+                    // 仅当照片包含移除杂物／AI 生成等底图操作时才请求 /restore 重放；纯调色参数直接沿用，大幅缩短重开耗时。
+                    if !saved.operations.isEmpty {
                         restored = try? await engine.request("restore", body: ["path": item.path,
                                                                               "params": try EngineClient.object(saved.parameters),
                                                                               "operations": try saved.operations.map(EngineClient.object)])
@@ -277,11 +280,13 @@ extension WorkspaceStore {
     }
 
     func libraryWorkspaceState() -> LibraryWorkspaceState {
-        LibraryWorkspaceState(photos: photos, album: currentAlbum, selectedIDs: selectedIDs,
-            currentID: currentID, steps: albumSteps, activeStepID: activeStepID, grid: grid)
+        LibraryWorkspaceState(photos: photos, albums: albums, album: currentAlbum, currentAlbumID: currentAlbumID,
+            selectedIDs: selectedIDs, currentID: currentID, steps: albumSteps, activeStepID: activeStepID, grid: grid)
     }
 
     func restoreLibraryWorkspace(_ state: LibraryWorkspaceState) {
+        albums = state.albums
+        currentAlbumID = state.currentAlbumID
         photos = state.photos
         if let album = state.album, let index = albums.firstIndex(where: { $0.id == album.id }) { albums[index] = album }
         albumSteps = state.steps; activeStepID = state.activeStepID
@@ -290,38 +295,171 @@ extension WorkspaceStore {
         scheduleLibrarySave()
     }
 
-    /// 只移除当前图集中的条目，不对原文件执行任何磁盘操作。
+    /// 请求确认移除指定图集（快捷键、右键、悬停 × 统一走这里）。
+    func requestRemoveAlbum(_ album: LibraryAlbum) {
+        guard !controlsBlocked else { return }
+        guard album.id != currentAlbumID || !chatting else {
+            status = "当前图集正在调色，可先停止对话"; return
+        }
+        pendingRemoval = .album(album)
+    }
+
+    /// 请求确认从当前图集移除指定一张或多张照片。
+    func requestRemovePhotos(_ ids: [String]) {
+        guard !controlsBlocked else { return }
+        guard !chatting else {
+            status = "当前图集正在调色，可先停止对话"; return
+        }
+        let idSet = Set(ids)
+        let matched = photos.filter { idSet.contains($0.id) }
+        guard !matched.isEmpty else { return }
+        let matchedPaths = Set(matched.map { $0.imported.path })
+        let remainingInAlbum: Int = {
+            if let album = currentAlbum {
+                return album.photos.filter { !matchedPaths.contains($0.path) }.count
+            }
+            return photos.count - matched.count
+        }()
+        pendingRemoval = .photos(
+            ids: matched.map(\.id),
+            names: matched.map { $0.imported.name },
+            albumTitle: currentAlbum?.title ?? "当前图集",
+            emptiesAlbum: remainingInAlbum == 0 && currentAlbumID != nil
+        )
+    }
+
+    /// 快捷键 ⌘⌫ 或多选条「移除所选」统一入口：多选时移除全部所选，单选时移除当前照片；若当前图集无照片则移除该图集。
+    func requestRemoveSelectedPhotos() {
+        let orderedSelected = photos.filter { selectedIDs.contains($0.id) }.map(\.id)
+        if !orderedSelected.isEmpty {
+            requestRemovePhotos(orderedSelected)
+        } else if let id = currentID {
+            requestRemovePhotos([id])
+        } else if let album = currentAlbum {
+            requestRemoveAlbum(album)
+        }
+    }
+
+    /// 执行已确认的破坏性操作（统一走高对比度确认框后触发）。
+    func confirmPendingRemoval() {
+        guard let item = pendingRemoval else { return }
+        pendingRemoval = nil
+        switch item {
+        case .album(let album):
+            removeAlbumWithUndo(album.id)
+        case .photos(let ids, _, _, _):
+            removePhotosFromAlbum(ids)
+        case .clearChat:
+            clearCurrentChat()
+        case .clearHistory:
+            clearSteps()
+        case .resetOriginal:
+            resetToOriginal()
+        }
+    }
+
+    func requestResetToOriginal() {
+        guard !targets.isEmpty, !controlsBlocked else { return }
+        pendingRemoval = .resetOriginal(count: targets.count)
+    }
+
+    func requestClearCurrentChat() {
+        guard !chatMessages.isEmpty, !chatting else { return }
+        pendingRemoval = .clearChat
+    }
+
+    func requestClearHistory() {
+        guard !albumSteps.isEmpty else { return }
+        pendingRemoval = .clearHistory
+    }
+
+    /// 只移除当前图集中的单张照片，不对原文件执行任何磁盘操作。
     func removePhotoFromAlbum(_ id: String) {
-        guard !controlsBlocked, let position = photos.firstIndex(where: { $0.id == id }) else { return }
+        removePhotosFromAlbum([id])
+    }
+
+    /// 只移除当前图集中的一张或多张照片（一次操作记一条撤销记录）；若移除后图集已空，一并从列表移出并支持 ⌘Z 完整撤销。
+    func removePhotosFromAlbum(_ ids: [String]) {
+        guard !controlsBlocked else { return }
+        let idSet = Set(ids)
+        guard let firstPosition = photos.firstIndex(where: { idSet.contains($0.id) }) else { return }
+        let removedPhotos = photos.filter { idSet.contains($0.id) }
+        let removedPaths = Set(removedPhotos.map { $0.imported.path })
         finishEditing()
         syncAlbum()
         let before = libraryWorkspaceState()
-        let path = photos[position].imported.path
+        var removedEmptyAlbumTitle: String?
         if let index = albums.firstIndex(where: { $0.id == currentAlbumID }) {
-            albums[index].photos.removeAll { $0.path == path }
+            albums[index].photos.removeAll { removedPaths.contains($0.path) }
             albums[index].cover = albums[index].photos.first?.path
             albums[index].updatedAt = Date()
+            if albums[index].photos.isEmpty {
+                removedEmptyAlbumTitle = albums[index].title
+                albums.remove(at: index)
+            }
         }
         albumSteps = albumSteps.compactMap { step in
             var copy = step
-            copy.states = copy.states.filter { $0.value.path != path }
+            copy.states = copy.states.filter { !removedPaths.contains($0.value.path) }
             return copy.states.isEmpty ? nil : copy
         }
-        photos.remove(at: position)
-        selectedIDs.remove(id)
+        photos.removeAll { idSet.contains($0.id) }
+        selectedIDs.subtract(idSet)
         redoChanges = []
-        if currentID == id {
-            let next = photos.isEmpty ? nil : photos[min(position, photos.count - 1)].id
-            selectedIDs = next.map { Set([$0]) } ?? []
-            activate(next)
+        if removedEmptyAlbumTitle != nil {
+            currentAlbumID = nil
+            albumSteps = []
+            activeStepID = nil
+            currentID = nil
+            selectedIDs = []
+            resetAlbumConversation()
+            clearAnalysis("移除空图集"); overlay = ""; grid = false
+        } else {
+            if let cur = currentID, idSet.contains(cur) {
+                let next = photos.isEmpty ? nil : photos[min(firstPosition, photos.count - 1)].id
+                selectedIDs = next.map { Set([$0]) } ?? []
+                activate(next)
+            } else if selectedIDs.isEmpty, let cur = currentID {
+                selectedIDs = [cur]
+            }
+            if let index = albums.firstIndex(where: { $0.id == currentAlbumID }) { albums[index].steps = albumSteps }
+            syncAlbum()
         }
-        if let index = albums.firstIndex(where: { $0.id == currentAlbumID }) { albums[index].steps = albumSteps }
-        syncAlbum(); scheduleLibrarySave()
-        var change = WorkspaceChange(label: "从图集移除照片", before: [:], after: [:])
+        writeLibrary()
+        let count = removedPhotos.count
+        let label = removedEmptyAlbumTitle.map { "移除图集「\($0)」" }
+            ?? (count > 1 ? "从图集移除 \(count) 张照片" : "从图集移除照片")
+        var change = WorkspaceChange(label: label, before: [:], after: [:])
         change.libraryBefore = before; change.libraryAfter = libraryWorkspaceState()
         undoChanges.append(change)
         if undoChanges.count > 100 { undoChanges.removeFirst() }
-        status = "已从图集移除照片 · ⌘Z 可撤销 · 原文件保留"
+        status = removedEmptyAlbumTitle.map { "已移除图集「\($0)」· ⌘Z 可撤销 · 原文件保留" }
+            ?? (count > 1 ? "已从图集移除 \(count) 张照片 · ⌘Z 可撤销 · 原文件保留" : "已从图集移除照片 · ⌘Z 可撤销 · 原文件保留")
+    }
+
+    /// 快捷键（⇧⌘⌫）移除整个图集：只移出列表不删磁盘原图，且支持 ⌘Z 完整撤销。
+    func removeAlbumWithUndo(_ id: String) {
+        guard !controlsBlocked, id != currentAlbumID || !chatting else {
+            status = "当前图集正在调色，可先停止对话"; return
+        }
+        guard let album = albums.first(where: { $0.id == id }) else { return }
+        finishEditing()
+        syncAlbum()
+        let before = libraryWorkspaceState()
+        albums.removeAll { $0.id == id }
+        redoChanges = []
+        if currentAlbumID == id {
+            currentAlbumID = nil; albumSteps = []
+            photos = []; references = []; selectedIDs = []; currentID = nil
+            resetAlbumConversation()
+            clearAnalysis("移除图集"); overlay = ""; activeStepID = nil; grid = false
+        }
+        writeLibrary()
+        var change = WorkspaceChange(label: "移除图集「\(album.title)」", before: [:], after: [:])
+        change.libraryBefore = before; change.libraryAfter = libraryWorkspaceState()
+        undoChanges.append(change)
+        if undoChanges.count > 100 { undoChanges.removeFirst() }
+        status = "已移除图集「\(album.title)」· ⌘Z 可撤销 · 原文件保留"
     }
 
     /// 删除一个图集：只删记录，不动磁盘上的照片。

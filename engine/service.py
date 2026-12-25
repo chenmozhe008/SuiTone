@@ -31,6 +31,7 @@ DEFAULTS = dict(water=[54., -17., -7.], water_var=.6, dehaze_amt=1., sky_hue=-10
                 autumn=.25, black_white=.5, contrast=1., exposure=0., saturation=1.,
                 skin_protect=True, smooth=0., bright=0., face_light=0., skin_deyellow=0., skin_rosy=0.,
                 skin_spot_fade=0., group_face_balance=0.,
+                portrait_zones={}, portrait_shape={},
                 match_strength=1., skin_match=None, enabled={}, regions={},auto_dehaze=True,
                 white_balance_version=1,color_density=0.,highlight_roll_off=0.,lut_id='',lut_strength=1.,
                 temperature=0.,tint=0.,highlights=0.,shadows=0.,effect_strength=1.,
@@ -200,6 +201,20 @@ def parameters(raw):
     for name, values in p['local'].items():
         if not isinstance(values, dict) or set(values)-set(LOCAL_FIELDS):raise ValueError('局部参数格式不正确')
         for key, value in values.items():number(value, *LOCAL_FIELDS[key])
+    if not isinstance(p['portrait_zones'], dict) or set(p['portrait_zones']) - {'smooth','spots','under_eye','folds','shine','eye','teeth'}:
+        raise ValueError('本机人像精修参数格式不正确')
+    clean_zones = {}
+    for k, v in p['portrait_zones'].items():
+        number(v, 0, 1)
+        if float(v) > 1e-4: clean_zones[k] = float(v)
+    p['portrait_zones'] = clean_zones
+    if not isinstance(p['portrait_shape'], dict) or set(p['portrait_shape']) - {'slim','chin','eye'}:
+        raise ValueError('本机人像塑形参数格式不正确')
+    clean_shape = {}
+    for k, v in p['portrait_shape'].items():
+        number(v, 0, 1)
+        if float(v) > 1e-4: clean_shape[k] = float(v)
+    p['portrait_shape'] = clean_shape
     if p['rotation'] % 90: raise ValueError('旋转角度只能是 90 度的整数倍')
     if p['flip'] not in ('', 'h', 'v'): raise ValueError('翻转方式无效')
     if not isinstance(p['rotation_expanded'], bool): raise ValueError('旋转裁切格式无效')
@@ -292,14 +307,12 @@ def antialiased_outline(inside,width,fill=None):
     out_d=cv2.distanceTransform(1-inside_u8,cv2.DIST_L2,5)
     in_d=cv2.distanceTransform(inside_u8,cv2.DIST_L2,5)
     signed=out_d-in_d
-    half=max(.75,width/2)
-    # 完全亮度带覆盖到 |d|<=half，再往外 1px 渐隐：线宽是偶数时边界正好卡在两像素中间，
-    # 不放宽这半像素，白线峰值只有一半透明度，看着发灰。
-    ring=np.clip(half+1-np.abs(signed),0,1)
-    halo=np.clip(half+3-np.abs(signed),0,1)-ring
-    # 平滑二值遮罩产生的像素台阶，只影响屏幕叠加层，不改变实际选区。
-    ring=np.clip(cv2.GaussianBlur(ring,(0,0),sigmaX=max(.8,width*.25))*1.25,0,1)
-    halo=cv2.GaussianBlur(halo,(0,0),sigmaX=max(.8,width*.25))
+    half=max(.6,width/2)
+    ring=np.clip(half+.8-np.abs(signed),0,1)
+    halo=np.clip(half+2.0-np.abs(signed),0,1)-ring
+    # 轻微平滑二值锯齿，保持边缘利落不发虚。
+    ring=np.clip(cv2.GaussianBlur(ring,(0,0),sigmaX=0.45)*1.15,0,1)
+    halo=cv2.GaussianBlur(halo,(0,0),sigmaX=0.5)
     layers=[]
     if fill is not None:
         # 填充只在区域内、边界内侧半像素淡出；in_d 在区域外是 0，不能用 +0.5，
@@ -373,6 +386,7 @@ class Engine:
         segmentation.cache_dir = self.root/'tmp/app-cache/segmentation'
         self.source_previews = PreviewCache(self.root/'tmp/app-cache/source-preview-hd')
         self.source_previews.prune()
+        self.repair_cache_dir = self.root/'tmp/app-cache/repair-v1'
         self.assets = {}
         self.import_locks = tuple(RLock() for _ in range(32))
         self.analyses = OrderedDict()
@@ -419,13 +433,21 @@ class Engine:
                 return asset,size,bits
             except Exception as exc:
                 return f'{path.name}：{exc}'
-        # 先并行解码 JPEG，再按选择顺序计算相似片；RAW 解码保留逐张峰值内存。
-        if len(candidates)>1 and all(p.suffix.lower() in {'.jpg','.jpeg'} for p in candidates):
+        # 非 RAW 图片（JPG/PNG/HEIC/WebP/TIFF）始终走 4 线程并行解码；RAW 仍逐张解码以控峰值内存。
+        parallel_exts = {'.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif', '.tif', '.tiff'}
+        fast_indices = [i for i, p in enumerate(candidates) if p.suffix.lower() in parallel_exts]
+        slow_indices = [i for i, p in enumerate(candidates) if p.suffix.lower() not in parallel_exts]
+        loaded = [None] * len(candidates)
+        if len(fast_indices) > 1:
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=4) as pool:
-                loaded=list(pool.map(load,candidates))
+                for idx, item in zip(fast_indices, pool.map(load, (candidates[i] for i in fast_indices))):
+                    loaded[idx] = item
         else:
-            loaded=map(load,candidates)
+            for idx in fast_indices:
+                loaded[idx] = load(candidates[idx])
+        for idx in slow_indices:
+            loaded[idx] = load(candidates[idx])
         for item in loaded:
             if isinstance(item,str):
                 errors.append(item);continue
@@ -442,7 +464,7 @@ class Engine:
     def import_one(self, path):
         stat = path.stat()
         fingerprint = (stat.st_size, stat.st_mtime_ns)
-        identity = source_identity(stat) if path.suffix.lower() in {'.jpg','.jpeg'} else None
+        identity = source_identity(stat)
         key = sha256(str(path).encode()+str(identity or fingerprint).encode()).hexdigest()[:24]
         with self.import_locks[int(key[:2],16) % len(self.import_locks)]:
             if key in self.assets:
@@ -452,13 +474,14 @@ class Engine:
     def prepare_import(self, path, key, fingerprint, identity):
         preview = self.folder/(key+'-source.png')
         thumb = self.folder/(key+'-thumb.jpg')
+        candidate_pixels = self.folder/(key+'-pixels.npy')
         entry = self.source_previews.entry(path, identity) if identity is not None else None
         cached = False
         if entry is not None and entry.is_dir():
             # Check that the existing original can still be opened before using its cached image.
             with path.open('rb'):
-                cached = self.source_previews.restore(entry, preview, thumb)
-        pixels_path=None
+                cached = self.source_previews.restore(entry, preview, thumb, pixels=candidate_pixels)
+        pixels_path = candidate_pixels if (cached and candidate_pixels.is_file()) else None
         digest = self.source_previews.read_digest(entry) if cached else None
         try:
             if not cached:
@@ -468,7 +491,7 @@ class Engine:
                 im.thumbnail((200,160))
                 save_new(im, thumb)
                 if pixels is not None:
-                    pixels_path=self.folder/(key+'-pixels.npy')
+                    pixels_path=candidate_pixels
                     with pixels_path.open('xb') as handle: np.save(handle,pixels)
             if identity is not None:
                 if not cached:
@@ -481,7 +504,7 @@ class Engine:
                     output.unlink(missing_ok=True)
             raise
         if entry is not None and not cached:
-            self.source_previews.store(entry, preview, thumb, digest)
+            self.source_previews.store(entry, preview, thumb, digest, pixels=pixels_path)
         asset = Asset(key,path,preview,preview,thumb,fingerprint,pixels_path=pixels_path,
                       source_identity=identity,source_digest=digest)
         self.assets[key] = asset
@@ -697,6 +720,12 @@ class Engine:
             self.color_previews[color_key] = image
             while len(self.color_previews) > 4: self.color_previews.popitem(last=False)
         image=geometry_module.apply(image,p)
+        if p['portrait_zones'] or p['portrait_shape']:
+            import portrait_studio
+            geo_key = (p['rotation'], p['angle'], p['flip'], tuple(p['crop']) if p['crop'] else None, p['rotation_expanded'])
+            studio_geo_key = ('geo', key, quality['denoise'], quality['scale'], a.image.size, geo_key)
+            image = portrait_studio.apply_studio(image, p['portrait_zones'], p['portrait_shape'],
+                                                 fast=interactive, cache_key=studio_geo_key, color_tag=color_key)
         if interactive:
             path=self.folder/(uuid4().hex+'.jpg'); save_new(image,path,quality=86)
         else:
@@ -762,29 +791,70 @@ class Engine:
         source,_=self.analysis(key)
         return recommend(source)
 
+    def _repair_cache_key(self, asset, operation):
+        src_digest = asset.source_digest if not asset.operations else None
+        if not src_digest:
+            src_digest = source_digest(asset.image_path)
+        payload = json.dumps({'v': 1, 'src': src_digest, 'op': operation}, sort_keys=True, separators=(',', ':'))
+        return sha256(payload.encode('utf-8')).hexdigest()[:32]
+
     def remove(self, key, box, classes=None, keep=None, strokes=None, radius=None, polygon=None, point=None, parts=None,
                repair_view=None):
         repair_input(box,classes,keep);shape_input(strokes,radius,polygon,point);parts_input(parts)
         if repair_view is not None:checked_geometry(repair_view)
-        from inpaint import remove
         asset=self.asset(key)
-        with Image.open(asset.image_path) as im:
-            image,mask=remove(im,box=tuple(box),classes=classes,keep=keep,strokes=strokes,radius=radius,
-                              polygon=polygon,point=point,parts=parts,repair_view=repair_view)
-        if not (np.asarray(mask)>127).any():
-            raise ValueError('选区里没有找到要去掉的东西。请查看选区，或换一种选法。')
+        operation={k:v for k,v in dict(box=box,classes=classes,keep=keep,strokes=strokes,radius=radius,
+                                      polygon=polygon,point=point,parts=parts,repair_view=repair_view).items()
+                   if v is not None or k=='box'}
+        cache_entry = None
+        try:
+            cache_entry = self.repair_cache_dir / self._repair_cache_key(asset, operation)
+        except OSError:
+            cache_entry = None
         new_key=uuid4().hex
-        path=self.folder/(new_key+'-source.png'); save_new(image,path)
-        mask_path=self.folder/(new_key+'-repair-mask.png'); mask.save(mask_path)
+        path=self.folder/(new_key+'-source.png')
+        mask_path=self.folder/(new_key+'-repair-mask.png')
+        cached_hit = False
+        if cache_entry is not None and (cache_entry / 'result.png').is_file() and (cache_entry / 'mask.png').is_file():
+            try:
+                os.link(cache_entry / 'result.png', path)
+                os.link(cache_entry / 'mask.png', mask_path)
+                with Image.open(path) as probe_img:
+                    probe_img.load()
+                    image = probe_img.copy()
+                with Image.open(mask_path) as probe_mask:
+                    probe_mask.load()
+                    mask = probe_mask.copy()
+                cached_hit = True
+            except Exception:
+                path.unlink(missing_ok=True)
+                mask_path.unlink(missing_ok=True)
+                cached_hit = False
+        if not cached_hit:
+            from inpaint import remove
+            with Image.open(asset.image_path) as im:
+                image,mask=remove(im,box=tuple(box),classes=classes,keep=keep,strokes=strokes,radius=radius,
+                                  polygon=polygon,point=point,parts=parts,repair_view=repair_view)
+            if not (np.asarray(mask)>127).any():
+                raise ValueError('选区里没有找到要去掉的东西。请查看选区，或换一种选法。')
+            save_new(image,path)
+            mask.save(mask_path)
+            if cache_entry is not None:
+                try:
+                    self.repair_cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    from tempfile import TemporaryDirectory
+                    with TemporaryDirectory(prefix='repair-', dir=self.folder) as staging:
+                        os.link(path, os.path.join(staging, 'result.png'))
+                        os.link(mask_path, os.path.join(staging, 'mask.png'))
+                        os.rename(staging, cache_entry)
+                except OSError:
+                    pass
         pixels_path=None
         if asset.pixels_path:
             pixels=np.load(asset.pixels_path)
             pixels=np.where((np.asarray(mask)>0)[...,None],np.asarray(image,np.float32)/255,pixels)
             pixels_path=self.folder/(new_key+'-pixels.npy')
             with pixels_path.open('xb') as handle:np.save(handle,pixels)
-        operation={k:v for k,v in dict(box=box,classes=classes,keep=keep,strokes=strokes,radius=radius,
-                                      polygon=polygon,point=point,parts=parts,repair_view=repair_view).items()
-                   if v is not None or k=='box'}
         self.assets[new_key]=replace(asset,id=new_key,image_path=path,operations=asset.operations+[operation],pixels_path=pixels_path)
         return dict(id=new_key,source=str(path),mask=str(mask_path))
 
@@ -887,15 +957,26 @@ class Engine:
         except ValueError:raise
         except Exception:raise ValueError('生成结果不是有效的图片') from None
         self.generated_dir.mkdir(parents=True,exist_ok=True)
-        from io import BytesIO
-        buffer=BytesIO();image.save(buffer,'PNG')
-        stored=self.generated_dir/(sha256(buffer.getvalue()).hexdigest()[:32]+'.png')
-        if not stored.exists():
-            temporary=stored.with_name(stored.stem+'-'+uuid4().hex+'.png');temporary.write_bytes(buffer.getvalue());os.replace(temporary,stored)
+        already_stored = source.parent == self.generated_dir.resolve() and source.suffix.lower() == '.png'
+        if already_stored:
+            stored = self.generated_dir / source.name
+        else:
+            from io import BytesIO
+            buffer=BytesIO();image.save(buffer,'PNG')
+            stored=self.generated_dir/(sha256(buffer.getvalue()).hexdigest()[:32]+'.png')
+            if not stored.exists():
+                temporary=stored.with_name(stored.stem+'-'+uuid4().hex+'.png');temporary.write_bytes(buffer.getvalue());os.replace(temporary,stored)
         preview_edge = max(1200, min(2400, int(os.environ.get('SUITONE_PREVIEW_EDGE', '1800') or 1800)))
-        working=_generated_display_image(image);working.thumbnail((preview_edge,preview_edge),Image.Resampling.LANCZOS)
         new_key=uuid4().hex
-        path=self.folder/(new_key+'-source.png');save_new(working,path)
+        path=self.folder/(new_key+'-source.png')
+        if already_stored and not transparent and max(image.size) <= preview_edge:
+            try:
+                os.link(stored, path)
+            except OSError:
+                save_new(_generated_display_image(image), path)
+        else:
+            working=_generated_display_image(image);working.thumbnail((preview_edge,preview_edge),Image.Resampling.LANCZOS)
+            save_new(working,path)
         operation=dict(box=[0.,0.,1.,1.],generated=str(stored))
         self.assets[new_key]=replace(asset,id=new_key,image_path=path,operations=asset.operations+[operation],pixels_path=None)
         return dict(id=new_key,source=str(path),stored=str(stored),width=image.width,height=image.height)
@@ -930,10 +1011,13 @@ class Engine:
         if q['denoise'] or q['scale']!=1:
             from enhance import prepare_quality
             image,pixels=prepare_quality(image,pixels,**q)
-        if detail is not None and geometry.is_neutral(p):
+        if detail is not None and geometry.is_neutral(p) and not (p['portrait_zones'] or p['portrait_shape']):
             result=render_full(image,p,preview,pixels=pixels,box=self.detail_box(image.size,detail))
         else:
             result=geometry.apply(render_full(image,p,preview,pixels=pixels),p)
+            if p['portrait_zones'] or p['portrait_shape']:
+                import portrait_studio
+                result=portrait_studio.apply_studio(result,p['portrait_zones'],p['portrait_shape'],fast=False)
             if detail is not None: result=result.crop(self.detail_box(result.size,detail))
         suffix='-detail.png' if detail is not None else '-full.png'
         path=self.folder/(uuid4().hex+suffix);save_new(result,path)
@@ -1315,6 +1399,9 @@ class Engine:
             layers=export_output.psd16_layers(rendered,stages,p,settings,info)
         else:
             rendered=geometry_module.apply(rendered,p)
+            if p['portrait_zones'] or p['portrait_shape']:
+                import portrait_studio
+                rendered=portrait_studio.apply_studio(rendered,p['portrait_zones'],p['portrait_shape'],fast=False)
             rendered=export_output.resize(rendered,settings['long_edge'])
             rendered=export_output.sharpen(rendered,settings['sharpen'])
             if info is not None:
@@ -1543,6 +1630,15 @@ def serve(root, token, watch_stdin=True):
                     elif self.path=='/portrait-studio':
                         import portrait_studio
                         result=portrait_studio.process(engine,data)
+                    elif self.path=='/portrait-studio-preview':
+                        import portrait_studio
+                        result=portrait_studio.preview(engine,data)
+                    elif self.path=='/portrait-studio-warm':
+                        import portrait_studio
+                        result=portrait_studio.warm(engine,data)
+                    elif self.path=='/portrait-studio-overlay':
+                        import portrait_studio
+                        result=portrait_studio.overlay(engine,data)
                     elif self.path=='/adopt-generated': result=engine.adopt_generated(data['id'],data['path'])
                     elif self.path=='/render-full': result=engine.render_full_png(data['id'],data.get('params',{}),data.get('quality'))
                     elif self.path=='/export': result=engine.export(data['items'],data['destination'],data.get('options',{}),

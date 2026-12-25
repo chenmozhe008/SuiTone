@@ -19,15 +19,40 @@ extension View {
             .opacity(active ? 1 : 0)
             .allowsHitTesting(active)
             .accessibilityHidden(!active)
+            .zIndex(active ? 1 : 0)
+    }
+
+    /// 仅在当前激活的右栏页允许选中文本，避免隐藏页的 AppKit I-beam 光标区域穿透到「调整 / 人像」滑块上。
+    func inspectorTextSelection() -> some View {
+        modifier(InspectorTextSelectionModifier())
+    }
+}
+
+private struct InspectorTextSelectionModifier: ViewModifier {
+    @Environment(\.inspectorPanelActive) private var active
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if active {
+            content.textSelection(.enabled)
+        } else {
+            content.textSelection(.disabled)
+        }
     }
 }
 
 extension NSScrollView {
     func showInspectorEditor(_ active: Bool) {
-        // 隐藏编辑器本身，使 AppKit 撤销 I 形光标和追踪区，不拆视图、不重设文字或滚动位置。
-        guard let editor = documentView as? NSTextView, editor.isHidden != !active else { return }
-        editor.isHidden = !active
-        window?.invalidateCursorRects(for: editor)
+        // 同时隐藏容器与编辑器本身，彻底撤销 AppKit 的 I 形光标和追踪区，同时保留文字与滚动位置。
+        if isHidden != !active {
+            isHidden = !active
+            window?.invalidateCursorRects(for: self)
+        }
+        guard let editor = documentView as? NSTextView else { return }
+        if editor.isHidden != !active {
+            editor.isHidden = !active
+            window?.invalidateCursorRects(for: editor)
+        }
     }
 }
 

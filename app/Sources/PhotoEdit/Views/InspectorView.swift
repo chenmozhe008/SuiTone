@@ -77,7 +77,9 @@ struct InspectorView: View {
             }
         }.background(Color(white: 0.135))
             .onChange(of: store.inspectorTab) { old, tab in
+                NSCursor.arrow.set()
                 if tab != "adjust" {
+                    store.portraitStudioOverlayPath = nil
                     store.styleTileTask?.cancel()
                     store.styleFillTask?.cancel()
                     store.stopTargetedMix(); store.stopSharpDetail()
@@ -93,11 +95,9 @@ struct InspectorView: View {
                 if tab == "aiedit" {
                     store.grid = false
                     store.exitLayerScope()
-                    if !store.floatingEditLayers {
-                        store.openAISelection()
-                    } else {
-                        store.repairEnabled = false
-                    }
+                    store.selectionForAI = !store.floatingEditLayers
+                    // 切入 AI 改图时不强行锁亮绘制工具，点工具才开启、再点一次可关闭。
+                    store.repairEnabled = false
                     if !store.selectionParts.isEmpty, store.selectionOverlay == nil { store.refreshSelection() }
                 } else if isMain {
                     // 切回对话或调整时暂停画布标注，但保留已标好的标记，切回改图可接着用。

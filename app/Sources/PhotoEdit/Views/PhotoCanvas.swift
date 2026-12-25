@@ -10,6 +10,16 @@ struct PhotoCanvas: View {
     @State private var textMoveStart: [Double]?
     @State private var textMoveBefore: [AIAnnotation]?
     @State private var draggedTextIndex: Int?
+    @State private var draggedMarkIndex: Int?
+    @State private var resizedBoxCorner: String?
+    @State private var markMoveBefore: [SelectionPart]?
+    @State private var markMoveStart: SelectionPart?
+    @State private var livePartPreview: (index: Int, part: SelectionPart)?
+    @State private var draggedAnnotationIndex: Int?
+    @State private var draggedArrowEndpoint: Int?
+    @State private var annotationMoveBefore: [AIAnnotation]?
+    @State private var annotationMoveStart: AIAnnotation?
+    @State private var liveAnnotationPreview: (index: Int, item: AIAnnotation)?
     @FocusState private var focusedTextIndex: Int?
     /// 裁切拖动：按下时抓到的框和手柄，整段拖动沿用，不跟着重算
     @State private var cropStart: [Double]?
@@ -34,7 +44,7 @@ struct PhotoCanvas: View {
                 SharpDetailView(store: store, photo: photo, point: point)
             } else if let photo=store.current {
                 let ratio=displayRatio(photo)
-                let w=max(1,min(geometry.size.width-48,(geometry.size.height-48)*ratio))
+                let w=max(1,min(geometry.size.width-40,(geometry.size.height-28)*ratio))
                 let h=w/ratio
                 ZStack {
                     if store.inspectorTab == "cutout" && store.cutoutPreview != nil {
@@ -63,12 +73,17 @@ struct PhotoCanvas: View {
                             canvasLabel("调整后").opacity(store.splitPosition<0.92 ? 1 : 0)
                         }.frame(width:w,height:h,alignment:.top)
                     }
-                    // AI 改图页不画选区，但已经画好的选区要留着看得见：否则切回来不知道这次会改哪一块。
-                    if (store.repairEnabled || (store.floatingEditOpen || store.inspectorTab == "aiedit")), store.usesSelectionParts, store.repairDraft == nil, store.repairMaskOverlay == nil, let overlay = store.selectionOverlay {
+                    // AI 改图页的画笔/圈选/标记无减选时走 Retina 矢量层；只有含擦除或传统选区页才显示位图叠加层。
+                    if (store.repairEnabled || (store.floatingEditOpen || store.inspectorTab == "aiedit")),
+                       store.usesSelectionParts, !store.drawsVectorSelectionLocally,
+                       store.repairDraft == nil, store.repairMaskOverlay == nil, let overlay = store.selectionOverlay {
                         LocalPhoto(path: overlay).frame(width: w, height: h).allowsHitTesting(false)
                     }
+                    if store.drawsVectorSelectionLocally, store.repairDraft == nil, store.repairMaskOverlay == nil {
+                        vectorSelectionShapes(w: w, h: h)
+                    }
                     if store.usesSelectionParts, let b = store.selectionDraftBox {
-                        Rectangle().stroke(store.selectionSubtract ? Color.orange : .white, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                        Rectangle().stroke(store.selectionSubtract ? Color.orange : Color(red: 0.30, green: 0.88, blue: 1.0), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
                             .frame(width: w*(b[2]-b[0]), height: h*(b[3]-b[1])).position(x: w*(b[0]+b[2])/2, y: h*(b[1]+b[3])/2)
                             .allowsHitTesting(false)
                     }
@@ -78,24 +93,9 @@ struct PhotoCanvas: View {
                         annotationShapes(w: w, h: h)
                         annotationTextFields(w: w, h: h)
                     }
-                    // 每个标记钉一个编号，跟即梦一样：提示词里说「标记1」时，画面上能对上号。
-                    if store.supportsJimengSelection, (store.selectionForAI || (store.floatingEditOpen || store.inspectorTab == "aiedit")), store.repairDraft == nil {
-                        ForEach(Array(store.selectionParts.filter(\.isNumberedAIMarker).enumerated()), id: \.offset) { index, part in
-                            // 框的编号钉在左上角，不挡住框里的东西；点和画笔仍在中心。
-                            let anchor: CGPoint = part.box.map { b in
-                                CGPoint(x: min(max(b[0] * w + 11, 12), max(w - 12, 12)),
-                                        y: min(max(b[1] * h + 11, 12), max(h - 12, 12)))
-                            } ?? CGPoint(x: part.center[0] * w, y: part.center[1] * h)
-                            Text("\(index + 1)")
-                                .font(.system(size: 11, weight: .bold)).monospacedDigit()
-                                .foregroundStyle(Color(red: 0.03, green: 0.16, blue: 0.19))
-                                .frame(width: 19, height: 19)
-                                .background(Circle().fill(Color(red: 0.36, green: 0.9, blue: 1)))
-                                .overlay(Circle().stroke(.white.opacity(0.8), lineWidth: 1))
-                                .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
-                                .position(anchor)
-                                .allowsHitTesting(false)
-                        }
+                    // 编号角标 + 任意选中对象（标记 / 画笔 / 圈选 / 箭头 / 涂画 / 文字）的精致删除 × 按钮
+                    if (store.selectionForAI || store.floatingEditOpen || store.inspectorTab == "aiedit"), store.repairDraft == nil {
+                        canvasSelectionOverlays(w: w, h: h)
                     }
                     if store.inspectorTab == "adjust", store.localRegion != nil, store.overlay.isEmpty, !splitActive,
                        let outline = store.localOutline {
@@ -175,10 +175,81 @@ struct PhotoCanvas: View {
                     if store.inspectorTab == "crop" || store.layerCanvasEditable { return }
                     if drawingChatSelection { drawingChatSelection = false; return }
                     let tap=hypot(value.translation.width,value.translation.height)<4
+                    let canvasSize = CGSize(width: w, height: h)
                     let point=[Double(min(1,max(0,value.location.x/w))),Double(min(1,max(0,value.location.y/h)))]
-                    if store.annotationEditingEnabled && ["ink", "arrow", "text"].contains(store.repairTool) {
+                    // 拖完已有标记/选区对象（移动或角手柄缩放）：松手时一次性写回 store，避免拖动期间触发缩略图写盘与整树重绘。
+                    if let movedIndex = draggedMarkIndex {
+                        NSApp.keyWindow?.makeFirstResponder(nil)
+                        let wasResize = resizedBoxCorner != nil
+                        let committedPart = livePartPreview?.index == movedIndex ? livePartPreview?.part : nil
+                        draggedMarkIndex = nil
+                        resizedBoxCorner = nil
+                        livePartPreview = nil
+                        let before = markMoveBefore
+                        markMoveBefore = nil
+                        markMoveStart = nil
+                        if !tap, let committedPart, store.selectionParts.indices.contains(movedIndex) {
+                            store.selectionParts[movedIndex] = committedPart
+                        }
+                        store.selectMark(movedIndex)
+                        if !tap, let before {
+                            store.recordSelection(wasResize ? "调整标记范围" : "移动画布标记", before: before)
+                            store.refreshSelection()
+                        }
+                        return
+                    }
+                    // 拖完箭头/涂画批注（移动或调整端点）：松手时一次性写回 store 并记入撤销栈。
+                    if let movedAnnIdx = draggedAnnotationIndex {
+                        NSApp.keyWindow?.makeFirstResponder(nil)
+                        let wasEndpoint = draggedArrowEndpoint != nil
+                        let committedAnn = liveAnnotationPreview?.index == movedAnnIdx ? liveAnnotationPreview?.item : nil
+                        draggedAnnotationIndex = nil
+                        draggedArrowEndpoint = nil
+                        liveAnnotationPreview = nil
+                        let before = annotationMoveBefore
+                        annotationMoveBefore = nil
+                        annotationMoveStart = nil
+                        if !tap, let committedAnn, store.aiAnnotations.indices.contains(movedAnnIdx) {
+                            store.aiAnnotations[movedAnnIdx] = committedAnn
+                        }
+                        store.selectAnnotationText(movedAnnIdx)
+                        if !tap, let before {
+                            store.recordAnnotationChange(wasEndpoint ? "调整箭头" : "移动批注", before: before)
+                        }
+                        return
+                    }
+                    // 非绘制态下在 AI 改图页点击画布：点中任意已有对象（标记/画笔/圈选/涂画/箭头/文字）即选中，点空白取消选中。
+                    if !store.repairEnabled && (store.floatingEditOpen || store.inspectorTab == "aiedit") && store.repairDraft == nil {
+                        if let draggedIdx = draggedTextIndex {
+                            let committedText = liveAnnotationPreview?.index == draggedIdx ? liveAnnotationPreview?.item : nil
+                            liveAnnotationPreview = nil
+                            if !tap, let committedText, store.aiAnnotations.indices.contains(draggedIdx) {
+                                store.aiAnnotations[draggedIdx] = committedText
+                            }
+                            store.activeAnnotationIndex = draggedIdx
+                            if !tap, let before = textMoveBefore { store.recordAnnotationChange("移动文字", before: before) }
+                            draggedTextIndex = nil; textMoveStart = nil; textMoveBefore = nil
+                            textMouseDownCaptured = false; textMouseClickCount = 1
+                            return
+                        }
+                        if tap {
+                            NSApp.keyWindow?.makeFirstResponder(nil)
+                            if let hitText = AnnotationTextLayout.hitTest(value.startLocation, in: canvasSize, annotations: store.aiAnnotations) {
+                                store.selectAnnotationText(hitText)
+                            } else if let hitStroke = CanvasMarkHitTest.hitTestStrokeAnnotation(value.startLocation, in: canvasSize, annotations: store.aiAnnotations) {
+                                store.selectAnnotationText(hitStroke)
+                            } else if let hitPart = CanvasMarkHitTest.hitTestPart(value.startLocation, in: canvasSize, parts: store.selectionParts, allowBoxInterior: true) {
+                                store.selectMark(hitPart)
+                            } else {
+                                store.selectMark(nil)
+                                store.selectAnnotationText(nil)
+                            }
+                        }
+                        return
+                    }
+                    if store.annotationEditingEnabled && store.repairEnabled && ["ink", "arrow", "text"].contains(store.repairTool) {
                         if store.repairTool == "text" {
-                            let hit = AnnotationTextLayout.hitTest(value.startLocation, in: CGSize(width: w, height: h), annotations: store.aiAnnotations)
+                            let hit = AnnotationTextLayout.hitTest(value.startLocation, in: canvasSize, annotations: store.aiAnnotations)
                             if tap {
                                 // 单击只选择或取消选择，双击才创建或编辑文字。
                                 if let hit {
@@ -187,6 +258,10 @@ struct PhotoCanvas: View {
                                     textClickCandidate = isDoubleTap ? nil : hit
                                     applyTextClick(AnnotationTextRules.click(hit: hit, doubleTap: isDoubleTap),
                                                    at: point)
+                                } else if let hitStroke = CanvasMarkHitTest.hitTestStrokeAnnotation(value.startLocation, in: canvasSize, annotations: store.aiAnnotations) {
+                                    store.selectAnnotationText(hitStroke)
+                                } else if let hitPart = CanvasMarkHitTest.hitTestPart(value.startLocation, in: canvasSize, parts: store.selectionParts, allowBoxInterior: true) {
+                                    store.selectMark(hitPart)
                                 } else {
                                     textClickCandidate = nil
                                     let double = AnnotationTextRules.isDoubleBlank(clickCount: textMouseClickCount, point: value.startLocation, previous: blankTextClick)
@@ -195,16 +270,37 @@ struct PhotoCanvas: View {
                                 }
                             } else if let index = draggedTextIndex {
                                 // 拖完保持选中，接着还能改颜色、接着再拖。
+                                let committedText = liveAnnotationPreview?.index == index ? liveAnnotationPreview?.item : nil
+                                liveAnnotationPreview = nil
+                                if let committedText, store.aiAnnotations.indices.contains(index) {
+                                    store.aiAnnotations[index] = committedText
+                                }
                                 store.activeAnnotationIndex = index
                                 if let before = textMoveBefore { store.recordAnnotationChange("移动文字", before: before) }
                                 textClickCandidate = nil
                                 blankTextClick = nil
                             }
+                            liveAnnotationPreview = nil
                             textMouseDownCaptured = false; textMouseClickCount = 1
                             draggedTextIndex = nil; textMoveStart = nil; textMoveBefore = nil
+                        } else if tap {
+                            // 涂画/箭头模式下轻点画布任意已有对象 → 选中它以便移动或删除；点空白取消选中。
+                            NSApp.keyWindow?.makeFirstResponder(nil)
+                            if let hitText = AnnotationTextLayout.hitTest(value.startLocation, in: canvasSize, annotations: store.aiAnnotations) {
+                                store.selectAnnotationText(hitText)
+                            } else if let hitStroke = CanvasMarkHitTest.hitTestStrokeAnnotation(value.startLocation, in: canvasSize, annotations: store.aiAnnotations) {
+                                store.selectAnnotationText(hitStroke)
+                            } else if let hitPart = CanvasMarkHitTest.hitTestPart(value.startLocation, in: canvasSize, parts: store.selectionParts, allowBoxInterior: true) {
+                                store.selectMark(hitPart)
+                            } else {
+                                store.selectAnnotationText(nil)
+                                store.selectMark(nil)
+                            }
                         } else if store.annotationDraft.count >= 2 && !tap {
                             let before = store.aiAnnotations
                             store.aiAnnotations.append(AIAnnotation(kind: store.repairTool, points: store.annotationDraft, color: store.annotationColor))
+                            store.activeAnnotationIndex = nil
+                            store.selectedMarkIndex = nil
                             store.recordAnnotationChange("添加批注", before: before)
                         }
                         store.annotationDraft = []
@@ -212,6 +308,27 @@ struct PhotoCanvas: View {
                     }
                     if store.repairEnabled && store.usesSelectionParts {
                         guard !store.busy, store.repairDraft == nil else {return}
+                        // 在标记/画笔/圈选工具下轻点已有画布对象（包括框内任意位置）→ 直接选中它以便移动或删除，不再误叠新笔。
+                        if tap, (store.floatingEditOpen || store.inspectorTab == "aiedit") {
+                            NSApp.keyWindow?.makeFirstResponder(nil)
+                            if let hitText = AnnotationTextLayout.hitTest(value.startLocation, in: canvasSize, annotations: store.aiAnnotations) {
+                                store.selectAnnotationText(hitText)
+                                return
+                            }
+                            if let hitStroke = CanvasMarkHitTest.hitTestStrokeAnnotation(value.startLocation, in: canvasSize, annotations: store.aiAnnotations) {
+                                store.selectAnnotationText(hitStroke)
+                                return
+                            }
+                            if let hitPart = CanvasMarkHitTest.hitTestPart(value.startLocation, in: canvasSize, parts: store.selectionParts, allowBoxInterior: true) {
+                                store.selectMark(hitPart)
+                                return
+                            }
+                            if store.selectedMarkIndex != nil || store.activeAnnotationIndex != nil {
+                                store.selectMark(nil)
+                                store.selectAnnotationText(nil)
+                                if store.repairTool != "mark" { return }
+                            }
+                        }
                         if store.repairTool == "object" { if tap { store.repairPoint=point; store.commitSelectionPart() } }
                         else if store.repairTool == "mark" && tap { store.selectionDraftBox = nil; store.repairPoint = point; store.commitSelectionPart() }
                         else { drawing=false; store.commitSelectionPart() }
@@ -267,12 +384,103 @@ struct PhotoCanvas: View {
                                                   to:[clamp(value.location.x/w),clamp(value.location.y/h)])
                         return
                     }
-                    // AI 改图页上标记也要能拖：那一页 repairEnabled 是 false，
-                    // 但「写完字顺手挪一下」多半就发生在回到这一页之后。
-                    guard store.repairEnabled || store.annotationEditingEnabled, !store.busy, store.repairDraft == nil else {return}
+                    // AI 改图页上所有已画对象（标记、画笔、圈选、涂画、箭头、文字）随时支持点选拖动与角手柄缩放。
+                    guard store.repairEnabled || store.annotationEditingEnabled || store.floatingEditOpen || store.inspectorTab == "aiedit",
+                          !store.busy, store.repairDraft == nil else {return}
+                    let canvasSize = CGSize(width: w, height: h)
                     let clamp:(CGFloat)->Double={Double(min(1,max(0,$0)))}
                     let point=[clamp(value.location.x/w),clamp(value.location.y/h)]
-                    if store.annotationEditingEnabled && store.repairTool == "text" {
+                    let onAIEdit = store.floatingEditOpen || store.inspectorTab == "aiedit"
+
+                    // 1. 优先响应已选中框选标记的四角缩放手柄，或拖动已有标记/选区对象
+                    if onAIEdit {
+                        if draggedMarkIndex == nil && draggedAnnotationIndex == nil && draggedTextIndex == nil
+                            && hypot(value.translation.width, value.translation.height) >= 4 {
+                            // 1a. 先查当前选中框的 4 个角手柄
+                            if let selIdx = store.selectedMarkIndex, store.selectionParts.indices.contains(selIdx),
+                               let box = store.selectionParts[selIdx].box,
+                               let corner = CanvasMarkHitTest.hitTestBoxCorner(value.startLocation, box: box, in: canvasSize) {
+                                draggedMarkIndex = selIdx
+                                resizedBoxCorner = corner
+                                markMoveBefore = store.selectionParts
+                                markMoveStart = store.selectionParts[selIdx]
+                            } else if let selIdx = store.selectedMarkIndex, store.selectionParts.indices.contains(selIdx),
+                                      CanvasMarkHitTest.hitTestPart(value.startLocation, in: canvasSize, parts: [store.selectionParts[selIdx]], allowBoxInterior: true) != nil {
+                                // 1b. 拖动已选中的标记 / 画笔 / 圈选
+                                draggedMarkIndex = selIdx
+                                markMoveBefore = store.selectionParts
+                                markMoveStart = store.selectionParts[selIdx]
+                            } else if !store.repairEnabled,
+                                      let hitPart = CanvasMarkHitTest.hitTestPart(value.startLocation, in: canvasSize, parts: store.selectionParts, allowBoxInterior: true) {
+                                // 1c. 非绘制态直接拖动任意标记 / 画笔 / 圈选
+                                draggedMarkIndex = hitPart
+                                markMoveBefore = store.selectionParts
+                                markMoveStart = store.selectionParts[hitPart]
+                                store.selectMark(hitPart)
+                            } else if store.repairTool == "mark",
+                                      let hitMark = CanvasMarkHitTest.hitTestMark(value.startLocation, in: canvasSize, parts: store.selectionParts, allowBoxInterior: true) {
+                                draggedMarkIndex = hitMark
+                                markMoveBefore = store.selectionParts
+                                markMoveStart = store.selectionParts[hitMark]
+                                store.selectMark(hitMark)
+                            } else if let activeAnn = store.activeAnnotationIndex, store.aiAnnotations.indices.contains(activeAnn),
+                                      let endpoint = CanvasMarkHitTest.hitTestArrowEndpoint(value.startLocation, item: store.aiAnnotations[activeAnn], in: canvasSize) {
+                                // 1d-0. 拖动已选中箭头的起点/终点手柄
+                                draggedAnnotationIndex = activeAnn
+                                draggedArrowEndpoint = endpoint
+                                annotationMoveBefore = store.aiAnnotations
+                                annotationMoveStart = store.aiAnnotations[activeAnn]
+                            } else if let activeAnn = store.activeAnnotationIndex, store.aiAnnotations.indices.contains(activeAnn),
+                                      store.aiAnnotations[activeAnn].kind != "text",
+                                      CanvasMarkHitTest.hitTestStrokeAnnotation(value.startLocation, in: canvasSize, annotations: [store.aiAnnotations[activeAnn]]) != nil {
+                                // 1d. 拖动已选中的箭头 / 涂画
+                                draggedAnnotationIndex = activeAnn
+                                annotationMoveBefore = store.aiAnnotations
+                                annotationMoveStart = store.aiAnnotations[activeAnn]
+                            } else if !store.repairEnabled,
+                                      let hitStroke = CanvasMarkHitTest.hitTestStrokeAnnotation(value.startLocation, in: canvasSize, annotations: store.aiAnnotations) {
+                                // 1e. 非绘制态直接拖动任意箭头 / 涂画
+                                draggedAnnotationIndex = hitStroke
+                                annotationMoveBefore = store.aiAnnotations
+                                annotationMoveStart = store.aiAnnotations[hitStroke]
+                                store.selectAnnotationText(hitStroke)
+                            }
+                        }
+                        if let idx = draggedMarkIndex, let base = markMoveStart, store.selectionParts.indices.contains(idx) {
+                            let preview: SelectionPart
+                            if let corner = resizedBoxCorner, let baseBox = base.box {
+                                var updated = base
+                                updated.box = CanvasMarkHitTest.resizedBox(baseBox, corner: corner, to: point)
+                                preview = updated
+                            } else {
+                                preview = CanvasMarkHitTest.movedMark(
+                                    base,
+                                    dx: Double(value.translation.width / w),
+                                    dy: Double(value.translation.height / h)
+                                )
+                            }
+                            livePartPreview = (idx, preview)
+                            return
+                        }
+                        if let annIdx = draggedAnnotationIndex, let baseAnn = annotationMoveStart, store.aiAnnotations.indices.contains(annIdx) {
+                            let preview: AIAnnotation
+                            if let endpoint = draggedArrowEndpoint, baseAnn.points.count >= 2 {
+                                var updated = baseAnn
+                                if endpoint == 0 { updated.points[0] = point }
+                                else { updated.points[updated.points.count - 1] = point }
+                                preview = updated
+                            } else {
+                                preview = CanvasMarkHitTest.movedAnnotation(
+                                    baseAnn,
+                                    dx: Double(value.translation.width / w),
+                                    dy: Double(value.translation.height / h)
+                                )
+                            }
+                            liveAnnotationPreview = (annIdx, preview)
+                            return
+                        }
+                    }
+                    if store.annotationEditingEnabled && (store.repairTool == "text" || !store.repairEnabled) {
                         if !textMouseDownCaptured {
                             let event = NSApp.currentEvent
                             if let event, [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type) {
@@ -282,31 +490,33 @@ struct PhotoCanvas: View {
                             }
                             textMouseDownCaptured = true
                         }
-                        if draggedTextIndex == nil, let hit = AnnotationTextLayout.hitTest(value.startLocation, in: CGSize(width: w, height: h), annotations: store.aiAnnotations) {
+                        if draggedTextIndex == nil, let hit = AnnotationTextLayout.hitTest(value.startLocation, in: canvasSize, annotations: store.aiAnnotations) {
                             if store.editingAnnotationIndex == nil { NSApp.keyWindow?.makeFirstResponder(nil) }
                             draggedTextIndex = hit
                             textMoveBefore = store.aiAnnotations
                             textMoveStart = store.aiAnnotations[hit].points.first
-                            store.activeAnnotationIndex = hit
-                            store.annotationColor = store.aiAnnotations[hit].color
+                            store.selectAnnotationText(hit)
                         }
                         if hypot(value.translation.width, value.translation.height) >= 4,
                            let index = draggedTextIndex, let start = textMoveStart, store.aiAnnotations.indices.contains(index) {
-                            // 一拖就离开输入框：拖的是位置，不是在选字。
+                            // 一拖就离开输入框：拖的是位置，不是在选字。仅更新局部预览状态，松手一次性写回。
                             if store.editingAnnotationIndex == index { store.finishAnnotationText() }
-                            store.aiAnnotations[index].points = [[min(1, max(0, start[0] + value.translation.width / w)),
-                                                                  min(1, max(0, start[1] + value.translation.height / h))]]
+                            var updated = store.aiAnnotations[index]
+                            updated.points = [[min(1, max(0, start[0] + value.translation.width / w)),
+                                               min(1, max(0, start[1] + value.translation.height / h))]]
+                            liveAnnotationPreview = (index, updated)
                         }
-                        return
+                        if store.repairTool == "text" || !store.repairEnabled { return }
                     }
+                    guard store.repairEnabled else { return }
                     if store.annotationEditingEnabled && ["ink", "arrow"].contains(store.repairTool) {
+                        guard hypot(value.translation.width, value.translation.height) >= 4 else { return }
                         let start = [clamp(value.startLocation.x/w), clamp(value.startLocation.y/h)]
                         if store.repairTool == "arrow" { store.annotationDraft = [start, point] }
                         else if store.annotationDraft.isEmpty { store.annotationDraft = [start, point] }
                         else if store.annotationDraft.count < 5000 { store.annotationDraft.append(point) }
                         return
                     }
-                    guard store.repairEnabled else { return }
                     switch store.repairTool {
                     case "brush":
                         // 每次按下开始一笔新的轨迹；多笔累加，「重新选择」清空。
@@ -352,6 +562,13 @@ struct PhotoCanvas: View {
                 .frame(maxWidth:.infinity,maxHeight:.infinity)
                 .clipped()
                 .contextMenu {
+                    if store.selectedMarkIndex != nil || store.activeAnnotationIndex != nil {
+                        Button("删除所选标记", role: .destructive) {
+                            if store.selectedMarkIndex != nil { store.deleteSelectedMark() }
+                            else if store.activeAnnotationIndex != nil { store.deleteActiveAnnotationText() }
+                        }
+                        Divider()
+                    }
                     Button("复制调色参数（⇧⌘C）") { store.copyAdjustments() }
                     Button("粘贴调色参数（⇧⌘V）") { store.pasteAdjustments() }
                         .disabled(store.copiedLook == nil || store.controlsBlocked)
@@ -395,10 +612,6 @@ struct PhotoCanvas: View {
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(.black.opacity(0.55), in: Capsule())
                             .padding(.bottom, 12)
-                    } else if store.generationTask == nil && store.inspectorTab != "crop" {
-                        // 方案 A：原图 / 对比 悬浮在照片画布正下方居中，不受左侧栏展开/收起影响；裁切页隐藏以免挡住底边手柄。
-                        CanvasCompareBar(store: store)
-                            .padding(.bottom, 12)
                     }
                 }
                 .overlay(alignment:.bottomLeading) {
@@ -411,9 +624,6 @@ struct PhotoCanvas: View {
                     else if store.targetedMixChannel != nil { canvasLabel(store.targetedMixHint).padding(10).allowsHitTesting(false) }
                     else if store.showOriginal {canvasLabel("原图").padding(10)}
                     else if store.repairDraft != nil {canvasLabel(store.repairShowingBefore ? "修复前" : "修复预览").padding(10)}
-                    else if (store.floatingEditOpen || store.inspectorTab == "aiedit") && store.selectionOverlay != nil && !store.selectionParts.isEmpty {
-                        canvasLabel("参考选区", color: .cyan).padding(10)
-                    }
                     else if !store.overlay.isEmpty && !splitActive {
                         canvasLabel(store.overlay.hasPrefix("selection-") ? "选区" : RegionNames.title(store.overlay)+"选区").padding(10)
                     }
@@ -476,50 +686,153 @@ struct PhotoCanvas: View {
         return CGFloat(width / height)
     }
 
-    /// 画笔轨迹（半透明红，粗细即笔刷大小）、套索轮廓、点选位置。
-    @ViewBuilder private func repairShapes(w:CGFloat,h:CGFloat)->some View {        // 正在画的这一笔：添加用红色，减去用橙色
-        let red=store.usesSelectionParts && store.selectionSubtract ? Color.orange : Color(red:0.95,green:0.3,blue:0.3)
+    /// 画笔轨迹、圈选轮廓（绘制中平滑矢量预览）与点选位置。
+    @ViewBuilder private func repairShapes(w:CGFloat,h:CGFloat)->some View {
+        let onAIEdit = store.floatingEditOpen || store.inspectorTab == "aiedit"
+        let strokeTint: Color = {
+            if store.usesSelectionParts && store.selectionSubtract { return .orange }
+            return onAIEdit ? Color(red: 0.28, green: 0.86, blue: 1.0) : Color(red: 0.95, green: 0.3, blue: 0.3)
+        }()
         Canvas {context,_ in
-            for stroke in store.repairStrokes {
-                var path=Path()
-                for (i,p) in stroke.enumerated() {
-                    let pt=CGPoint(x:p[0]*w,y:p[1]*h)
-                    if i==0 {path.move(to:pt);path.addLine(to:pt)} else {path.addLine(to:pt)}
+            if !store.repairStrokes.isEmpty {
+                context.drawLayer { layer in
+                    for stroke in store.repairStrokes {
+                        let pts = stroke.map { CGPoint(x: $0[0]*w, y: $0[1]*h) }
+                        let smooth = Path(CanvasMarkHitTest.smoothPath(for: pts, closed: false))
+                        layer.stroke(smooth, with: .color(strokeTint),
+                                     style: StrokeStyle(lineWidth: max(4, 2 * store.brushSize * w), lineCap: .round, lineJoin: .round))
+                    }
                 }
-                context.stroke(path,with:.color(red.opacity(0.5)),
-                               style:StrokeStyle(lineWidth:2*store.brushSize*w,lineCap:.round,lineJoin:.round))
             }
-            if store.repairPolygon.count>1 {
-                var path=Path();path.addLines(store.repairPolygon.map {CGPoint(x:$0[0]*w,y:$0[1]*h)})
-                if !drawing {path.closeSubpath();context.fill(path,with:.color(red.opacity(0.3)))}
-                context.stroke(path,with:.color(.white),style:StrokeStyle(lineWidth:1.5,dash:[5,4]))
+            if store.repairPolygon.count > 1 {
+                let pts = store.repairPolygon.map { CGPoint(x: $0[0]*w, y: $0[1]*h) }
+                let smooth = Path(CanvasMarkHitTest.smoothPath(for: pts, closed: !drawing))
+                if !drawing { context.fill(smooth, with: .color(strokeTint.opacity(0.22))) }
+                context.stroke(smooth, with: .color(.black.opacity(0.35)), style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+                context.stroke(smooth, with: .color(strokeTint.opacity(0.95)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
             }
-            // 抠图预览出来之后就不再画这个点：主体已经抠出来了，红点留在画面上像是没完成。
             if let p=store.repairPoint, !(store.inspectorTab == "cutout" && store.cutoutPreview != nil) {
                 let r=CGRect(x:p[0]*w-7,y:p[1]*h-7,width:14,height:14)
-                context.fill(Path(ellipseIn:r),with:.color(red));context.stroke(Path(ellipseIn:r),with:.color(.white),lineWidth:2)
+                context.fill(Path(ellipseIn:r),with:.color(strokeTint));context.stroke(Path(ellipseIn:r),with:.color(.white),lineWidth:2)
             }
-        }.frame(width:w,height:h).allowsHitTesting(false)
+        }
+        .opacity(store.repairStrokes.isEmpty ? 1 : 0.42)
+        .frame(width:w,height:h).allowsHitTesting(false)
     }
 
-    /// 即梦标记的样子：框是一块半透明青色的圆角矩形，点是中心一点柔光。
-    /// 跟引擎分割出来的选区不同，这里画的就是「我标在哪里」，标完不改照片本身。
+    private func renderedPart(at index: Int, fallback: SelectionPart) -> SelectionPart {
+        if let live = livePartPreview, live.index == index { return live.part }
+        return fallback
+    }
+
+    private func renderedAnnotation(at index: Int, fallback: AIAnnotation) -> AIAnnotation {
+        if let live = liveAnnotationPreview, live.index == index { return live.item }
+        return fallback
+    }
+
+    /// AI 改图页已提交的画笔与圈选：纯 Retina 平滑矢量渲染（边缘利落精致，零位图模糊锯齿，且每个对象可独立点选高亮）。
+    @ViewBuilder private func vectorSelectionShapes(w: CGFloat, h: CGFloat) -> some View {
+        let normalCyan = Color(red: 0.24, green: 0.85, blue: 1.0)
+        let selectedBlue = Color(red: 0.04, green: 0.52, blue: 1.0)
+        Canvas { context, _ in
+            for (index, rawPart) in store.selectionParts.enumerated() where !rawPart.isNumberedAIMarker && !rawPart.subtract {
+                let part = renderedPart(at: index, fallback: rawPart)
+                let selected = store.selectedMarkIndex == index
+                let tint = selected ? selectedBlue : normalCyan
+                if let poly = part.polygon, poly.count >= 3 {
+                    let pts = poly.map { CGPoint(x: $0[0] * w, y: $0[1] * h) }
+                    let path = Path(CanvasMarkHitTest.smoothPath(for: pts, closed: true))
+                    context.fill(path, with: .color(tint.opacity(selected ? 0.22 : 0.16)))
+                    if selected {
+                        context.stroke(path, with: .color(selectedBlue.opacity(0.32)), style: StrokeStyle(lineWidth: 5.5, lineCap: .round, lineJoin: .round))
+                    } else {
+                        context.stroke(path, with: .color(.black.opacity(0.30)), style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+                    }
+                    context.stroke(path, with: .color(selected ? .white : tint.opacity(0.96)), style: StrokeStyle(lineWidth: selected ? 1.8 : 1.5, lineCap: .round, lineJoin: .round))
+                } else if let strokes = part.strokes, !strokes.isEmpty {
+                    let lw = max(4, 2 * CGFloat(part.radius ?? store.brushSize) * w)
+                    var outer = context
+                    outer.opacity = selected ? 0.36 : 0.28
+                    outer.drawLayer { layer in
+                        for stroke in strokes where !stroke.isEmpty {
+                            let pts = stroke.map { CGPoint(x: $0[0] * w, y: $0[1] * h) }
+                            let path = Path(CanvasMarkHitTest.smoothPath(for: pts, closed: false))
+                            layer.stroke(path, with: .color(tint), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+                        }
+                    }
+                    // 精致平滑描边；选中时叠加柔和 Apple 蓝外光与白边，不出现杂乱红叉
+                    for stroke in strokes where !stroke.isEmpty {
+                        let pts = stroke.map { CGPoint(x: $0[0] * w, y: $0[1] * h) }
+                        let path = Path(CanvasMarkHitTest.smoothPath(for: pts, closed: false))
+                        let outlinePath = path.strokedPath(StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+                        if selected {
+                            context.stroke(outlinePath, with: .color(selectedBlue.opacity(0.36)), lineWidth: 4.5)
+                        }
+                        context.stroke(outlinePath, with: .color(selected ? .white.opacity(0.95) : tint.opacity(0.68)), lineWidth: selected ? 1.5 : 1.0)
+                    }
+                } else if let b = part.box, b.count == 4 {
+                    let rect = CGRect(x: b[0] * w, y: b[1] * h, width: (b[2] - b[0]) * w, height: (b[3] - b[1]) * h)
+                    let path = Path(roundedRect: rect, cornerRadius: 5)
+                    context.fill(path, with: .color(tint.opacity(selected ? 0.20 : 0.16)))
+                    if selected {
+                        context.stroke(path, with: .color(selectedBlue.opacity(0.30)), style: StrokeStyle(lineWidth: 5))
+                    }
+                    context.stroke(path, with: .color(tint.opacity(0.96)), style: StrokeStyle(lineWidth: selected ? 1.85 : 1.5))
+                    if selected { drawCornerHandles(in: &context, rect: rect, color: selectedBlue) }
+                }
+            }
+        }.frame(width: w, height: h).allowsHitTesting(false)
+    }
+
+    private func drawCornerHandles(in context: inout GraphicsContext, rect: CGRect, color: Color) {
+        let corners = [
+            CGPoint(x: rect.minX, y: rect.minY),
+            CGPoint(x: rect.maxX, y: rect.minY),
+            CGPoint(x: rect.minX, y: rect.maxY),
+            CGPoint(x: rect.maxX, y: rect.maxY),
+        ]
+        for c in corners {
+            let shadowDot = Path(ellipseIn: CGRect(x: c.x - 4.2, y: c.y - 3.6, width: 8.4, height: 8.4))
+            context.fill(shadowDot, with: .color(.black.opacity(0.32)))
+            let dot = Path(ellipseIn: CGRect(x: c.x - 3.75, y: c.y - 3.75, width: 7.5, height: 7.5))
+            context.fill(dot, with: .color(.white))
+            context.stroke(dot, with: .color(color), lineWidth: 1.6)
+        }
+    }
+
+    /// 即梦标记的样子：干净单一的圆角矢量框或光点；选中时切换亮蓝单框 + 柔和微光 + 四角白心蓝边圆点手柄，高级克制。
     @ViewBuilder private func markShapes(w:CGFloat,h:CGFloat)->some View {
-        let tint=Color(red:0.36,green:0.9,blue:1)
+        let tint=Color(red:0.30,green:0.88,blue:1)
+        let selectedTint=Color(red:0.04,green:0.52,blue:1.0)
         Canvas { context,_ in
-            for part in store.selectionParts where part.isNumberedAIMarker {
-                let opacity = part.subtract ? 0.12 : 0.2
+            for (index, rawPart) in store.selectionParts.enumerated() where rawPart.isNumberedAIMarker {
+                let part = renderedPart(at: index, fallback: rawPart)
+                let selected = store.selectedMarkIndex == index
+                let strokeColor = selected ? selectedTint : tint
+                let opacity = selected ? 0.20 : (part.subtract ? 0.12 : 0.16)
                 if let b=part.box {
                     let rect=CGRect(x:b[0]*w,y:b[1]*h,width:(b[2]-b[0])*w,height:(b[3]-b[1])*h)
-                    let path=Path(roundedRect:rect,cornerRadius:4)
-                    context.fill(path,with:.color(tint.opacity(opacity)))
-                    context.stroke(path,with:.color(tint.opacity(0.95)),style:StrokeStyle(lineWidth:1.5,lineCap:.round))
+                    let path=Path(roundedRect:rect,cornerRadius:5)
+                    context.fill(path,with:.color(strokeColor.opacity(opacity)))
+                    if selected {
+                        context.stroke(path,with:.color(selectedTint.opacity(0.28)),style:StrokeStyle(lineWidth: 5.5, lineCap:.round))
+                    } else {
+                        context.stroke(path,with:.color(.black.opacity(0.26)),style:StrokeStyle(lineWidth: 2.4, lineCap:.round))
+                    }
+                    context.stroke(path,with:.color(strokeColor.opacity(0.96)),style:StrokeStyle(lineWidth: selected ? 1.85 : 1.5, lineCap:.round))
+                    if selected {
+                        drawCornerHandles(in: &context, rect: rect, color: selectedTint)
+                    }
                 }
                 if let p=part.point {
-                    let center=CGPoint(x:p[0]*w,y:p[1]*h),r:CGFloat=11
+                    let center=CGPoint(x:p[0]*w,y:p[1]*h),r:CGFloat=selected ? 13 : 11
                     let ring=CGRect(x:center.x-r,y:center.y-r,width:r*2,height:r*2)
-                    context.fill(Path(ellipseIn:ring.insetBy(dx:-6,dy:-6)),with:.color(tint.opacity(0.16)))
-                    context.stroke(Path(ellipseIn:ring),with:.color(tint.opacity(0.95)),lineWidth:1.5)
+                    if selected {
+                        context.fill(Path(ellipseIn:ring.insetBy(dx:-7,dy:-7)),with:.color(selectedTint.opacity(0.24)))
+                    } else {
+                        context.fill(Path(ellipseIn:ring.insetBy(dx:-5,dy:-5)),with:.color(tint.opacity(0.14)))
+                    }
+                    context.stroke(Path(ellipseIn:ring),with:.color(selected ? .white : tint.opacity(0.95)),lineWidth: selected ? 1.8 : 1.5)
                 }
             }
         }.frame(width:w,height:h).allowsHitTesting(false)
@@ -527,29 +840,73 @@ struct PhotoCanvas: View {
 
     private func annotationShapes(w: CGFloat, h: CGFloat) -> some View {
         let draft = store.annotationDraft.isEmpty ? [] : [AIAnnotation(kind: store.repairTool, points: store.annotationDraft, color: store.annotationColor)]
+        let selectedBlue = Color(red: 0.04, green: 0.52, blue: 1.0)
         return Canvas { context, _ in
-            for item in store.aiAnnotations + draft {
+            for (index, rawItem) in (store.aiAnnotations + draft).enumerated() {
+                let item = index < store.aiAnnotations.count ? renderedAnnotation(at: index, fallback: rawItem) : rawItem
                 let color: Color = ["red": .red, "yellow": .yellow, "green": .green, "blue": .cyan, "white": .white][item.color] ?? .yellow
                 let points = item.points.map { CGPoint(x: $0[0] * w, y: $0[1] * h) }
                 guard let first = points.first else { continue }
                 if item.kind != "text" && points.count >= 2 {
-                    var path = Path(); path.move(to: first)
-                    for point in points.dropFirst() { path.addLine(to: point) }
-                    if item.kind == "arrow", let end = points.last {
-                        let angle = atan2(end.y - first.y, end.x - first.x), length: CGFloat = 12
-                        path.move(to: CGPoint(x: end.x - length * cos(angle - 0.55), y: end.y - length * sin(angle - 0.55)))
-                        path.addLine(to: end)
-                        path.addLine(to: CGPoint(x: end.x - length * cos(angle + 0.55), y: end.y - length * sin(angle + 0.55)))
+                    let selected = index == store.activeAnnotationIndex && index < store.aiAnnotations.count
+                    let strokeWidth = max(2.2, min(w, h) / 240)
+                    var path = item.kind == "ink" ? Path(CanvasMarkHitTest.smoothPath(for: points, closed: false)) : Path()
+                    if item.kind != "ink" {
+                        path.move(to: first)
+                        for point in points.dropFirst() { path.addLine(to: point) }
+                        if item.kind == "arrow", let end = points.last {
+                            let angle = atan2(end.y - first.y, end.x - first.x), length: CGFloat = 13
+                            path.move(to: CGPoint(x: end.x - length * cos(angle - 0.52), y: end.y - length * sin(angle - 0.52)))
+                            path.addLine(to: end)
+                            path.addLine(to: CGPoint(x: end.x - length * cos(angle + 0.52), y: end.y - length * sin(angle + 0.52)))
+                        }
                     }
-                    context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: max(2, min(w, h) / 250), lineCap: .round, lineJoin: .round))
+                    if selected {
+                        context.stroke(path, with: .color(selectedBlue.opacity(0.32)), style: StrokeStyle(lineWidth: strokeWidth + 6, lineCap: .round, lineJoin: .round))
+                        context.stroke(path, with: .color(.white.opacity(0.75)), style: StrokeStyle(lineWidth: strokeWidth + 2.2, lineCap: .round, lineJoin: .round))
+                    }
+                    context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round))
+                    if selected && item.kind == "arrow", let end = points.last {
+                        for ep in [first, end] {
+                            let shadowDot = Path(ellipseIn: CGRect(x: ep.x - 4.2, y: ep.y - 3.6, width: 8.4, height: 8.4))
+                            context.fill(shadowDot, with: .color(.black.opacity(0.32)))
+                            let dot = Path(ellipseIn: CGRect(x: ep.x - 3.75, y: ep.y - 3.75, width: 7.5, height: 7.5))
+                            context.fill(dot, with: .color(.white))
+                            context.stroke(dot, with: .color(selectedBlue), lineWidth: 1.6)
+                        }
+                    }
                 }
             }
         }.frame(width: w, height: h).allowsHitTesting(false)
     }
 
+    /// 编号角标层：画布上保持零杂物高级感，不再悬浮红色 ×（选中后按 Delete、右键或右栏删除即可）。
+    @ViewBuilder private func canvasSelectionOverlays(w: CGFloat, h: CGFloat) -> some View {
+        let canvasSize = CGSize(width: w, height: h)
+        if store.supportsJimengSelection {
+            let numberedEntries = store.selectionParts.enumerated().filter { $0.element.isNumberedAIMarker }
+            ForEach(Array(numberedEntries.enumerated()), id: \.element.offset) { displayIdx, entry in
+                let partIndex = entry.offset
+                let part = renderedPart(at: partIndex, fallback: entry.element)
+                let selected = store.selectedMarkIndex == partIndex
+                let anchor = CanvasMarkHitTest.markerBadgeAnchor(for: part, in: canvasSize)
+                Text("\(displayIdx + 1)")
+                    .font(.system(size: 11, weight: .bold)).monospacedDigit()
+                    .foregroundStyle(selected ? Color.white : Color(red: 0.03, green: 0.16, blue: 0.19))
+                    .frame(width: selected ? 21 : 19, height: selected ? 21 : 19)
+                    .background(Circle().fill(selected ? Color(red: 0.04, green: 0.52, blue: 1.0) : Color(red: 0.30, green: 0.88, blue: 1)))
+                    .overlay(Circle().stroke(.white, lineWidth: selected ? 1.8 : 1))
+                    .shadow(color: selected ? Color(red: 0.04, green: 0.52, blue: 1.0).opacity(0.6) : .black.opacity(0.42), radius: selected ? 5 : 2, y: 1)
+                    .position(anchor)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
     private func annotationTextFields(w: CGFloat, h: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
-            ForEach(Array(store.aiAnnotations.enumerated()), id: \.offset) { index, item in
+            ForEach(Array(store.aiAnnotations.enumerated()), id: \.offset) { index, rawItem in
+                let item = renderedAnnotation(at: index, fallback: rawItem)
                 if item.kind == "text", let p = item.points.first {
                     annotationTextRow(index, point: p, w: w, h: h)
                 }
@@ -585,12 +942,14 @@ struct PhotoCanvas: View {
         .position(x: p[0] * w + fieldWidth / 2 + 4, y: p[1] * h + fontSize / 2 + 4)
     }
 
-    /// 选中或悬停时按批注颜色描一圈虚线；平时不描。
+    /// 选中时显示精致的 Apple 实线蓝框与柔和微光；悬停时极淡白边；平时干干净净无边框。
     private func border(for index: Int, color: Color) -> some View {
-        let active = (store.activeAnnotationIndex == index || hoverTextIndex == index)
-            && store.editingAnnotationIndex != index
-        return RoundedRectangle(cornerRadius: 4)
-            .stroke(active ? color : .clear, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+        let isSelected = store.activeAnnotationIndex == index && store.editingAnnotationIndex != index
+        let isHovered = hoverTextIndex == index && store.editingAnnotationIndex != index
+        return RoundedRectangle(cornerRadius: 5, style: .continuous)
+            .stroke(isSelected ? Color(red: 0.04, green: 0.52, blue: 1.0) : (isHovered ? Color.white.opacity(0.45) : .clear),
+                    lineWidth: isSelected ? 1.4 : 0.9)
+            .shadow(color: isSelected ? Color(red: 0.04, green: 0.52, blue: 1.0).opacity(0.45) : .clear, radius: 4)
     }
 
     private func annotationColor(item: AIAnnotation) -> Color {
@@ -737,50 +1096,11 @@ struct PhotoCanvas: View {
             return store.repairShowingBefore ? draft.beforePath : draft.previewPath
         }
         if store.inspectorTab == "cutout", let path=store.cutoutPreview {return path}
+        if store.inspectorTab == "adjust", store.overlay.isEmpty, let path = store.portraitStudioOverlayPath { return path }
         if store.repairEnabled,let path=store.repairMaskOverlay {return path}
         if !store.overlay.isEmpty, let path=store.manualOverlay {return path}
         if !photo.parameters.hasGeometry, let overlay=store.analysis?.overlays[store.overlay] {return overlay}
         return photo.previewPath ?? photo.imported.original
-    }
-}
-
-/// 方案 A：永远居中在照片画布底部的「原图 / 对比」悬浮毛玻璃胶囊。
-private struct CanvasCompareBar: View {
-    @Bindable var store: WorkspaceStore
-
-    private func chip(_ title: String, _ icon: String, _ isOn: Bool, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4.5) {
-                Image(systemName: icon).font(.system(size: 11, weight: .semibold))
-                Text(title).font(.system(size: 12, weight: isOn ? .semibold : .medium)).fixedSize()
-            }
-            .foregroundStyle(isOn ? Color.white : Color.white.opacity(0.84))
-            .padding(.horizontal, 11).frame(height: 26)
-            .background(isOn ? Color(red: 0.20, green: 0.49, blue: 0.75).opacity(0.90) : Color.clear, in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-    }
-
-    var body: some View {
-        HStack(spacing: 2) {
-            chip("原图", "circle.lefthalf.filled", store.showOriginal, help: "按 \\ 切换原图") {
-                store.toggleOriginal()
-            }
-            Rectangle().fill(Color.white.opacity(0.16)).frame(width: 1, height: 14).padding(.horizontal, 2)
-            chip("对比", "rectangle.split.2x1", store.splitCompare && !store.grid,
-                 help: store.compareAvailable ? "拖动分隔线对比原图与调整后" : "请先完成当前工具") {
-                store.toggleCompare()
-            }
-            .disabled(!store.compareAvailable)
-            .opacity(store.compareAvailable ? 1 : 0.45)
-        }
-        .padding(3)
-        .background(.ultraThinMaterial.opacity(0.92), in: Capsule())
-        .background(Color.black.opacity(0.42), in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
-        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
     }
 }
 

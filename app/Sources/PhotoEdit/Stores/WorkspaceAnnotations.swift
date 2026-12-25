@@ -19,10 +19,10 @@ extension WorkspaceStore {
 
     func changeAnnotationColor(_ color: String) {
         annotationColor = color
-        guard let index = activeAnnotationIndex, aiAnnotations.indices.contains(index), aiAnnotations[index].kind == "text" else { return }
+        guard let index = activeAnnotationIndex, aiAnnotations.indices.contains(index) else { return }
         let before = aiAnnotations
         aiAnnotations[index].color = color
-        if editingAnnotationIndex == nil { recordAnnotationChange("修改文字颜色", before: before) }
+        if editingAnnotationIndex == nil { recordAnnotationChange("修改批注颜色", before: before) }
     }
     /// 新建一条文字批注：只有明说要加的时候才调用（画面双击、右侧「添加文字」）。
     @discardableResult
@@ -43,11 +43,12 @@ extension WorkspaceStore {
         return [0.5, min(0.86, 0.18 + 0.12 * Double(count))]
     }
 
-    /// 点中一条文字：只选中，不改字、不新建。选中后能拖、能改颜色。
+    /// 点中一条批注（文字 / 箭头 / 涂画）：只选中，不新建。选中后可改颜色、拖动或按 Delete 删除。
     func selectAnnotationText(_ index: Int?) {
         if editingAnnotationIndex != index { finishAnnotationText() }
         guard let index, aiAnnotations.indices.contains(index) else { activeAnnotationIndex = nil; return }
         activeAnnotationIndex = index
+        selectedMarkIndex = nil
         annotationColor = aiAnnotations[index].color
     }
 
@@ -77,15 +78,31 @@ extension WorkspaceStore {
         if let before { recordAnnotationChange("编辑文字", before: before) }
     }
 
-    /// 删掉选中的那条文字。
+    /// 删掉选中的那条批注（文字、箭头或涂画均可单独删除）。
     func deleteActiveAnnotationText() {
         finishAnnotationText()
         guard let index = activeAnnotationIndex, aiAnnotations.indices.contains(index) else { return }
         let before = aiAnnotations
+        let label = aiAnnotations[index].kind == "text" ? "删除文字" : "删除批注"
         aiAnnotations.remove(at: index)
         editingAnnotationIndex = nil
         activeAnnotationIndex = nil
-        recordAnnotationChange("删除文字", before: before)
+        recordAnnotationChange(label, before: before)
+        status = "已删除所选批注 · ⌘Z 可撤销"
+    }
+
+    /// 按索引删除指定批注（用于画布上悬浮 × 删除按钮）。
+    func deleteAnnotation(at index: Int) {
+        finishAnnotationText()
+        guard aiAnnotations.indices.contains(index) else { return }
+        let before = aiAnnotations
+        let label = aiAnnotations[index].kind == "text" ? "删除文字" : "删除批注"
+        aiAnnotations.remove(at: index)
+        if activeAnnotationIndex == index { activeAnnotationIndex = nil }
+        else if let active = activeAnnotationIndex, active > index { activeAnnotationIndex = active - 1 }
+        editingAnnotationIndex = nil
+        recordAnnotationChange(label, before: before)
+        status = "已删除批注 · ⌘Z 可撤销"
     }
 
     /// 撤销最后一条批注（上一轮去掉后索引可能越界，这里顺带兜住）。

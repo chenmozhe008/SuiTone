@@ -281,7 +281,7 @@ final class MentionTextView: NSTextView {
         let origin = NSPoint(x: textContainerInset.width + padding, y: textContainerInset.height)
         placeholder.draw(at: origin, withAttributes: [
             .font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize),
-            .foregroundColor: NSColor.tertiaryLabelColor,
+            .foregroundColor: NSColor(white: 1.0, alpha: 0.44),
         ])
     }
 
@@ -345,7 +345,6 @@ final class MentionTextView: NSTextView {
         storage.replaceCharacters(in: range, with: chip)
         didChangeText()
         setSelectedRange(NSRange(location: min(range.location + chip.length, storage.length), length: 0))
-        if !isHiddenOrHasHiddenAncestor { window?.makeFirstResponder(self) }
     }
 
     /// 画面上的标记也以小块的形式嵌进提示词：跟图片块同一个路子——能点、能删，
@@ -375,7 +374,6 @@ final class MentionTextView: NSTextView {
         storage.replaceCharacters(in: range, with: chip)
         didChangeText()
         setSelectedRange(NSRange(location: min(range.location + chip.length, storage.length), length: 0))
-        if !isHiddenOrHasHiddenAncestor { window?.makeFirstResponder(self) }
     }
 
     /// 标记块：一小张框内截图 + 编号，和画布上的编号是同一个数。
@@ -613,12 +611,19 @@ struct MentionEditor: NSViewRepresentable {
         scroll.borderType = .noBorder
 
         let text = MentionTextView()
+        text.appearance = NSAppearance(named: .darkAqua)
         text.drawsBackground = false
         text.isRichText = false
         text.isEditable = true
         text.isSelectable = true
         text.allowsUndo = true
         text.font = .systemFont(ofSize: NSFont.systemFontSize)
+        text.textColor = NSColor(white: 0.94, alpha: 1)
+        text.insertionPointColor = .white
+        text.typingAttributes = [
+            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
+            .foregroundColor: NSColor(white: 0.94, alpha: 1),
+        ]
         text.textContainerInset = NSSize(width: 0, height: 2)
         text.textContainer?.lineFragmentPadding = 0
         text.textContainer?.widthTracksTextView = true

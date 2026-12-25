@@ -43,9 +43,10 @@ struct SettingsSheet: View {
                             Spacer()
                         }
                         .foregroundStyle(active ? Color.white : Color(white: 0.80))
-                        .padding(.horizontal, 10).frame(height: 32)
-                        .background(active ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
-                        .contentShape(Rectangle())
+                        .padding(.horizontal, 11).frame(height: 32)
+                        .background(active ? Color(red: 0.22, green: 0.54, blue: 0.96).opacity(0.62) : Color.clear, in: Capsule())
+                        .overlay(Capsule().strokeBorder(active ? Color.white.opacity(0.24) : Color.clear, lineWidth: 0.65))
+                        .contentShape(Capsule())
                     }.buttonStyle(.plain)
                 }
                 Spacer()
@@ -66,7 +67,7 @@ struct SettingsSheet: View {
                     }
                     Spacer()
                     Button("完成", action: close)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(GlassPrimaryButtonStyle(tint: Color(red: 0.22, green: 0.54, blue: 0.96)))
                         .keyboardShortcut(.cancelAction)
                 }
                 .padding(.horizontal, 22).padding(.top, 16).padding(.bottom, 12)

@@ -373,10 +373,31 @@ struct AssistantJob:Decodable {
 
 struct LibraryWorkspaceState {
     var photos: [PhotoRecord]
+    var albums: [LibraryAlbum]
     var album: LibraryAlbum?
+    var currentAlbumID: String?
     var selectedIDs: Set<String>
     var currentID: String?
     var steps: [LibraryStep]
     var activeStepID: String?
     var grid: Bool
+}
+
+/// 统一的破坏性操作二次确认载体：所有入口（快捷键、右键、悬停按钮、多选条、清空/复原）均经过同一套高对比度确认弹窗。
+enum PendingRemovalConfirmation: Identifiable, Equatable {
+    case album(LibraryAlbum)
+    case photos(ids: [String], names: [String], albumTitle: String, emptiesAlbum: Bool)
+    case clearChat
+    case clearHistory
+    case resetOriginal(count: Int)
+
+    var id: String {
+        switch self {
+        case .album(let album): return "album:\(album.id)"
+        case .photos(let ids, _, _, _): return "photos:\(ids.joined(separator: ","))"
+        case .clearChat: return "clear-chat"
+        case .clearHistory: return "clear-history"
+        case .resetOriginal(let count): return "reset-original:\(count)"
+        }
+    }
 }

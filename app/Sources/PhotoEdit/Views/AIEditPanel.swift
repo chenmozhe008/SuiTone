@@ -392,42 +392,73 @@ struct AIEditPanel: View {
 
     private var compactBody: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // 1. 自然单流画布标记：不标即改整张，只要在照片上点/画即自动进入局部标记引导
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
+            // 1. 自然单流画布标记：标题行干净利落，28pt 原生玻璃撤销/重做/清空胶囊
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 8) {
                     Text("画布标记")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.86))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.90))
                     if hasSelection {
                         let strokes = store.selectionParts.filter { !$0.subtract && !$0.isNumberedAIMarker }.count
                         let summary = marks > 0 ? "标记 \(marks)" : (strokes > 0 ? "选区 \(strokes)" : "批注 \(store.aiAnnotations.count)")
                         Button {
                             onlySelection.toggle()
                         } label: {
-                            HStack(spacing: 4) {
-                                Circle().fill(onlySelection ? ToolAccent.blue.border : Color(white: 0.55)).frame(width: 5, height: 5)
+                            HStack(spacing: 4.5) {
+                                Circle().fill(onlySelection ? ToolAccent.blue.border : Color(white: 0.55)).frame(width: 5.5, height: 5.5)
                                 Text(onlySelection ? "\(summary) · 局部改" : "\(summary) · 改整张")
-                                    .font(.system(size: 11, weight: .medium)).monospacedDigit()
+                                    .font(.system(size: 11.5, weight: .medium)).monospacedDigit()
                             }
-                            .foregroundStyle(onlySelection ? Color.white : Color(white: 0.72))
-                            .padding(.horizontal, 8).frame(height: 22)
-                            .background(onlySelection ? Color(red: 0.20, green: 0.49, blue: 0.75).opacity(0.45) : Color(white: 0.22), in: Capsule())
-                        }.buttonStyle(.plain).help("点击切换「按标记局部改」或「忽略标记改整张」")
-                    } else {
-                        Text("可选 · 不标则改整张")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color(white: 0.52))
+                            .foregroundStyle(onlySelection ? Color.white : Color(white: 0.74))
+                            .padding(.horizontal, 10).frame(height: 26)
+                            .appleGlassCapsule(tint: onlySelection ? Color(red: 0.22, green: 0.54, blue: 0.96).opacity(0.48) : nil, interactive: true)
+                        }.buttonStyle(.plain).fixedSize().help("点击切换「按标记局部改」或「忽略标记改整张」")
                     }
-                    Spacer(minLength: 0)
-                    if hasSelection {
-                        Button("清空") {
-                            store.clearRepairSelection()
-                            store.clearAnnotations()
-                            onlySelection = false
+                    Spacer(minLength: 4)
+                    if hasSelection || store.canUndoMarkup || store.canRedoMarkup {
+                        HStack(spacing: 2) {
+                            Button { store.undoMarkup() } label: {
+                                Image(systemName: "arrow.uturn.backward")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(store.canUndoMarkup ? Color.white.opacity(0.90) : Color.white.opacity(0.28))
+                                    .frame(width: 28, height: 26)
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!store.canUndoMarkup)
+                            .help("撤销上一步标记（⌘Z）")
+
+                            Button { store.redoMarkup() } label: {
+                                Image(systemName: "arrow.uturn.forward")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(store.canRedoMarkup ? Color.white.opacity(0.90) : Color.white.opacity(0.28))
+                                    .frame(width: 28, height: 26)
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!store.canRedoMarkup)
+                            .help("反撤回 / 重做（⇧⌘Z）")
+
+                            if hasSelection {
+                                Rectangle().fill(Color.white.opacity(0.14)).frame(width: 0.5, height: 14).padding(.horizontal, 1)
+                                Button {
+                                    store.clearAllMarkupWithUndo()
+                                    onlySelection = false
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(Color.white.opacity(0.86))
+                                        .frame(width: 28, height: 26)
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .help("清空全部画布标记（⌘Z 可撤销）")
+                                .accessibilityLabel("清空全部画布标记")
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color(white: 0.65))
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .appleGlassCapsule()
+                        .fixedSize()
                     }
                 }
 
@@ -647,8 +678,7 @@ struct AIEditPanel: View {
         }
         .onChange(of: hasSelection) { _, marked in if marked { onlySelection = true } }
         .onChange(of: onlySelection) { _, selected in
-            if selected { store.openAISelection() }
-            else { store.finishAnnotationText(); store.repairEnabled = false }
+            if !selected { store.finishAnnotationText(); store.repairEnabled = false }
         }
         .onChange(of: store.imageService) { _, _ in aspectRatio = "auto" }
         .alert("发送照片并生成？", isPresented: $showingConsent) {
@@ -678,126 +708,138 @@ struct AIEditPanel: View {
         }.buttonStyle(.plain)
     }
 
-    /// 右栏内嵌的即梦／选区标注工具箱：紧贴「参考标记」与输入框，不再和照片底部分家。
+    /// 右栏内嵌的即梦／选区标注工具箱：统一 macOS 26 Liquid Glass 质感；
+    /// 点击已选工具可退出绘制态；仅在画笔／圈选等蒙版选区工具下显示「加选／擦除」。
     private var inlineMarkingTools: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 5), count: store.supportsJimengSelection ? 3 : 2), spacing: 5) {
+        let isAnnotationTool = store.supportsJimengSelection && ["ink", "arrow", "text"].contains(store.repairTool)
+        let isMaskSelectionTool = ["brush", "lasso", "object", "box"].contains(store.repairTool)
+        let hasSelectedCanvasItem = store.selectedMarkIndex != nil || store.activeAnnotationIndex != nil
+
+        return VStack(alignment: .leading, spacing: 9) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 6), count: store.supportsJimengSelection ? 3 : 2), spacing: 6) {
                 ForEach(compactQuickTools) { tool in
                     let active = store.repairEnabled && store.selectionForAI && store.repairTool == tool.id
                     Button {
-                        onlySelection = true
-                        store.openAISelection()
-                        store.repairTool = tool.id
+                        if active {
+                            store.finishAnnotationText()
+                            store.repairEnabled = false
+                        } else {
+                            onlySelection = true
+                            store.openAISelection()
+                            store.repairTool = tool.id
+                            if tool.id == "mark" { store.selectionSubtract = false }
+                        }
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: tool.icon).font(.system(size: 11.5, weight: .medium))
+                            Image(systemName: tool.icon).font(.system(size: 11.5, weight: active ? .semibold : .medium))
                             Text(tool.title).font(.system(size: 12, weight: active ? .semibold : .medium))
                         }
-                        .frame(maxWidth: .infinity).frame(height: 33)
-                        .foregroundStyle(active ? Color.white : Color.white.opacity(0.84))
-                        .background(active ? Color(red: 0.24, green: 0.56, blue: 0.94).opacity(0.72) : Color.white.opacity(0.06), in: Capsule())
-                        .contentShape(Capsule())
-                    }.buttonStyle(.plain).help(tool.tip)
+                        .frame(maxWidth: .infinity).frame(height: 30)
+                        .foregroundStyle(active ? Color.white : Color.white.opacity(0.80))
+                        .background(
+                            active
+                                ? Color(red: 0.22, green: 0.54, blue: 0.96).opacity(0.62)
+                                : Color.white.opacity(0.055),
+                            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(active ? Color.white.opacity(0.28) : Color.white.opacity(0.08), lineWidth: 0.7)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                    .help(active ? "再次点击退出「\(tool.title)」" : tool.tip)
                 }
             }
 
-            if store.supportsJimengSelection && ["ink", "arrow", "text"].contains(store.repairTool) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Text("批注色").font(.system(size: 12)).foregroundStyle(Color(white: 0.72))
-                        ForEach(["red", "yellow", "green", "blue", "white"], id: \.self) { color in
-                            let tint: Color = ["red": .red, "yellow": .yellow, "green": .green, "blue": .cyan, "white": .white][color] ?? .white
-                            Button { store.changeAnnotationColor(color) } label: {
-                                Circle().fill(tint).frame(width: 17, height: 17)
-                                    .overlay(Circle().stroke(.white, lineWidth: store.annotationColor == color ? 2 : 0))
-                            }.buttonStyle(.plain)
-                        }
-                        Spacer(minLength: 0)
+            if store.repairEnabled && isAnnotationTool {
+                HStack(spacing: 8) {
+                    Text("批注色").font(.system(size: 11.5)).foregroundStyle(Color.white.opacity(0.65))
+                    ForEach(["red", "yellow", "green", "blue", "white"], id: \.self) { color in
+                        let tint: Color = ["red": .red, "yellow": .yellow, "green": .green, "blue": .cyan, "white": .white][color] ?? .white
+                        Button { store.changeAnnotationColor(color) } label: {
+                            Circle().fill(tint).frame(width: 16, height: 16)
+                                .overlay(Circle().stroke(.white, lineWidth: store.annotationColor == color ? 2 : 0))
+                        }.buttonStyle(.plain)
                     }
-                    if !store.aiAnnotations.isEmpty {
-                        HStack(spacing: 8) {
-                            Button { store.undo() } label: {
-                                Label("撤销上一笔", systemImage: "arrow.uturn.backward")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(Color.white.opacity(0.88))
-                                    .padding(.horizontal, 10).frame(height: 26)
-                                    .background(Color(white: 0.22), in: RoundedRectangle(cornerRadius: 6))
-                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.10), lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!store.canUndo && store.editingAnnotationIndex == nil)
-                            Button { store.clearAnnotations() } label: {
-                                Label("清除批注", systemImage: "trash")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(Color.white.opacity(0.82))
-                                    .padding(.horizontal, 10).frame(height: 26)
-                                    .background(Color(white: 0.22), in: RoundedRectangle(cornerRadius: 6))
-                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.10), lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                            Spacer(minLength: 0)
-                        }
-                    }
+                    Spacer(minLength: 0)
+                    if hasSelectedCanvasItem { deleteSelectedPill }
                 }
-            } else {
+            } else if store.repairEnabled && isMaskSelectionTool {
                 if store.repairTool == "brush" {
                     HStack(spacing: 8) {
-                        Text("笔刷").font(.system(size: 12)).foregroundStyle(Color(white: 0.72)).frame(width: 32, alignment: .leading)
+                        Text("笔刷").font(.system(size: 11.5)).foregroundStyle(Color.white.opacity(0.65)).frame(width: 30, alignment: .leading)
                         ProSliderTrack(value: $store.brushSize, range: 0.005...0.08, title: "笔刷", reset: 0.025, onEnd: {})
-                        Text("\(Int(store.brushSize * 1000))").font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary).frame(width: 28, alignment: .trailing)
+                        Text("\(Int(store.brushSize * 1000))").font(.system(size: 11.5).monospacedDigit()).foregroundStyle(.secondary).frame(width: 26, alignment: .trailing)
                     }
                 }
                 HStack(spacing: 8) {
                     HStack(spacing: 2) {
                         Button { store.selectionSubtract = false } label: {
-                            Label("添加", systemImage: "plus").font(.system(size: 12, weight: .medium))
-                                .padding(.horizontal, 9).frame(height: 26)
-                                .foregroundStyle(!store.selectionSubtract ? Color.white : Color(white: 0.70))
-                                .background(!store.selectionSubtract ? Color(red: 0.18, green: 0.42, blue: 0.57) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                        }.buttonStyle(.plain)
+                            Label("加选", systemImage: "plus").font(.system(size: 11.5, weight: !store.selectionSubtract ? .semibold : .medium))
+                                .padding(.horizontal, 10).frame(height: 24)
+                                .foregroundStyle(!store.selectionSubtract ? Color.white : Color.white.opacity(0.68))
+                                .background(!store.selectionSubtract ? Color(red: 0.22, green: 0.54, blue: 0.96).opacity(0.65) : Color.clear, in: Capsule())
+                                .contentShape(Capsule())
+                        }.buttonStyle(.plain).help("向当前选区添加范围")
                         Button { store.selectionSubtract = true } label: {
-                            Label("减去", systemImage: "minus").font(.system(size: 12, weight: .medium))
-                                .padding(.horizontal, 9).frame(height: 26)
-                                .foregroundStyle(store.selectionSubtract ? Color.white : Color(white: 0.70))
-                                .background(store.selectionSubtract ? Color.orange.opacity(0.75) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                        }.buttonStyle(.plain)
+                            Label("擦除", systemImage: "minus").font(.system(size: 11.5, weight: store.selectionSubtract ? .semibold : .medium))
+                                .padding(.horizontal, 10).frame(height: 24)
+                                .foregroundStyle(store.selectionSubtract ? Color.white : Color.white.opacity(0.68))
+                                .background(store.selectionSubtract ? Color.orange.opacity(0.72) : Color.clear, in: Capsule())
+                                .contentShape(Capsule())
+                        }.buttonStyle(.plain).help("从已有选区中擦除范围（按住 ⌥ 也可临时切换）")
                     }
-                    .padding(2.5)
+                    .padding(2)
                     .appleGlassCapsule()
-
                     Spacer(minLength: 0)
-                    if !store.selectionParts.isEmpty {
-                        Button { store.undoSelectionPart() } label: {
-                            Label("撤销", systemImage: "arrow.uturn.backward")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(Color.white.opacity(0.88))
-                                .padding(.horizontal, 9).frame(height: 26)
-                                .background(Color(white: 0.22), in: RoundedRectangle(cornerRadius: 6))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.10), lineWidth: 1))
-                        }.buttonStyle(.plain)
-                    }
-                    if hasSelection {
-                        Button {
-                            store.clearRepairSelection()
-                            store.clearAnnotations()
-                        } label: {
-                            Label("清除", systemImage: "trash")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(Color.white.opacity(0.82))
-                                .padding(.horizontal, 9).frame(height: 26)
-                                .background(Color(white: 0.22), in: RoundedRectangle(cornerRadius: 6))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.10), lineWidth: 1))
-                        }.buttonStyle(.plain)
-                    }
+                    if hasSelectedCanvasItem { deleteSelectedPill }
+                }
+            } else if hasSelectedCanvasItem {
+                HStack(spacing: 8) {
+                    Text("已选中画布标记 · 可拖动位置").font(.system(size: 11.5)).foregroundStyle(Color.white.opacity(0.76))
+                    Spacer(minLength: 0)
+                    deleteSelectedPill
                 }
             }
 
-            if let activeHint = compactQuickTools.first(where: { $0.id == store.repairTool })?.tip {
-                Text(activeHint).font(.system(size: 11.5)).foregroundStyle(Color(white: 0.64)).fixedSize(horizontal: false, vertical: true)
-            }
+            Text(markingHintText)
+                .font(.system(size: 11))
+                .foregroundStyle(Color.white.opacity(0.54))
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(11)
-        .appleGlassCard(cornerRadius: 13)
+        .appleGlassCard(cornerRadius: 14)
+    }
+
+    private var deleteSelectedPill: some View {
+        Button {
+            if store.selectedMarkIndex != nil { store.deleteSelectedMark() }
+            else if store.activeAnnotationIndex != nil { store.deleteActiveAnnotationText() }
+        } label: {
+            Label("删除所选", systemImage: "trash")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 11).frame(height: 25)
+                .background(Color(red: 0.82, green: 0.21, blue: 0.21), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("删除当前选中的标记或批注（快捷键 Delete）")
+    }
+
+    private var markingHintText: String {
+        if !store.repairEnabled {
+            if hasSelection {
+                return "点击画布对象可选中拖动，按 Delete 或右键删除；点上方工具继续标"
+            }
+            return "可选 · 不标则直接改整张；点上方工具开始标注，再点一次退出"
+        }
+        return compactQuickTools.first(where: { $0.id == store.repairTool })?.tip ?? ""
     }
 
     private struct QuickTool: Identifiable {

@@ -51,8 +51,8 @@ def make_request(prompt, source=None, *, mask=None, references=(), layers=None,
     refs = tuple(references)
     if layers is not None:
         auto_layers = layers in (0, "auto")
-        if (not auto_layers and (type(layers) is not int or not 3 <= layers <= 6)) or source is None or mask is not None or refs:
-            raise ValueError("拆层需要一张原图，支持自动或输出 3 到 6 层。")
+        if (not auto_layers and (type(layers) is not int or not 2 <= layers <= 6)) or source is None or mask is not None or refs:
+            raise ValueError("拆层需要一张原图，支持自动或输出 2 到 6 层。")
         if background != "auto":
             raise ValueError("拆层时背景必须自动，以保留完整背景层。")
         if auto_layers:
@@ -140,6 +140,6 @@ def parse_result(response, *, expected_layers=None):
         if auto_layers:
             if not 2 <= len(pictures) <= 6:
                 raise ValueError("改图服务返回的图层数超出支持范围（需 2 到 6 层）。")
-        elif type(expected_layers) is not int or not 3 <= expected_layers <= 6 or len(pictures) != expected_layers:
+        elif type(expected_layers) is not int or not 2 <= expected_layers <= 6 or len(pictures) != expected_layers:
             raise ValueError("改图服务返回的图层数与请求不符。")
     return tuple(pictures)

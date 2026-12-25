@@ -114,4 +114,76 @@ import Testing
         #expect(AnnotationTextLayout.hitTest(CGPoint(x: 178, y: 250), in: size, annotations: items) == nil)
         #expect(AnnotationTextLayout.hitTest(CGPoint(x: 500, y: 400), in: size, annotations: items) == nil)
     }
+
+    @Test @MainActor func testMarkupUndoRedoClearAndSelectedMarkDelete() {
+        let store = makeStore()
+        let m1 = SelectionPart(point: [0.3, 0.4], aiMarker: true)
+        let m2 = SelectionPart(box: [0.5, 0.5, 0.7, 0.7], aiMarker: true)
+        store.selectionParts = [m1]
+        store.recordSelection("标记 1 处", before: [])
+        store.selectionParts = [m1, m2]
+        store.recordSelection("标记 2 处", before: [m1])
+        store.aiAnnotations = [AIAnnotation(kind: "arrow", points: [[0.1, 0.1], [0.2, 0.2]], color: "yellow")]
+        store.recordAnnotationChange("添加批注", before: [])
+
+        // 点选并单独删除第 1 个标记
+        store.selectMark(0)
+        #expect(store.selectedMarkIndex == 0)
+        store.deleteSelectedMark()
+        #expect(store.selectionParts == [m2])
+        #expect(store.selectedMarkIndex == nil)
+
+        // 对称撤回 + 反撤回
+        #expect(store.canUndoMarkup)
+        store.undoMarkup()
+        #expect(store.selectionParts == [m1, m2])
+        #expect(store.canRedoMarkup)
+        store.redoMarkup()
+        #expect(store.selectionParts == [m2])
+
+        // 清空可整体撤回与反撤回
+        store.clearAllMarkupWithUndo()
+        #expect(store.selectionParts.isEmpty && store.aiAnnotations.isEmpty)
+        store.undoMarkup()
+        #expect(store.selectionParts == [m2] && store.aiAnnotations.count == 1)
+        store.redoMarkup()
+        #expect(store.selectionParts.isEmpty && store.aiAnnotations.isEmpty)
+    }
+
+    @Test @MainActor func testLayerPromptDraftIgnoresBareMarkerTokens() {
+        let store = makeStore()
+        store.aiDraft = "标记1"
+        #expect(store.layerPromptDraft.isEmpty)
+        store.aiDraft = "标记1 标记2 把主体与背景分开"
+        #expect(store.layerPromptDraft == "把主体与背景分开")
+    }
+
+    @Test func testCanvasMarkHitTestFindsPointBoxAndArrow() {
+        let size = CGSize(width: 1000, height: 800)
+        let parts = [
+            SelectionPart(point: [0.25, 0.5], aiMarker: true),
+            SelectionPart(box: [0.5, 0.25, 0.7, 0.5], aiMarker: true),
+        ]
+        #expect(CanvasMarkHitTest.hitTestMark(CGPoint(x: 252, y: 402), in: size, parts: parts, allowBoxInterior: false) == 0)
+        #expect(CanvasMarkHitTest.hitTestMark(CGPoint(x: 500, y: 300), in: size, parts: parts, allowBoxInterior: false) == 1)
+        #expect(CanvasMarkHitTest.hitTestMark(CGPoint(x: 600, y: 300), in: size, parts: parts, allowBoxInterior: false) == nil)
+        #expect(CanvasMarkHitTest.hitTestMark(CGPoint(x: 600, y: 300), in: size, parts: parts, allowBoxInterior: true) == 1)
+
+        let arrows = [AIAnnotation(kind: "arrow", points: [[0.1, 0.1], [0.3, 0.1]], color: "red")]
+        #expect(CanvasMarkHitTest.hitTestStrokeAnnotation(CGPoint(x: 200, y: 82), in: size, annotations: arrows) == 0)
+        #expect(CanvasMarkHitTest.hitTestStrokeAnnotation(CGPoint(x: 200, y: 200), in: size, annotations: arrows) == nil)
+
+        // 画笔与圈选多边形的命中与整体移动 + 框选四角缩放
+        let brushAndLasso = [
+            SelectionPart(strokes: [[[0.1, 0.2], [0.2, 0.2]]], radius: 0.03),
+            SelectionPart(polygon: [[0.6, 0.6], [0.8, 0.6], [0.8, 0.8], [0.6, 0.8]]),
+        ]
+        #expect(CanvasMarkHitTest.hitTestPart(CGPoint(x: 150, y: 165), in: size, parts: brushAndLasso, allowBoxInterior: true) == 0)
+        #expect(CanvasMarkHitTest.hitTestPart(CGPoint(x: 700, y: 560), in: size, parts: brushAndLasso, allowBoxInterior: true) == 1)
+        let movedLasso = CanvasMarkHitTest.movedMark(brushAndLasso[1], dx: 0.05, dy: -0.05)
+        #expect(abs((movedLasso.polygon?.first?[0] ?? 0) - 0.65) < 1e-9)
+        #expect(abs((movedLasso.polygon?.first?[1] ?? 0) - 0.55) < 1e-9)
+        let resized = CanvasMarkHitTest.resizedBox([0.2, 0.2, 0.5, 0.5], corner: "se", to: [0.7, 0.8])
+        #expect(resized == [0.2, 0.2, 0.7, 0.8])
+    }
 }

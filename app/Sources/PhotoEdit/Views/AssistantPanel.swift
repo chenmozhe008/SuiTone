@@ -43,7 +43,7 @@ struct AssistantPanel: View {
                     .disabled(store.chatting)
                     Spacer(minLength: 8)
                     if !store.chatMessages.isEmpty {
-                        Button { store.clearCurrentChat() } label: {
+                        Button { store.requestClearCurrentChat() } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "eraser").font(.system(size: 11.5, weight: .medium))
                                 Text("清空对话").font(.system(size: 12, weight: .medium))
@@ -815,11 +815,11 @@ private struct FormattedReplyText: View {
                         if let bullet = stripBullet(line) {
                             HStack(alignment: .top, spacing: 6) {
                                 Text("•").font(.callout).foregroundStyle(.secondary)
-                                Text(bullet).font(.callout).lineSpacing(4).textSelection(.enabled)
+                                Text(bullet).font(.callout).lineSpacing(4).inspectorTextSelection()
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         } else {
-                            Text(line).font(.callout).lineSpacing(4).textSelection(.enabled)
+                            Text(line).font(.callout).lineSpacing(4).inspectorTextSelection()
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -861,7 +861,7 @@ private struct ExpandableNotesRow: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(notes.enumerated()), id: \.offset) { _, line in
-                        Text(line).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        Text(line).font(.caption).foregroundStyle(.secondary).inspectorTextSelection()
                     }
                 }
                 .padding(.horizontal, 8).padding(.vertical, 6)

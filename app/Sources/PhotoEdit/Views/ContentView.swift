@@ -4,7 +4,6 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var store: WorkspaceStore
     @Environment(\.openWindow) private var openWindow
-    @State private var showingReset = false
     @State private var showingHistory = false
     private var resetTitle: String {
         store.targets.count > 1 ? "把所选的 \(store.targets.count) 张照片复原成原图？" : "把这张照片复原成原图？"
@@ -15,13 +14,13 @@ struct ContentView: View {
     }
     private func tbChip(_ title: String, _ icon: String, _ isOn: Bool, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 4.5) {
+            HStack(spacing: 4) {
                 Image(systemName: icon).font(.system(size: 11.5, weight: .medium))
                 Text(title).font(.system(size: 12, weight: isOn ? .semibold : .medium)).fixedSize()
             }
             .fixedSize()
             .foregroundStyle(isOn ? Color.white : Color.white.opacity(0.84))
-            .padding(.horizontal, 10).frame(height: 26)
+            .padding(.horizontal, 8.5).frame(height: 26)
             .background(isOn ? Color.white.opacity(0.20) : Color.clear, in: Capsule())
             .overlay(Capsule().strokeBorder(isOn ? Color.white.opacity(0.22) : Color.clear, lineWidth: 0.7))
             .contentShape(Capsule())
@@ -89,7 +88,20 @@ struct ContentView: View {
             }
             ToolbarItem(placement: .principal) {
                 if !store.photos.isEmpty && !store.showPhotoLiveReview {
-                    HStack(spacing: 3) {
+                    HStack(spacing: 2) {
+                        tbChip("原图", "circle.lefthalf.filled", store.showOriginal, help: "显示或隐藏原图（\\）") {
+                            store.toggleOriginal()
+                        }
+                        .disabled(store.current == nil || store.grid || store.inspectorTab == "crop")
+                        tbChip("对比", "rectangle.split.2x1", store.splitCompare && !store.grid,
+                               help: store.compareAvailable ? "左右滑动对比原图与调整后（Y）" : "请先完成当前工具") {
+                            store.toggleCompare()
+                        }
+                        .disabled(!store.compareAvailable)
+                        Rectangle()
+                            .fill(Color.white.opacity(0.18))
+                            .frame(width: 0.75, height: 14)
+                            .padding(.horizontal, 4)
                         tbChip("裁切", "crop.rotate", store.inspectorTab == "crop", help: "裁切、旋转与拉直") { pickTool("crop") }
                             .disabled(store.controlsBlocked)
                         tbChip("移除", "bandage", store.inspectorTab == "repair", help: "移除杂物") { pickTool("repair") }
@@ -145,7 +157,7 @@ struct ContentView: View {
                         .popover(isPresented: $showingHistory, arrowEdge: .bottom) {
                             HistoryPanel(store: store).frame(width: 260, height: 350)
                         }
-                    Button { showingReset = true } label: { Image(systemName: "arrow.counterclockwise") }
+                    Button { store.requestResetToOriginal() } label: { Image(systemName: "arrow.counterclockwise") }
                         .help("复原成原图").disabled(store.targets.isEmpty || store.controlsBlocked)
                     Button { store.showExportOptions = true } label: {
                         Text(store.targets.count > 999 ? "导出 999+" : "导出 \(store.targets.count)")
@@ -158,11 +170,12 @@ struct ContentView: View {
                 }
             }
         }
-        .alert(resetTitle, isPresented: $showingReset) {
-            Button("复原原图") { store.resetToOriginal() }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("会去掉调色、移除杂物、AI 生成的版本和画质设置，换回导入时的原图。复原后可以用「撤销」找回。")
+        .sheet(item: $store.pendingRemoval) { pending in
+            RemovalConfirmDialog(
+                pending: pending,
+                cancel: { store.pendingRemoval = nil },
+                confirm: { store.confirmPendingRemoval() }
+            )
         }
         .tint(Color(red: 0.32, green: 0.65, blue: 0.96))
         // 裁切页按回车＝点「确定」：SwiftUI 的 default action 在有 ScrollView 的右栏里
@@ -369,12 +382,9 @@ private struct WelcomeView: View {
                 Text("对话式修图").font(.system(size: 17)).foregroundStyle(Color.white.opacity(0.6))
             }
             Button("导入照片或文件夹") { store.chooseImport() }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .font(.system(size: 15, weight: .medium))
-                .padding(.horizontal, 10).padding(.vertical, 3)
+                .buttonStyle(GlassPrimaryButtonStyle(tint: Color(red: 0.22, green: 0.54, blue: 0.96)))
                 .disabled(store.importing)
-                .padding(.top, 30)
+                .padding(.top, 28)
             HStack(alignment: .top, spacing: 18) {
                 ForEach(paths) { card($0) }
             }.padding(.top, 46)
@@ -405,8 +415,7 @@ private struct WelcomeView: View {
         }
         .padding(17)
         .frame(width: 262, height: 176, alignment: .topLeading)
-        .background(Color(white: 0.215), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.07), lineWidth: 1))
+        .appleGlassCard(cornerRadius: 16)
     }
 }
 
@@ -432,6 +441,16 @@ struct ComparisonGrid: View {
                     .buttonStyle(.plain)
                     .font(.system(size: 12))
                     .foregroundStyle(Color.white.opacity(0.76))
+                    Button {
+                        store.requestRemoveSelectedPhotos()
+                    } label: {
+                        Label("移除所选", systemImage: "trash")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color(red: 1.0, green: 0.56, blue: 0.52))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.controlsBlocked || store.chatting)
+                    .help("从当前图集移除所选照片（保留原文件，⌘⌫）")
                     Spacer()
                     Text("点击左上角圆圈，或按 ⌘ / ⇧ 点击均可多选")
                         .font(.caption)
@@ -536,5 +555,141 @@ struct MissingPhotoView: View {
                 Text("将照片放回原位置后，重新打开图集即可恢复。 ").font(.callout) }
         }.foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(white: 0.15))
+    }
+}
+
+/// 全站统一的高对比度破坏性操作确认弹窗（移除图集、移除单张/多张、清空对话、清空历史、复原原图、移除模型共用）。
+struct ConfirmActionDialog: View {
+    let icon: String
+    let title: String
+    let message: String
+    let confirmTitle: String
+    let cancel: () -> Void
+    let confirm: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .background(Color(red: 0.72, green: 0.19, blue: 0.19), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Text(title)
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(message)
+                .font(.callout)
+                .foregroundStyle(Color.white.opacity(0.80))
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Button("取消", action: cancel)
+                    .buttonStyle(MatteActionStyle())
+                    .keyboardShortcut(.cancelAction)
+                Button(action: confirm) {
+                    Text(confirmTitle)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 32)
+                        .background(Color(red: 0.82, green: 0.21, blue: 0.21), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.75))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.top, 2)
+        }
+        .padding(20)
+        .frame(width: 416)
+        .background(Color(white: 0.155))
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct RemovalConfirmDialog: View {
+    let pending: PendingRemovalConfirmation
+    let cancel: () -> Void
+    let confirm: () -> Void
+
+    private var iconName: String {
+        switch pending {
+        case .album, .photos: return "trash"
+        case .clearChat: return "eraser"
+        case .clearHistory: return "clock.arrow.circlepath"
+        case .resetOriginal: return "arrow.counterclockwise"
+        }
+    }
+
+    private var titleText: String {
+        switch pending {
+        case .album(let album):
+            return "把图集「\(album.title)」从列表里移除？"
+        case .photos(let ids, _, let albumTitle, let emptiesAlbum):
+            if emptiesAlbum {
+                return ids.count == 1
+                    ? "移除最后 1 张照片并移出图集「\(albumTitle)」？"
+                    : "移除全部 \(ids.count) 张照片并移出图集「\(albumTitle)」？"
+            }
+            return ids.count == 1 ? "从图集移除这张照片？" : "从图集移除所选的 \(ids.count) 张照片？"
+        case .clearChat:
+            return "清空当前图集的对话记录？"
+        case .clearHistory:
+            return "清空调整历史记录？"
+        case .resetOriginal(let count):
+            return count > 1 ? "把所选的 \(count) 张照片复原成原图？" : "把这张照片复原成原图？"
+        }
+    }
+
+    private var detailText: String {
+        switch pending {
+        case .album(let album):
+            return "共 \(album.photos.count) 张照片。只会去掉这条图集记录和它的调整，磁盘上的照片原文件不会被删除。移除后可用 ⌘Z 撤销。"
+        case .photos(let ids, let names, let albumTitle, let emptiesAlbum):
+            if emptiesAlbum {
+                return "移除后「\(albumTitle)」将不再包含照片，会一并从左侧图集列表移出。磁盘上的照片原文件不会被删除，移除后可用 ⌘Z 撤销。"
+            }
+            if ids.count == 1, let first = names.first {
+                return "只会把「\(first)」从「\(albumTitle)」列表里移出，磁盘上的照片原文件不会被删除。移除后可用 ⌘Z 撤销。"
+            }
+            return "只会把这 \(ids.count) 张照片从「\(albumTitle)」列表里移出，磁盘上的照片原文件不会被删除。移除后可用 ⌘Z 撤销。"
+        case .clearChat:
+            return "只会清空文字对话记录，不会撤销已经应用到照片上的调色或生成版本。"
+        case .clearHistory:
+            return "当前照片的画面效果不会改变，但清除后的历史时间线无法找回。"
+        case .resetOriginal:
+            return "会去掉调色、移除杂物、AI 生成的版本和画质设置，换回导入时的原图。复原后可以用 ⌘Z 撤销找回。"
+        }
+    }
+
+    private var confirmTitle: String {
+        switch pending {
+        case .album:
+            return "移除图集"
+        case .photos(let ids, _, _, let emptiesAlbum):
+            if emptiesAlbum { return "移除并移出图集" }
+            return ids.count > 1 ? "移除 \(ids.count) 张" : "移除照片"
+        case .clearChat:
+            return "清空对话"
+        case .clearHistory:
+            return "清空记录"
+        case .resetOriginal:
+            return "复原原图"
+        }
+    }
+
+    var body: some View {
+        ConfirmActionDialog(
+            icon: iconName,
+            title: titleText,
+            message: detailText,
+            confirmTitle: confirmTitle,
+            cancel: cancel,
+            confirm: confirm
+        )
     }
 }

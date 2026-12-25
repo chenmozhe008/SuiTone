@@ -501,7 +501,7 @@ class ImageEditBridge:
         is_nb3 = service == 'gemini' and (data.get('model') or nb3.MODEL) == nb3.MODEL
         layer_count = data.get('layer_count')
         if layer_count is not None and (
-                not is_nb3 or type(layer_count) is not int or not (layer_count == 0 or 3 <= layer_count <= 6)
+                not is_nb3 or type(layer_count) is not int or not (layer_count == 0 or 2 <= layer_count <= 6)
                 or selection is not None or data.get('reference_paths')):
             raise ValueError('在线拆层只用 Nano Banana 3 的一张原图，不叠加选区或参考图')
         if is_nb3:

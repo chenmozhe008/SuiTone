@@ -109,6 +109,7 @@ extension WorkspaceStore {
         guard !items.isEmpty, !controlsBlocked else { return }
         let before = capture(items)
         clearRepairSelection(); localRegion = nil; overlay = ""; versionPreview = nil
+        portraitStudioOverlayPath = nil; portraitStudioError = nil
         for i in photos.indices where items.contains(where: { $0.id == photos[i].id }) {
             photos[i].assetID = photos[i].imported.id
             photos[i].parameters = AdjustmentParameters()

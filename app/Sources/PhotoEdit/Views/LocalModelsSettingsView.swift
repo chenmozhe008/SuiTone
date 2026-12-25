@@ -60,6 +60,7 @@ struct ModelMissingBanner: View {
 /// 设置 → 本地模型：统一查看、按需下载、取消或移除各功能本地模型。
 struct LocalModelsSettingsView: View {
     @Bindable var store: WorkspaceStore
+    @State private var pendingRemovePack: ModelPackStatus?
 
     private func formatBytes(_ bytes: Int64) -> String {
         if bytes <= 0 { return "0 MB" }
@@ -96,6 +97,19 @@ struct LocalModelsSettingsView: View {
             .padding(22)
         }
         .task { await store.refreshModels() }
+        .sheet(item: $pendingRemovePack) { pack in
+            ConfirmActionDialog(
+                icon: "trash",
+                title: "移除本地模型「\(pack.title)」？",
+                message: "将删除约 \(pack.sizeMb) MB 的本地模型文件以释放磁盘空间，后续使用「\(pack.requiredFor)」时需重新下载。",
+                confirmTitle: "移除模型",
+                cancel: { pendingRemovePack = nil },
+                confirm: {
+                    store.deleteModelPack(pack.id)
+                    pendingRemovePack = nil
+                }
+            )
+        }
     }
 
     private var summaryCard: some View {
@@ -177,7 +191,7 @@ struct LocalModelsSettingsView: View {
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                     } else if pack.installed {
-                        Button("移除") { store.deleteModelPack(pack.id) }
+                        Button("移除") { pendingRemovePack = pack }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                     } else {

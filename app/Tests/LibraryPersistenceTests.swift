@@ -193,9 +193,11 @@ import Testing
         let last = try #require(store.photos.first)
         store.removePhotoFromAlbum(last.id)
         #expect(store.photos.isEmpty)
-        #expect(store.albums.first?.photos.isEmpty == true)
+        #expect(store.albums.isEmpty)
+        #expect(store.currentAlbumID == nil)
         store.undo()
         #expect(store.photos.count == 1)
+        #expect(store.albums.count == 1)
         #expect(store.currentID == last.id)
         store.undo()
         #expect(store.photos.count == 2)
@@ -204,7 +206,92 @@ import Testing
         #expect(store.photos.count == 1)
         store.redo()
         #expect(store.photos.isEmpty)
+        #expect(store.albums.isEmpty)
         #expect(FileManager.default.fileExists(atPath: last.imported.path))
+        store.previewTask?.cancel()
+    }
+
+    @Test @MainActor func testRemoveAlbumWithUndoRestoresAlbumAndPhotos() async throws {
+        let (folder, paths) = try fixture(["one", "two"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = makeStore(folder)
+        store.importURLs(paths)
+        await store.importTask?.value
+        let album = try #require(store.albums.first)
+
+        store.removeAlbumWithUndo(album.id)
+        #expect(store.albums.isEmpty)
+        #expect(store.photos.isEmpty && store.currentAlbumID == nil)
+        #expect(FileManager.default.fileExists(atPath: paths[0].path))
+
+        store.undo()
+        #expect(store.albums.count == 1)
+        #expect(store.photos.count == 2)
+        #expect(store.currentAlbumID == album.id)
+
+        store.redo()
+        #expect(store.albums.isEmpty)
+        #expect(store.photos.isEmpty)
+        store.previewTask?.cancel()
+    }
+
+    @Test @MainActor func testRemovalRequestsRequireConfirmationForSingleBatchAndAlbum() async throws {
+        let (folder, paths) = try fixture(["a", "b", "c"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = makeStore(folder)
+        store.importURLs(paths)
+        await store.importTask?.value
+        #expect(store.photos.count == 3)
+
+        // 多选 2 张请求移除：尚未执行移除，先挂出确认弹窗且不清空图集
+        let firstTwo = [store.photos[0].id, store.photos[1].id]
+        store.selectedIDs = Set(firstTwo)
+        store.requestRemoveSelectedPhotos()
+        #expect(store.photos.count == 3)
+        if case .photos(let ids, _, _, let emptiesAlbum) = store.pendingRemoval {
+            #expect(ids.count == 2)
+            #expect(!emptiesAlbum)
+        } else {
+            Issue.record("Expected pending photos removal confirmation")
+        }
+
+        // 确认后一次移出 2 张，剩余 1 张，⌘Z 一次全部找回
+        store.confirmPendingRemoval()
+        #expect(store.pendingRemoval == nil)
+        #expect(store.photos.count == 1)
+        #expect(store.albums.count == 1)
+        store.undo()
+        #expect(store.photos.count == 3)
+        store.redo()
+        #expect(store.photos.count == 1)
+
+        // 移除最后 1 张：确认弹窗明确标记 emptiesAlbum == true
+        store.requestRemoveSelectedPhotos()
+        if case .photos(let ids, _, _, let emptiesAlbum) = store.pendingRemoval {
+            #expect(ids.count == 1)
+            #expect(emptiesAlbum)
+        } else {
+            Issue.record("Expected pending last-photo removal confirmation")
+        }
+        store.confirmPendingRemoval()
+        #expect(store.photos.isEmpty)
+        #expect(store.albums.isEmpty)
+        store.undo()
+        #expect(store.photos.count == 1 && store.albums.count == 1)
+
+        // 请求移除整图集：先挂出图集确认框，确认后移除且可 ⌘Z 撤销
+        let album = try #require(store.currentAlbum)
+        store.requestRemoveAlbum(album)
+        #expect(store.albums.count == 1)
+        if case .album(let target) = store.pendingRemoval {
+            #expect(target.id == album.id)
+        } else {
+            Issue.record("Expected pending album removal confirmation")
+        }
+        store.confirmPendingRemoval()
+        #expect(store.albums.isEmpty && store.photos.isEmpty)
+        store.undo()
+        #expect(store.albums.count == 1 && store.photos.count == 1)
         store.previewTask?.cancel()
     }
 

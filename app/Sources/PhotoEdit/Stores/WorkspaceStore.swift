@@ -339,8 +339,10 @@ final class WorkspaceStore {
     var selectionForAI = false
     var aiAnnotations: [AIAnnotation] = []
     var annotationEditBefore: [AIAnnotation]?
-    /// 选中了哪一条文字批注：选中才能拖、才能改颜色。
+    /// 选中了哪一条批注（文字 / 箭头 / 涂画）：选中才能拖、改颜色或按 Delete 单独删除。
     var activeAnnotationIndex: Int?
+    /// 选中了画布上哪一个编号标记（selectionParts 里的索引）：选中可拖动位置或直接 Delete 删除。
+    var selectedMarkIndex: Int?
     /// 正在输入的是哪一条；nil 表示不在输入状态（选中还在）。
     var editingAnnotationIndex: Int?
     var annotationDraft: [[Double]] = []
@@ -355,7 +357,45 @@ final class WorkspaceStore {
         return imageService == "jimeng" && (model.hasPrefix("doubao-seedream-5-5") || model.hasPrefix("doubao-seedream-5-0-pro") || model.hasPrefix("doubao-seedream-5-0-flash"))
     }
 
-    /// 画面上能直接摆弄标记和文字的地方：选区页，或者 AI 改图页里正在用参考标记。
+    var canUndoMarkup: Bool {
+        guard !undoBlocked else { return false }
+        if let last = undoChanges.last,
+           (last.selectionBefore != nil || last.annotationsBefore != nil),
+           (last.selectionPhotoID == nil || last.selectionPhotoID == currentID) {
+            return true
+        }
+        return !selectionParts.isEmpty || !aiAnnotations.isEmpty
+    }
+
+    var canRedoMarkup: Bool {
+        guard !redoBlocked, let next = redoChanges.last else { return false }
+        return (next.selectionAfter != nil || next.annotationsAfter != nil)
+            && (next.selectionPhotoID == nil || next.selectionPhotoID == currentID)
+    }
+
+    func undoMarkup() {
+        finishAnnotationText()
+        if let last = undoChanges.last,
+           (last.selectionBefore != nil || last.annotationsBefore != nil),
+           (last.selectionPhotoID == nil || last.selectionPhotoID == currentID) {
+            undo()
+            return
+        }
+        if !selectionParts.isEmpty {
+            undoSelectionPart()
+        } else if !aiAnnotations.isEmpty {
+            let before = aiAnnotations
+            aiAnnotations.removeLast()
+            activeAnnotationIndex = nil
+            recordAnnotationChange("删除上一笔批注", before: before)
+        }
+    }
+
+    func redoMarkup() {
+        finishAnnotationText()
+        guard canRedoMarkup else { return }
+        redo()
+    }
     /// 以前只认 `repairEnabled`，从选区返回 AI 改图后标记就「看得见、动不了」——
     /// 写完字还想拖一下、或者就在这一页补一笔，都得能行。
     var annotationEditingEnabled: Bool {
@@ -406,6 +446,10 @@ final class WorkspaceStore {
     var repairMaskOverlay: String?
     var cutoutPreview: String?
     var cutoutSnapshot: EditSnapshot?
+    /// 本机人像细节与塑形按需查看的面部作用区轮廓叠加图（拖动任意滑块时自动隐去）。
+    var portraitStudioOverlayPath: String?
+    var portraitStudioError: String?
+    private var portraitStudioWarmedKey: String?
     var repairDraft: RepairDraft?
     var repairShowingBefore = false
     var repairRevision = 0
@@ -416,6 +460,8 @@ final class WorkspaceStore {
     var showWebImport = false
     var showCull = false
     var showShortcuts = false
+    var showingResetConfirm = false
+    var pendingRemoval: PendingRemovalConfirmation?
     var cullMetrics: [String: CullMetrics] = [:]
     var cullGroups: [String: Int] = [:]
     var cullProgress = 0
@@ -585,17 +631,20 @@ final class WorkspaceStore {
     func start() async {
         do {
             let missing = try await engine.health()
-            await refreshModels()
             if missing.isEmpty { status = "就绪" }
             else { status = "就绪（部分本地模型待按需下载）" }
             struct Providers: Decodable { var providers: [AssistantProvider] }
-            let response: Providers = try await engine.get("assistant-providers")
-            providers = response.providers
             struct Services: Decodable { var services: [ImageService] }
-            let showMock = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["mockImageService"] != nil
-            imageServices = ((try? await engine.get("image-services") as Services)?.services ?? []).filter { $0.id != "mock" || showMock }
             struct Styles: Decodable { var styles: [StylePreset] }
-            styles = (try await engine.get("styles") as Styles).styles
+            let showMock = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["mockImageService"] != nil
+            async let modelsTask: Void = refreshModels()
+            async let providersReq: Providers = engine.get("assistant-providers")
+            async let servicesReq: Services? = try? engine.get("image-services")
+            async let stylesReq: Styles = engine.get("styles")
+            let (response, servicesResp, stylesResp, _) = try await (providersReq, servicesReq, stylesReq, modelsTask)
+            providers = response.providers
+            imageServices = (servicesResp?.services ?? []).filter { $0.id != "mock" || showMock }
+            styles = stylesResp.styles
             if !providers.contains(where: { $0.id == assistantProvider && $0.available }),
                let first = providers.first(where: \.available) { assistantProvider = first.id }
             loadAPIKey()
@@ -943,8 +992,12 @@ final class WorkspaceStore {
         previewTask = Task {
             rendering = true
             defer { previewTask = nil; rendering = false }
+            var firstFrame = true
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(30))
+                if !firstFrame {
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+                firstFrame = false
                 let version = previewVersion
                 guard let photo = current else { return }
                 do {
@@ -1006,6 +1059,22 @@ final class WorkspaceStore {
         guard editingOrigin == nil, let current else { return }
         var origin = current.snapshot; origin.label = label
         editingOrigin = origin; editingPhoto = current.id
+    }
+
+    /// 展开「本机细节与塑形」卡片时后台静默预热人脸网格、遮罩与液化权重，消除首次拖动延迟。
+    func warmPortraitStudio() {
+        guard let photo = current, !photo.isMissing, !controlsBlocked, !chatting, scopedLayer == nil else { return }
+        let key = "\(photo.assetID)-\(photo.previewPath ?? "")"
+        guard portraitStudioWarmedKey != key else { return }
+        portraitStudioWarmedKey = key
+        Task {
+            struct WarmOut: Decodable { let faces: Int; let ready: Bool }
+            _ = try? await engine.request("portrait-studio-warm", body: [
+                "id": photo.assetID,
+                "params": try EngineClient.object(photo.parameters),
+                "quality": try EngineClient.object(photo.quality),
+            ]) as WarmOut
+        }
     }
 
     func finishEditing() {
@@ -1124,14 +1193,14 @@ final class WorkspaceStore {
             status = "已撤销：\(last.label)"
             return
         }
-        if let annotations = last.annotationsBefore {
-            aiAnnotations = annotations; activeAnnotationIndex = nil; editingAnnotationIndex = nil
-            redoChanges.append(last); status = "已撤销：\(last.label)"; return
-        }
-        // 选区改动只还原那几笔，不去动照片参数。
-        if let parts = last.selectionBefore {
-            selectionParts = parts
-            refreshSelection()
+        if last.annotationsBefore != nil || last.selectionBefore != nil {
+            if let annotations = last.annotationsBefore {
+                aiAnnotations = annotations; activeAnnotationIndex = nil; editingAnnotationIndex = nil
+            }
+            if let parts = last.selectionBefore {
+                selectionParts = parts; selectedMarkIndex = nil
+                refreshSelection()
+            }
             redoChanges.append(last)
             status = "已撤销：\(last.label)"
             return
@@ -1165,13 +1234,14 @@ final class WorkspaceStore {
             status = "已重做：\(next.label)"
             return
         }
-        if let annotations = next.annotationsAfter {
-            aiAnnotations = annotations; activeAnnotationIndex = nil; editingAnnotationIndex = nil
-            undoChanges.append(next); status = "已重做：\(next.label)"; return
-        }
-        if let parts = next.selectionAfter {
-            selectionParts = parts
-            refreshSelection()
+        if next.annotationsAfter != nil || next.selectionAfter != nil {
+            if let annotations = next.annotationsAfter {
+                aiAnnotations = annotations; activeAnnotationIndex = nil; editingAnnotationIndex = nil
+            }
+            if let parts = next.selectionAfter {
+                selectionParts = parts; selectedMarkIndex = nil
+                refreshSelection()
+            }
             undoChanges.append(next)
             status = "已重做：\(next.label)"
             return

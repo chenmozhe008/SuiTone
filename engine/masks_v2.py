@@ -344,22 +344,71 @@ def face_skin_and_stats(image, lab, face_boxes=()):
     faces = []
     instances = []
     bg_luma = float(np.median(lab[..., 0]))
+    # MediaPipe _FACE_OVAL 顶缘停在额头中上部，补光时会在发际线下方切出硬亮边；
+    # 沿面部中轴将额头顶点自然向上外扩到发际线，并用肤色相似度门控自动贴合发际线边界。
+    _FOREHEAD_TOP = {10, 338, 297, 332, 284, 54, 103, 67, 109}
     for lm in landmarks_list:
         pixels = np.rint(lm).astype(np.int32)
         oval = pixels[_FACE_OVAL]
-        single = np.zeros((H, W), np.uint8)
-        cv2.fillPoly(single, [oval], 255)
-        # 挖空眼睛、眉毛和嘴唇，确保磨皮/提亮/去黄不糊五官
+        # 计算面部向上单位向量（下巴 152 → 额头 10）与脸高/脸宽
+        chin_pt = lm[152].astype(np.float32)
+        top_pt = lm[10].astype(np.float32)
+        up_vec = top_pt - chin_pt
+        face_h = float(np.linalg.norm(up_vec))
+        face_w = float(np.linalg.norm(lm[454] - lm[234]))
+        up_dir = up_vec / max(face_h, 1.0)
+
+        extended_pts = lm[_FACE_OVAL].astype(np.float32).copy()
+        for idx_pos, lm_idx in enumerate(_FACE_OVAL):
+            if lm_idx in _FOREHEAD_TOP:
+                # 额头正中向上延伸最多 ~26% 脸高，两侧太阳穴柔和收窄
+                dist_x = abs(float(lm[lm_idx, 0] - top_pt[0])) / max(face_w * 0.5, 1.0)
+                lift = max(0.0, 1.0 - 0.65 * dist_x * dist_x) * face_h * 0.26
+                extended_pts[idx_pos] = extended_pts[idx_pos] + up_dir * lift
+        ext_oval = np.rint(extended_pts).astype(np.int32)
+
+        base_mask = np.zeros((H, W), np.uint8)
+        cv2.fillPoly(base_mask, [oval], 255)
+        ext_mask = np.zeros((H, W), np.uint8)
+        cv2.fillPoly(ext_mask, [ext_oval], 255)
+
+        # 用脸部内部真实肤色中值门控新增的上额头区域，自动在发际线止步、不提亮头发
+        core_skin = base_mask.copy()
         for hole in (_LEFT_EYE, _RIGHT_EYE, _LEFT_BROW, _RIGHT_BROW, _LIPS_OUTER):
-            cv2.fillPoly(single, [pixels[hole]], 0)
-        # 轻微羽化边界
-        k = max(3, (min(W, H) // 160) | 1)
-        soft = cv2.GaussianBlur(single.astype(np.float32) / 255.0, (k, k), 0)
+            cv2.fillPoly(core_skin, [pixels[hole]], 0)
+        inside_core = core_skin > 127
+        if inside_core.any():
+            ref_l = float(np.median(lab[..., 0][inside_core]))
+            ref_a = float(np.median(lab[..., 1][inside_core]))
+            ref_b = float(np.median(lab[..., 2][inside_core]))
+            da = lab[..., 1] - ref_a
+            db = lab[..., 2] - ref_b
+            dl = lab[..., 0] - ref_l
+            chroma_sim = np.exp(-(da * da + db * db) / (2.0 * 11.5 * 11.5))
+            luma_sim = np.exp(-(dl * dl) / (2.0 * 24.0 * 24.0))
+            skin_gate = (chroma_sim * luma_sim).astype(np.float32)
+        else:
+            skin_gate = np.ones((H, W), np.float32)
+
+        forehead_band = np.clip(ext_mask.astype(np.float32) - base_mask.astype(np.float32), 0.0, 255.0) / 255.0
+        combined = np.clip(base_mask.astype(np.float32) / 255.0 + forehead_band * skin_gate, 0.0, 1.0)
+
+        # 大半径柔和羽化外轮廓，彻底消除额头和下颌的硬切亮边
+        outer_k = max(11, int(min(max(face_w, 40.0) * 0.14, min(W, H) * 0.09)) | 1)
+        soft = cv2.GaussianBlur(combined, (outer_k, outer_k), 0)
+
+        # 温和挖空眼/眉/唇（独立小半径羽化，确保补光不糊五官且不留生硬黑圈）
+        holes = np.zeros((H, W), np.uint8)
+        for hole in (_LEFT_EYE, _RIGHT_EYE, _LEFT_BROW, _RIGHT_BROW, _LIPS_OUTER):
+            cv2.fillPoly(holes, [pixels[hole]], 255)
+        hole_k = max(5, int(max(face_w, 40.0) * 0.03) | 1)
+        hole_soft = cv2.GaussianBlur(holes.astype(np.float32) / 255.0, (hole_k, hole_k), 0)
+        soft = np.clip(soft * (1.0 - hole_soft * 0.85), 0.0, 1.0)
         mask = np.maximum(mask, soft)
 
         xs = np.clip(oval[:, 0] / W, 0, 1)
         ys = np.clip(oval[:, 1] / H, 0, 1)
-        inside = single > 127
+        inside = core_skin > 127
         if inside.any():
             f_l = float(np.median(lab[..., 0][inside]))
             f_a = float(np.mean(lab[..., 1][inside]))
@@ -370,9 +419,9 @@ def face_skin_and_stats(image, lab, face_boxes=()):
                 luma=round(f_l, 1), a=round(f_a, 1), b=round(f_b, 1),
                 backlit=bool(bg_luma - f_l > 16.0 and f_l < 52.0),
             ))
-            x, y, width, height = cv2.boundingRect(oval)
-            left, top = max(0, x-k), max(0, y-k)
-            right, bottom = min(W, x+width+k), min(H, y+height+k)
+            x, y, width, height = cv2.boundingRect(ext_oval)
+            left, top = max(0, x - outer_k), max(0, y - outer_k)
+            right, bottom = min(W, x + width + outer_k), min(H, y + height + outer_k)
             instances.append((left, top, soft[top:bottom, left:right].copy()))
     return (mask if mask.any() else None), faces, instances
 
@@ -392,6 +441,20 @@ def refine_edge_mask(mask, lab, eps=4e-4):
 def refine_sky_mask(sky, lab):
     """对 128×128 升采样的天空遮罩做边缘引导精修，贴齐山脊/树冠/建筑轮廓。"""
     return refine_edge_mask(sky, lab, eps=3e-4)
+
+
+def portrait_detector_unavailable_reason():
+    """区分「环境缺少依赖/模型」与「照片里真的没有检测到人脸」，避免误报。"""
+    model = ASSETS / 'face' / 'face_landmarker.task'
+    if not model.exists():
+        return "缺少本机人脸网格模型（face_landmarker.task），请先在「设置 → 本地模型」补齐。"
+    try:
+        import mediapipe  # noqa: F401
+    except ImportError:
+        return "本机人像精修组件（mediapipe）尚未安装，请运行安装脚本补齐运行环境。"
+    if _get_face_detector() is None:
+        return "本机人脸网格检测器初始化失败，请重启应用后再试。"
+    return None
 
 
 def portrait_landmarks(image):

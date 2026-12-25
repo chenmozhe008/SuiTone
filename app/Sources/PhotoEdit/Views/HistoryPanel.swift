@@ -11,7 +11,7 @@ struct HistoryPanel: View {
                 Text("历史记录").font(.headline).foregroundStyle(.secondary)
                 Spacer()
                 if !store.albumSteps.isEmpty {
-                    Button("清空") { store.clearSteps() }.buttonStyle(.plain)
+                    Button("清空") { store.requestClearHistory() }.buttonStyle(.plain)
                         .font(.callout).foregroundStyle(.secondary).help("清空记录，画面不变")
                 }
             }.padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)

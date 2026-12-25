@@ -3,6 +3,7 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.appearance = NSAppearance(named: .darkAqua)
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -58,9 +59,12 @@ struct PhotoEditApp: App {
                 Button("在 Photoshop 中编辑") { store.editInPhotoshop() }.keyboardShortcut("e").disabled(store.current == nil || store.controlsBlocked)
                 Button("导出照片…") { store.showExportOptions = true }.keyboardShortcut("e",modifiers:[.command,.shift]).disabled(store.targets.isEmpty || store.controlsBlocked)
                 Divider()
-                Button("从图集移除当前照片") {
-                    if let id = store.currentID { store.removePhotoFromAlbum(id) }
-                }.keyboardShortcut(.delete, modifiers: .command).disabled(store.currentID == nil || store.controlsBlocked)
+                Button(store.selectedIDs.count > 1 ? "从图集移除所选照片…" : "从图集移除当前照片…") {
+                    store.requestRemoveSelectedPhotos()
+                }.keyboardShortcut(.delete, modifiers: .command).disabled((store.currentID == nil && store.currentAlbumID == nil) || store.controlsBlocked || store.chatting)
+                Button("移除当前图集…") {
+                    if let album = store.currentAlbum { store.requestRemoveAlbum(album) }
+                }.keyboardShortcut(.delete, modifiers: [.command, .shift]).disabled(store.currentAlbum == nil || store.controlsBlocked || store.chatting)
             }
             CommandGroup(after: .pasteboard) {
                 Divider()
@@ -71,7 +75,7 @@ struct PhotoEditApp: App {
                     .keyboardShortcut("v", modifiers: [.command, .shift])
                     .disabled(store.copiedLook == nil || store.targets.isEmpty || store.controlsBlocked)
             }
-            CommandMenu("视图") {
+            CommandGroup(before: .toolbar) {
                 Button("放大画布") { withAnimation(.easeOut(duration: 0.14)) { store.zoomIn() } }
                     .keyboardShortcut("=", modifiers: .command)
                     .disabled(store.current == nil || store.grid || store.inspectorTab == "crop")
@@ -84,6 +88,7 @@ struct PhotoEditApp: App {
                 Button("整图的 2 倍") { withAnimation(.easeOut(duration: 0.14)) { store.zoomToDetail() } }
                     .keyboardShortcut("1", modifiers: .command)
                     .disabled(store.current == nil || store.grid || store.inspectorTab == "crop")
+                Divider()
             }
             CommandGroup(replacing: .undoRedo) {
                 Button("撤销") { store.undoCommand() }.keyboardShortcut("z").disabled(!store.canUndo || store.undoBlocked)
@@ -107,7 +112,7 @@ struct PhotoEditApp: App {
                 Button("筛片建议…") { store.showCull = true }.disabled(store.photos.count < 2 || store.controlsBlocked)
                 Divider()
                 Button("自动调整") { store.autoAdjust("light"); store.autoAdjust("color") }.keyboardShortcut("u").disabled(store.current == nil || store.controlsBlocked)
-                Button("复原原图") { store.resetToOriginal() }.keyboardShortcut("r", modifiers: [.command, .shift]).disabled(store.targets.isEmpty || store.controlsBlocked)
+                Button("复原原图…") { store.requestResetToOriginal() }.keyboardShortcut("r", modifiers: [.command, .shift]).disabled(store.targets.isEmpty || store.controlsBlocked)
                 Divider()
                 Button("同步设置…") { store.showSyncOptions = true }.keyboardShortcut("s", modifiers: [.command, .shift]).disabled(store.targets.count < 2 || store.controlsBlocked)
                 Button("匹配曝光") { store.matchExposure() }.keyboardShortcut("m", modifiers: [.command, .option, .shift]).disabled(store.targets.count < 2 || store.controlsBlocked)

@@ -16,7 +16,7 @@ struct GenerationCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(title, systemImage: icon).font(.callout.weight(.semibold))
-            Text(card.prompt).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            Text(card.prompt).font(.callout).foregroundStyle(.secondary).inspectorTextSelection()
                 .fixedSize(horizontal: false, vertical: true)
             switch card.state {
             case "proposed":
