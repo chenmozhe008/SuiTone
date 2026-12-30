@@ -75,7 +75,7 @@
 
 </details>
 
-## 在随心完成调色，在 Adobe 继续精修
+## 在随心完成调色，在专业软件继续精修
 
 - **Photoshop**　导出分层 PSD（含 16 位与人像精修），保留原片和调整效果，继续修局部细节。
 - **Lightroom Classic 和 Camera Raw**　导出 RAW 副本和同名 XMP，继续调整兼容的参数。移除杂物和 AI 改图的画面变化请用 PSD 保留。
