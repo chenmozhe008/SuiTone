@@ -10,16 +10,16 @@
 
 **[打开官网](https://suitone-studio.pages.dev/)** ｜ **[下载随心](https://suitone-studio.pages.dev/download/)** ｜ **[登记团队内测](https://suitone-studio.pages.dev/apply/)**
 
-![Version](https://img.shields.io/badge/release-v0.7.0-0A84FF)
+![Version](https://img.shields.io/badge/release-v0.7.1-0A84FF)
 ![Platform](https://img.shields.io/badge/macOS-14%2B-black?logo=apple)
 ![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-arm64-555)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
 </div>
 
-**当前最新版本为 0.7.0**，适用于搭载 Apple 芯片的 Mac（macOS 14 及以上）。个人本机修图完全免费，无需登录。
+**当前最新版本为 0.7.1**，适用于搭载 Apple 芯片的 Mac（macOS 14 及以上）。个人本机修图完全免费，无需登录。
 
-[从 GitHub 下载 0.7.0（ZIP · 101.9 MB）](https://github.com/chenmozhe008/SuiTone/releases/download/v0.7.0/SuiTone-0.7.0-arm64.zip) · [安装说明](#安装) · [完整更新说明](https://github.com/chenmozhe008/SuiTone/releases/tag/v0.7.0)
+[从 GitHub 下载 0.7.1（ZIP · 102.0 MB）](https://github.com/chenmozhe008/SuiTone/releases/download/v0.7.1/SuiTone-0.7.1-arm64.zip) · [安装说明](#安装) · [完整更新说明](https://github.com/chenmozhe008/SuiTone/releases/tag/v0.7.1)
 
 <a href="docs/images/suitone-070-chat.jpg"><img src="docs/images/suitone-070-chat.jpg" alt="0.7.0 对话调色实机界面。压低日落高光，提亮雪山阴影，右侧可微调效果强度。" width="980"></a>
 
@@ -27,7 +27,7 @@
 
 - **自然语言多轮对话调色**：用日常口语描述想法，支持「仅把脸提亮，背景不动」「刚才太暖了，退一半」等连续追调；多方案鼠标悬停即可在大图实时试看，点击才应用，并可直接展开滑块微调。
 - **逆光与混光肤色保护**：多人逆光按面部与亮背景分别分配暗部提亮，减轻黄蓝混光与冷光暗脸偏青、偏粉，同时保护白衣、大屏与天空高光层次。
-- **专业调整、顺滑裁切与高频快捷键**：三段式工作台（对话调色｜专业调整｜AI 改图），内置 70 余款悬停试看风格与曲线/混色/色轮/锐化/三维 LUT；裁切拖动旋转实时预览零闪烁，配备专业区域光标；支持 `Y` 对比、按住 `M` 看原图、`Z` 缩放、`⌘/` 快捷键速查与 `⇧⌘C / ⇧⌘V` 复制粘贴调整。
+- **专业调整、顺滑裁切与高频快捷键**：三段式工作台（对话调色｜专业调整｜AI 改图），内置 70 余款悬停试看风格与曲线/混色/色轮/锐化/三维 LUT；裁切拖动旋转实时预览零闪烁，配备专业区域光标；支持 `Y` 对比、按住 `M` 看原图、`Z` 缩放、`⌘/` 快捷键速查与 `⌘C / ⌘V / ⌥⌘V` 智能复制粘贴调整。
 - **智能选片与高效图集管理**：自动区分入选、待复核与排除，支持连拍横向对比、主体优先/全员检查切换、每页最多 6 张同屏复核与闭眼原片局部补查；支持静态 WebP 导入与大图集分批加载。
 - **AI 改图与本机去杂物**：支持编号、圈选、涂画、箭头与文字标注局部修改；本机去杂物选区计算迅速，并在分区不可用时自动暂停防误抹。
 - **高速导出与专业格式交接**：支持原生 macOS RAW 解码与常见 DNG、原尺寸与 JPEG 并发高速导出、16 位分层 PSD（含人像精修）及 RAW + XMP 交接至 Photoshop / Lightroom。
@@ -144,14 +144,14 @@
 
 - 系统要求为 macOS 14 或更新版本。
 - Apple 芯片（M1 及更新）。当前安装包仅支持 Apple 芯片，尚未提供 Intel 安装包。
-- 0.7.0 安装包为 101.9 MB，自带修图引擎。基础调色无需另装组件。
+- 0.7.1 安装包为 102.0 MB，自带修图引擎。基础调色无需另装组件。
 - 下载安装包、修图组件和使用在线 AI 服务时需要联网。离线工作前，请先装好所需组件。
 
 ## 安装
 
 ### 方式一　下载安装包（推荐）
 
-1. [从 GitHub 下载 0.7.0（ZIP · 101.9 MB）](https://github.com/chenmozhe008/SuiTone/releases/download/v0.7.0/SuiTone-0.7.0-arm64.zip)（其他历史版本见 [Releases](https://github.com/chenmozhe008/SuiTone/releases)）。
+1. [从 GitHub 下载 0.7.1（ZIP · 102.0 MB）](https://github.com/chenmozhe008/SuiTone/releases/download/v0.7.1/SuiTone-0.7.1-arm64.zip)（其他历史版本见 [Releases](https://github.com/chenmozhe008/SuiTone/releases)）。
    国内下载慢？复制一句话给 Codex、WorkBuddy 等 Agent 助手自动安装：
    > 帮我下载并安装最新版「随心 AI 修图」Mac 版（仓库 chenmozhe008/SuiTone 的 latest release，国内如 GitHub 下载慢请自动切换可用镜像加速下载、校验后安装到应用程序）。
 2. 双击 ZIP 解压，把「随心 AI 修图」拖到「应用程序」文件夹即可使用。
@@ -176,7 +176,7 @@
 
 ### 方式三　从公开源码构建（开发者）
 
-> 说明：本仓库以 MIT 许可公开的是 0.6.0 源码（无法据此重建 0.7.0 安装包，团队服务代码未公开）。日常使用请直接采用方式一安装 0.7.0。
+> 说明：本仓库以 MIT 许可公开的是 0.6.0 源码（无法据此重建 0.7.x 安装包，团队服务代码未公开）。日常使用请直接采用方式一安装 0.7.1。
 
 ```bash
 git clone https://github.com/chenmozhe008/SuiTone.git
@@ -210,8 +210,8 @@ cd SuiTone
 | 按住 M | 临时查看原图 |
 | \ | 切换前后效果 |
 | Z | 缩放画布 |
-| ⇧⌘C / ⇧⌘V | 复制 / 粘贴调整 |
-| ⌘C / ⌘V | 复制 / 导入原片文件 |
+| ⌘C / ⌘V | 复制调色 / 一步粘贴调色（外部图片则导入原片） |
+| ⌥⌘V / ⇧⌘V | 选择性粘贴调整（按模块勾选） |
 | ⌘K | 保存快照 |
 | ⌘S | 保存调整记录 |
 | ⇧⌘E | 导出照片 |
@@ -225,7 +225,7 @@ cd SuiTone
 - **照片默认不出本机**：调色、人像微调、去杂物、抠图、挑片和放大全都在你的 Mac 上完成，不会偷偷上传照片。
 - **只在你同意后发送**：在线对话看图会发送照片预览及所选参考图；生成改图会向所选服务发送当前照片、修改要求及所选参考图。请先核对发送内容和服务商。
 - **密钥存在本机专属文件里**：API 密钥保存在仅当前用户可读的本地凭据文件（`~/Library/Application Support/SuiTone/credentials.json`，权限 `0600`）中，不会写入普通配置或导出的照片里。
-- **文件位置**：0.7.0 安装包自带引擎。图集、调整记录和下载的组件保存在 `~/Library/Application Support/SuiTone`，成品照片导出到你指定的文件夹。
+- **文件位置**：0.7.1 安装包自带引擎。图集、调整记录和下载的组件保存在 `~/Library/Application Support/SuiTone`，成品照片导出到你指定的文件夹。
 - **联网**：安装或下载可选模型、检查软件更新、使用在线服务时会访问网络。
 
 ## 目前的能力边界
@@ -269,11 +269,11 @@ cd SuiTone
 
 报问题时请附上系统版本、芯片、应用版本（左下角可见）和复现步骤。反馈里不要贴 API 密钥。
 
-0.7.0 完整更新内容见[版本说明](https://github.com/chenmozhe008/SuiTone/releases/tag/v0.7.0)。
+0.7.1 完整更新内容见[版本说明](https://github.com/chenmozhe008/SuiTone/releases/tag/v0.7.1)。
 
 ## 第三方组件
 
-0.7.0 支持常见相机 RAW 与 DNG 格式，建议保留原片。应用及公开源码使用以下开源项目与模型：
+随心支持常见相机 RAW 与 DNG 格式，建议保留原片。应用及公开源码使用以下开源项目与模型：
 
 - [ONNX Runtime](https://onnxruntime.ai)（MIT）：本机推理
 - [SegFormer](https://github.com/NVlabs/SegFormer)（ADE20K 分区模型）：水、天空、人物等区域识别
