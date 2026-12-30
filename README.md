@@ -19,7 +19,7 @@
 
 **当前最新版本为 0.7.0**，适用于搭载 Apple 芯片的 Mac（macOS 14 及以上）。个人本机修图完全免费，无需登录。
 
-[从 GitHub 下载 0.7.0（ZIP · 101.9 MB）](https://github.com/chenmozhe008/SuiTone/releases/download/v0.7.0/SuiTone-0.7.0-arm64.zip) · [百度网盘备用下载（提取码 1ggf）](https://pan.baidu.com/s/1oCqjXeahucyNwWLnqJqFHg?pwd=1ggf) · [安装说明](#安装) · [完整更新说明](https://github.com/chenmozhe008/SuiTone/releases/tag/v0.7.0)
+[从 GitHub 下载 0.7.0（ZIP · 101.9 MB）](https://github.com/chenmozhe008/SuiTone/releases/download/v0.7.0/SuiTone-0.7.0-arm64.zip) · [安装说明](#安装) · [完整更新说明](https://github.com/chenmozhe008/SuiTone/releases/tag/v0.7.0)
 
 <a href="docs/images/suitone-070-chat.jpg"><img src="docs/images/suitone-070-chat.jpg" alt="0.7.0 对话调色实机界面。压低日落高光，提亮雪山阴影，右侧可微调效果强度。" width="980"></a>
 
@@ -152,7 +152,8 @@
 ### 方式一　下载安装包（推荐）
 
 1. [从 GitHub 下载 0.7.0（ZIP · 101.9 MB）](https://github.com/chenmozhe008/SuiTone/releases/download/v0.7.0/SuiTone-0.7.0-arm64.zip)（其他历史版本见 [Releases](https://github.com/chenmozhe008/SuiTone/releases)）。
-   国内用户若 GitHub 下载较慢，可通过 [百度网盘](https://pan.baidu.com/s/1oCqjXeahucyNwWLnqJqFHg?pwd=1ggf) 下载（提取码：`1ggf`）。
+   国内下载较慢？直接把下面这句话发给 WorkBuddy、Claude Code、Codex 等 AI 助手自动加速安装：
+   > 帮我下载并安装最新版「随心 AI 修图」Mac 版（仓库 chenmozhe008/SuiTone 的 latest release，国内如 GitHub 下载慢请自动切换可用镜像加速下载、校验后安装到应用程序）。
 2. 双击 ZIP 解压，把「随心 AI 修图」拖到「应用程序」文件夹即可使用。
 3. 首次打开若 macOS 提示「无法验证」，点「完成」，再到「系统设置 → 隐私与安全性」点「仍要打开」即可。
 
