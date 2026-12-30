@@ -6,10 +6,9 @@
 
 **像聊天一样修照片**
 
-「高光压一点，暗部提亮一点。」<br>
-看完效果，接着说「把刚才的调整减半」。
+用自然语言调色、修图，让专业修图变得简单。
 
-[看官网演示](https://suitone-studio.pages.dev/) · [下载 0.6.0（Apple 芯片 · ZIP · 91.2 MB）](https://github.com/chenmozhe008/SuiTone/releases/download/v0.6.0/SuiTone-0.6.0-arm64.zip) · [安装说明](#安装) · [版本说明](https://github.com/chenmozhe008/SuiTone/releases/tag/v0.6.0)
+**[打开官网](https://suitone-studio.pages.dev/)** ｜ **[下载随心](https://suitone-studio.pages.dev/download/)** ｜ **[登记团队内测](https://suitone-studio.pages.dev/apply/)**
 
 ![Version](https://img.shields.io/badge/release-v0.6.0-0A84FF)
 ![Platform](https://img.shields.io/badge/macOS-14%2B-black?logo=apple)
@@ -18,11 +17,18 @@
 
 </div>
 
-**当前公开版为 0.6.0**，适用于搭载 Apple 芯片的 Mac，要求 macOS 14 或更新版本。下图为 **0.7.0 界面预览**，新版正在准备中。
+**当前公开版为 0.6.0**，适用于搭载 Apple 芯片的 Mac，要求 macOS 14 或更新版本。
+
+[从 GitHub 下载 0.6.0（ZIP · 91.2 MB）](https://github.com/chenmozhe008/SuiTone/releases/download/v0.6.0/SuiTone-0.6.0-arm64.zip) · [安装说明](#安装) · [版本说明](https://github.com/chenmozhe008/SuiTone/releases/tag/v0.6.0)
+
+以下为 **0.7.0 界面预览**，新版正在准备中。
 
 <a href="docs/images/suitone-070-chat.jpg"><img src="docs/images/suitone-070-chat.jpg" alt="0.7.0 对话调色实机界面。压低日落高光，提亮雪山阴影，右侧可微调效果强度。" width="980"></a>
 
 ## 像聊天一样调色修图，细节也能接着调
+
+「高光压一点，暗部提亮一点。」<br>
+看完效果，接着说「把刚才的调整减半」。
 
 用「原图」对比修图前后的变化。觉得天空太亮，或人脸还在阴影里，可以接着输入要求，也可以拖动滑杆调整。原片和调整记录分开保存。
 
@@ -36,7 +42,9 @@
 
 活动拍完，先从「智能选片」检查可能闭眼、失焦或重复的照片。选好要留下的照片，调好一张，再把调整用到同组照片。用「照片直播」时，可先试修一张，再让后续收到的照片按预设调色。
 
-> 0.7.0 的智能整组调色和照片直播需要团队资格，内测申请暂未开放。正在使用 0.6.0 直播的摄影师，请先完成本场交付。
+> 个人和团队都可以[登记内测](https://suitone-studio.pages.dev/apply/)。请保存回执，用于[查询进度或撤回申请](https://suitone-studio.pages.dev/status/)。目前仅开放登记，使用团队功能还需等待审核和开通。
+>
+> 0.7.0 的智能整组调色和照片直播需要团队资格。正在用 0.6.0 做照片直播时，请先完成本场交付。
 
 <details>
 <summary>查看图集和智能选片入口</summary>
@@ -262,8 +270,13 @@ cd SuiTone
 **第一次打开提示「无法验证开发者」？**
 0.6.0 尚未经过 Apple 公证。请暂停安装，核对安装包来源、版本和校验值。如有疑问，请到项目的 [Issues](https://github.com/chenmozhe008/SuiTone/issues) 反馈。
 
-**安装时卡在下载模型？**
-安装包已包含日常调色所需的引擎。分区识别、去杂物、放大等可选模型需要另行下载。网络不稳定时，可先调色，再到「设置 → 本地模型」单独重试需要的模型。
+**0.6.0 调整曝光后看不到预览？**
+
+打开「设置 → 本地模型」，检查「智能分区」是否已安装。如果还没安装，请先下载这个模型，完成后再试一次。
+
+**模型下载中断了怎么办？**
+
+在「设置 → 本地模型」里单独重试所需的模型即可。去杂物和画质放大等功能可以按需下载。
 
 **提示缺少 Xcode 命令行工具？**
 在终端运行 `xcode-select --install`，装完重新执行安装命令。应用是原生 SwiftUI 编译的，必须要有命令行工具。
