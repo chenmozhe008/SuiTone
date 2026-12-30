@@ -152,7 +152,7 @@
 ### 方式一　下载安装包（推荐）
 
 1. [从 GitHub 下载 0.7.0（ZIP · 101.9 MB）](https://github.com/chenmozhe008/SuiTone/releases/download/v0.7.0/SuiTone-0.7.0-arm64.zip)（其他历史版本见 [Releases](https://github.com/chenmozhe008/SuiTone/releases)）。
-   国内下载较慢？直接把下面这句话发给 WorkBuddy、Claude Code、Codex 等 AI 助手自动加速安装：
+   国内下载慢？复制一句话给 Codex、WorkBuddy 等 Agent 助手自动安装：
    > 帮我下载并安装最新版「随心 AI 修图」Mac 版（仓库 chenmozhe008/SuiTone 的 latest release，国内如 GitHub 下载慢请自动切换可用镜像加速下载、校验后安装到应用程序）。
 2. 双击 ZIP 解压，把「随心 AI 修图」拖到「应用程序」文件夹即可使用。
 3. 首次打开若 macOS 提示「无法验证」，点「完成」，再到「系统设置 → 隐私与安全性」点「仍要打开」即可。
